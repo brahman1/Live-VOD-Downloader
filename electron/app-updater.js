@@ -29,13 +29,12 @@ function pickAsset(assets = [], platform = os.platform(), arch = os.arch()) {
   const ext = platform === 'win32' ? '.exe' : platform === 'darwin' ? '.dmg' : '.zip';
   const archKeywords = arch === 'arm64' ? ['arm64', 'aarch64', 'm1'] : ['x64', 'intel', 'mac'];
   const matching = assets.filter(a => a.name.toLowerCase().endsWith(ext));
+  // No file for this platform: the website is offered instead, never another OS's installer.
   let best = null;
   if (matching.length > 0) {
     best = platform === 'darwin' && matching.length > 1
       ? matching.find(a => archKeywords.some(kw => a.name.toLowerCase().includes(kw))) || matching[0]
       : matching[0];
-  } else if (assets.length > 0) {
-    best = assets[0];
   }
   const checksum = best && assets.find(a => a.name.toLowerCase() === `${best.name}.sha256`.toLowerCase());
   return { asset: best, checksum: checksum || null };

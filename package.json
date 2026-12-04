@@ -1,6 +1,6 @@
 {
   "name": "live-and-vod-downloader",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "main": "electron/main.js",
   "scripts": {
     "dev": "concurrently -k \"cross-env BROWSER=none vite\" \"npm run dev:electron\"",
@@ -21,6 +21,12 @@
     "directories": {
       "output": "release"
     },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
     "asar": true,
     "asarUnpack": [
       "**/*/ffmpeg-static/*",
@@ -60,6 +66,16 @@
             "aria2c.exe"
           ]
         }
+      ],
+      "files": [
+        "dist/**/*",
+        "electron/**/*",
+        "build/icon.png",
+        "package.json",
+        "!**/node_modules/ffmpeg-static/ffmpeg",
+        "!**/node_modules/ffprobe-static/bin/darwin/**",
+        "!**/node_modules/ffprobe-static/bin/linux/**",
+        "!**/node_modules/ffprobe-static/bin/win32/ia32/**"
       ]
     },
     "linux": {

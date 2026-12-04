@@ -1,0 +1,58 @@
+# Changelog
+
+## 1.5.0
+
+The app becomes a full download manager: regular files, torrents and a browser extension join videos and lives.
+
+### New
+- **Multi-connection file downloads** (aria2): up to 16 connections per file, live segment view, resume after a cut, global speed limit.
+- **Torrents, magnets and Metalink**, with the choice of which files to keep.
+- **Persistent queue**: downloads survive a restart and come back paused; history is kept.
+- **Queue control**: concurrent downloads (1–10), move up/down, automatic categories with a folder each.
+- **Scheduler**: download only during set hours; sleep or shut down when everything is done (60-second warning).
+- **Batch add** (paste many links or import a .txt) and **clipboard detection**.
+- **Browser extension** for Chrome, Edge and Firefox, paired with a one-time code: catches downloads, right-click menu, lists every file on a page, spots video streams.
+- **Site grabber**: lists every downloadable file a site links to, up to a chosen depth.
+- **Checksums**: SHA-256 check of a finished file, or during the download with aria2.
+- **Site rules**: folder, connections and cookies per site.
+- **Video cutter** and **channel watchlist** (records lives automatically) are back in the Tools tab.
+- Real settings: proxy, speed limit, language saved.
+
+### Fixed
+- Paused downloads no longer block the queue; resume goes back through the queue.
+- Live recordings started by the watchlist now count against the free quota like any other download.
+- The app update is only installed after its SHA-256 matches the published one, and a Mac or Linux PC is never offered the Windows installer.
+
+### Under the hood
+- Renderer runs sandboxed; main process and download manager split into modules; dead code removed; all text translated (English and French).
+
+### Platforms
+- This release ships for **Windows 10/11 (64-bit)**. macOS and Linux builds will follow.
+
+---
+
+## 1.5.0 (français)
+
+L'app devient un vrai gestionnaire de téléchargement : fichiers classiques, torrents et extension navigateur rejoignent les vidéos et les lives.
+
+### Nouveau
+- **Fichiers en multi-connexion** (aria2) : jusqu'à 16 connexions par fichier, vue des segments en direct, reprise après coupure, limite de vitesse globale.
+- **Torrents, magnets et Metalink**, avec le choix des fichiers à garder.
+- **File persistante** : les téléchargements survivent à un redémarrage et reviennent en pause ; l'historique est conservé.
+- **Contrôle de la file** : téléchargements simultanés (1 à 10), réordonnancement, catégories automatiques avec un dossier chacune.
+- **Planificateur** : téléchargement aux heures choisies ; veille ou extinction quand tout est fini (60 secondes pour annuler).
+- **Ajout en lot** (coller plusieurs liens ou importer un .txt) et **détection du presse-papiers**.
+- **Extension navigateur** pour Chrome, Edge et Firefox, reliée par un code à usage unique : capte les téléchargements, menu clic droit, liste tous les fichiers d'une page, repère les flux vidéo.
+- **Aspirateur de site** : liste tous les fichiers téléchargeables d'un site, jusqu'à la profondeur choisie.
+- **Checksums** : vérification SHA-256 d'un fichier terminé, ou pendant le téléchargement avec aria2.
+- **Règles par site** : dossier, connexions et cookies par site.
+- Le **découpeur vidéo** et la **liste de chaînes surveillées** (enregistrement automatique des lives) reviennent dans l'onglet Outils.
+- Vrais réglages : proxy, limite de vitesse, langue enregistrée.
+
+### Corrigé
+- Une pause ne bloque plus la file ; la reprise repasse par la file.
+- Les lives lancés par la liste de chaînes comptent désormais dans le quota gratuit comme les autres téléchargements.
+- La mise à jour de l'app n'est installée qu'après vérification de son SHA-256, et un Mac ou un PC Linux ne se voit plus proposer l'installeur Windows.
+
+### Plateformes
+- Cette version est disponible pour **Windows 10/11 (64 bits)**. Les versions macOS et Linux suivront.

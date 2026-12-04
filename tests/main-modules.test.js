@@ -98,6 +98,9 @@ test('update versions and release assets', () => {
   ];
   assert.deepEqual(pickAsset(assets, 'win32', 'x64'), { asset: assets[2], checksum: assets[3] });
   assert.deepEqual(pickAsset(assets, 'darwin', 'arm64'), { asset: assets[1], checksum: null });
+  const windowsOnly = [{ name: 'App_Setup.exe' }, { name: 'App_Setup.exe.sha256' }];
+  assert.deepEqual(pickAsset(windowsOnly, 'darwin', 'arm64'), { asset: null, checksum: null }, 'a Mac is never offered the Windows installer');
+  assert.deepEqual(pickAsset(windowsOnly, 'linux', 'x64'), { asset: null, checksum: null });
 });
 
 test('watchlist entries are validated', () => {
