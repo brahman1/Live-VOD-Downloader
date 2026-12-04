@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyByUrl, probeUrl, sanitizeFileName } = require('../electron/url-router');
+const { classifyByUrl, probeUrl, sanitizeFileName, torrentInfo } = require('../electron/url-router');
 
 function response({ status = 200, headers = {}, url } = {}) {
   const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
@@ -67,4 +67,14 @@ test('file names cannot escape the download folder', () => {
   assert.ok(!sanitizeFileName('..\\..\\x.bat').includes('\\'));
   assert.equal(sanitizeFileName('CON.txt'), '_CON.txt');
   assert.equal(sanitizeFileName('a:b?.zip'), 'a_b_.zip');
+});
+
+test('magnets, .torrent and metalinks go to aria2 as torrents without a network probe', async () => {
+  const noNetwork = async () => { throw new Error('must not fetch'); };
+  const magnet = await probeUrl('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Debian%2012.iso', { fetchFn: noNetwork });
+  assert.equal(magnet.kind, 'torrent');
+  assert.equal(magnet.fileName, 'Debian 12.iso');
+  assert.equal((await probeUrl('https://mirror.example/debian.torrent', { fetchFn: noNetwork })).kind, 'torrent');
+  assert.equal((await probeUrl('https://mirror.example/app.meta4', { fetchFn: noNetwork })).kind, 'torrent');
+  assert.equal(torrentInfo('magnet:?dn=no-hash'), null, 'a magnet needs an info hash');
 });

@@ -1,6 +1,6 @@
-import { DownloadTask } from '../types';
+import { DownloadTask, ChecksumResult } from '../types';
 import { useState } from 'react';
-import { ShieldAlert, WifiOff, AlertTriangle, Lock, Trash2, FolderOpen, History, CheckCircle2, XOctagon, ExternalLink, RotateCcw, Search } from 'lucide-react';
+import { ShieldAlert, WifiOff, AlertTriangle, Lock, Trash2, FolderOpen, History, CheckCircle2, XOctagon, ExternalLink, RotateCcw, Search, Fingerprint, Scissors, Loader2 } from 'lucide-react';
 import CategoryFilter, { CategoryChoice, taskCategory } from './CategoryFilter';
 import { Translator } from '../App';
 import { taskTitle } from '../taskDisplay';
@@ -12,11 +12,64 @@ interface HistoryManagerProps {
   onOpenFile: (id: string) => void;
   onShowInFolder: (id: string) => void;
   onRedownload: (task: DownloadTask) => void;
+  onCut: (task: DownloadTask) => void;
   t: Translator;
 }
 
-export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, onOpenFile, onShowInFolder, onRedownload, t }: HistoryManagerProps) {
+const VIDEO_FILE = /\.(mp4|mkv|webm|mov|m4v|avi|flv|ts)$/i;
+
+/** Hash of a downloaded file, compared with the value published by the site if pasted. */
+function ChecksumPanel({ task, t }: { task: DownloadTask; t: Translator }) {
+  const [expected, setExpected] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<ChecksumResult | null>(null);
+
+  const verify = async () => {
+    setBusy(true);
+    setResult(null);
+    try {
+      setResult(await window.electronAPI.verifyChecksum(task.id, expected.trim()));
+    } catch {
+      setResult({ success: false, error: 'CHECKSUM_FAILED' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <input
+          value={expected}
+          onChange={(e) => setExpected(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') verify(); }}
+          placeholder={t('CHECKSUM_PLACEHOLDER')}
+          aria-label={t('CHECKSUM_EXPECTED')}
+          spellCheck={false}
+          className="flex-1 min-w-[200px] bg-white border border-slate-300 rounded-lg py-1.5 px-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+        />
+        <button onClick={verify} disabled={busy} className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold cursor-pointer">
+          {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+          {expected.trim() ? t('CHECKSUM_COMPARE') : t('CHECKSUM_COMPUTE')}
+        </button>
+      </div>
+      {result && (result.success ? (
+        <div role="status" className="text-xs space-y-1">
+          {result.match !== null && result.match !== undefined && (
+            <p className={`font-black ${result.match ? 'text-emerald-700' : 'text-rose-600'}`}>{result.match ? t('CHECKSUM_MATCH') : t('CHECKSUM_MISMATCH')}</p>
+          )}
+          <p className="font-mono text-slate-700 break-all select-all"><span className="font-bold uppercase">{result.algo}</span> {result.actual}</p>
+        </div>
+      ) : (
+        <p role="alert" className="text-xs font-bold text-rose-600">{t(`ERR_${result.error}`)}</p>
+      ))}
+    </div>
+  );
+}
+
+export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, onOpenFile, onShowInFolder, onRedownload, onCut, t }: HistoryManagerProps) {
   const [query, setQuery] = useState('');
+  const [checksumFor, setChecksumFor] = useState<string | null>(null);
   const [category, setCategory] = useState<CategoryChoice>('all');
   const needle = query.trim().toLowerCase();
   const tasks = allTasks
@@ -28,6 +81,8 @@ export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, 
   const getHumanError = (errorMsg: string) => {
     if (errorMsg.includes('ARIA2_MISSING')) return { icon: <AlertTriangle/>, text: t('ERR_ARIA2_MISSING'), color: 'text-red-400' };
     if (errorMsg.includes('ARIA2_PROXY_UNSUPPORTED')) return { icon: <ShieldAlert/>, text: t('ERR_ARIA2_PROXY'), color: 'text-amber-500' };
+    if (errorMsg.includes('ARIA2_TORRENT_PROXY')) return { icon: <ShieldAlert/>, text: t('ERR_TORRENT_PROXY'), color: 'text-amber-500' };
+    if (errorMsg.startsWith('ARIA2|32|')) return { icon: <Fingerprint/>, text: t('ERR_CHECKSUM_MISMATCH'), color: 'text-red-500' };
     if (errorMsg.startsWith('ARIA2')) return { icon: <AlertTriangle/>, text: t('ERR_ARIA2_FAILED'), color: 'text-red-400' };
     if (errorMsg.includes('SUB_ONLY')) return { icon: <Lock/>, text: t('SUB_ONLY'), color: 'text-purple-400' };
     if (errorMsg.includes('RESTRICTED')) return { icon: <ShieldAlert/>, text: t('RESTRICTED'), color: 'text-orange-400' };
@@ -117,6 +172,25 @@ export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, 
                 >
                   <FolderOpen className="w-4 h-4" />
                 </button>
+                <button
+                  onClick={() => setChecksumFor(checksumFor === task.id ? null : task.id)}
+                  className={`p-2 rounded-lg transition-all duration-300 ${checksumFor === task.id ? 'bg-indigo-50 text-indigo-700' : 'text-slate-400 hover:bg-indigo-50 hover:text-indigo-700'}`}
+                  title={t('CHECKSUM_VERIFY')}
+                  aria-label={t('CHECKSUM_VERIFY')}
+                  aria-expanded={checksumFor === task.id}
+                >
+                  <Fingerprint className="w-4 h-4" />
+                </button>
+                {VIDEO_FILE.test(task.destination) && (
+                  <button
+                    onClick={() => onCut(task)}
+                    className="p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 rounded-lg transition-all duration-300"
+                    title={t('CUT_VIDEO')}
+                    aria-label={t('CUT_VIDEO')}
+                  >
+                    <Scissors className="w-4 h-4" />
+                  </button>
+                )}
               </>
             )}
             
@@ -137,6 +211,8 @@ export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, 
                 <Trash2 className="w-4 h-4" />
             </button>
           </div>
+
+          {checksumFor === task.id && task.status === 'completed' && <ChecksumPanel task={task} t={t} />}
 
           <div className="mt-2">
             {task.status === 'error' ? (() => {

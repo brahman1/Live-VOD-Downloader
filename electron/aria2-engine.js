@@ -4,11 +4,14 @@ const { spawn } = require('child_process');
 const crypto = require('crypto');
 const net = require('net');
 const EventEmitter = require('events');
+const fs = require('fs');
+const path = require('path');
 
 const CONNECTIONS_PER_DOWNLOAD = 16;
 const STATUS_KEYS = [
   'gid', 'status', 'totalLength', 'completedLength', 'downloadSpeed', 'connections',
   'numPieces', 'pieceLength', 'bitfield', 'errorCode', 'errorMessage', 'files', 'dir',
+  'followedBy', 'bittorrent', 'numSeeders',
 ];
 const FINAL_STATUSES = new Set(['complete', 'error', 'removed']);
 // aria2 only speaks HTTP(S)/FTP proxies. A SOCKS proxy cannot be honoured, and
@@ -79,11 +82,31 @@ function bitfieldToBuckets(hex, numPieces, buckets = 48) {
 }
 
 /** Maps an aria2 status object to the progress fields the app already uses. */
+function downloadOptions({ dir, out, headers = [], connections = CONNECTIONS_PER_DOWNLOAD, checksum } = {}) {
+  const options = {
+    split: String(connections),
+    'max-connection-per-server': String(connections),
+  };
+  if (dir) options.dir = dir;
+  if (out) options.out = out;
+  if (headers.length) options.header = headers;
+  // aria2 verifies the file after download and fails with code 32 on mismatch.
+  if (checksum) options.checksum = checksum;
+  return options;
+}
+
+/** Where a download lands: the folder for a multi-file torrent, else its first file. */
+function destinationOf(status) {
+  const files = Array.isArray(status.files) ? status.files : [];
+  const name = status.bittorrent && status.bittorrent.info && status.bittorrent.info.name;
+  if (name && status.dir && files.length > 1) return path.join(status.dir, name);
+  return (files[0] && files[0].path) || '';
+}
+
 function toProgress(status) {
   const total = Number(status.totalLength) || 0;
   const done = Number(status.completedLength) || 0;
   const speed = Number(status.downloadSpeed) || 0;
-  const filePath = status.files && status.files[0] && status.files[0].path;
   return {
     percent: total > 0 ? Math.min(100, Math.round((done / total) * 1000) / 10) : 0,
     speed: `${formatBytes(speed)}/s`,
@@ -91,7 +114,9 @@ function toProgress(status) {
     size: total > 0 ? formatBytes(total) : formatBytes(done),
     connections: Number(status.connections) || 0,
     segments: bitfieldToBuckets(status.bitfield, status.numPieces),
-    destination: filePath || '',
+    destination: destinationOf(status),
+    seeders: Number(status.numSeeders) || 0,
+    isTorrent: Boolean(status.bittorrent),
   };
 }
 
@@ -116,9 +141,10 @@ function globalOptionsFromSettings(settings) {
  * and `exit` when the process stops.
  */
 class Aria2Engine extends EventEmitter {
-  constructor({ binPath, spawnFn = spawn, fetchFn = globalThis.fetch, pollMs = 1000, log = () => {} }) {
+  constructor({ binPath, dataDir = '', spawnFn = spawn, fetchFn = globalThis.fetch, pollMs = 1000, log = () => {} }) {
     super();
     this.binPath = binPath;
+    this.dataDir = dataDir;
     this.spawnFn = spawnFn;
     this.fetchFn = fetchFn;
     this.pollMs = pollMs;
@@ -169,7 +195,17 @@ class Aria2Engine extends EventEmitter {
       '--summary-interval=0',
       '--console-log-level=warn',
       `--stop-with-process=${process.pid}`,
+      // Torrents and metalinks: fetch the description in memory, download what it
+      // lists, and stop sharing as soon as the files are complete (no seeding).
+      '--follow-torrent=mem',
+      '--follow-metalink=mem',
+      '--seed-time=0',
+      '--bt-save-metadata=false',
     ];
+    if (this.dataDir) {
+      args.push(`--dht-file-path=${path.join(this.dataDir, 'aria2-dht.dat')}`);
+      args.push(`--dht-file-path6=${path.join(this.dataDir, 'aria2-dht6.dat')}`);
+    }
     for (const [key, value] of Object.entries(globalOptions)) {
       if (value !== '' && value !== undefined) args.push(`--${key}=${value}`);
     }
@@ -236,17 +272,28 @@ class Aria2Engine extends EventEmitter {
   }
 
   /** Adds a download and returns its gid. */
-  async add(uri, { dir, out, headers = [], connections = CONNECTIONS_PER_DOWNLOAD } = {}) {
-    const options = {
-      split: String(connections),
-      'max-connection-per-server': String(connections),
-    };
-    if (dir) options.dir = dir;
-    if (out) options.out = out;
-    if (headers.length) options.header = headers;
-    const gid = await this.call('aria2.addUri', [uri], options);
+  async add(uri, opts = {}) {
+    const gid = await this.call('aria2.addUri', [uri], downloadOptions(opts));
     this.tracked.add(gid);
     return gid;
+  }
+
+  /** Adds a local .torrent or .metalink/.meta4 file and returns its (first) gid. */
+  async addTorrent(filePath, opts = {}) {
+    const content = (await fs.promises.readFile(filePath)).toString('base64');
+    const isMetalink = /\.(metalink|meta4)$/i.test(filePath);
+    const result = isMetalink
+      ? await this.call('aria2.addMetalink', content, downloadOptions(opts))
+      : await this.call('aria2.addTorrent', content, [], downloadOptions(opts));
+    // addMetalink returns one gid per file; a multi-file metalink is followed through its first file.
+    const gids = Array.isArray(result) ? result : [result];
+    for (const gid of gids) this.tracked.add(gid);
+    return gids[0];
+  }
+
+  /** Follows a download aria2 started by itself (torrent after its metadata). */
+  track(gid) {
+    this.tracked.add(gid);
   }
 
   pause(gid) {
@@ -332,6 +379,7 @@ class Aria2Engine extends EventEmitter {
 
 module.exports = {
   Aria2Engine,
+  destinationOf,
   Aria2Error,
   bitfieldToBuckets,
   toProgress,

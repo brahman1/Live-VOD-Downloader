@@ -8,6 +8,10 @@ const { TaskStore } = require('./task-store');
 const { normalizeSettings } = require('./settings');
 const { Aria2Engine } = require('./aria2-engine');
 const { probeUrl } = require('./url-router');
+const { verifyFile } = require('./checksum');
+const { grabSite } = require('./site-grabber');
+const { sanitizeLinks } = require('./bridge-server');
+const { networkArguments } = require('./settings');
 const { setupDesktopIntegration } = require('./desktop-integration');
 const { BridgeServer } = require('./bridge-server');
 
@@ -249,6 +253,51 @@ ipcMain.handle('show-task-in-folder', (_event, id) => {
   const destination = taskDestination(id);
   if (!destination) return { success: false, error: 'FILE_NOT_FOUND' };
   require('electron').shell.showItemInFolder(destination);
+  return { success: true };
+});
+
+// Checksum of a downloaded file (by task id), compared with a pasted value if any.
+ipcMain.handle('verify-checksum', async (_event, id, expected) => {
+  const destination = taskDestination(id);
+  if (!destination) return { success: false, error: 'FILE_NOT_FOUND' };
+  if (!fs.statSync(destination).isFile()) return { success: false, error: 'NOT_A_FILE' };
+  try {
+    return await verifyFile(destination, typeof expected === 'string' ? expected.slice(0, 300) : '');
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+
+// Site grabber: lists the files linked from a page (and its sub-pages at depth 2).
+// The user then picks what to download. No crawl through a configured proxy:
+// Node's fetch would go around it.
+ipcMain.handle('grab-site', async (_event, url, options = {}) => {
+  if (getSettings().proxy) return { success: false, error: 'GRAB_PROXY' };
+  if (typeof url !== 'string' || url.length > 4096) return { success: false, error: 'INVALID_URL' };
+  try {
+    const depth = options && options.depth === 2 ? 2 : 1;
+    const result = await grabSite(url.trim(), { depth });
+    if (result.links.length === 0) return { success: false, error: 'GRAB_NO_LINKS', pages: result.pages };
+    const data = sanitizeLinks({ source: 'page', pageUrl: result.pageUrl, referer: result.pageUrl, links: result.links });
+    return { success: true, pages: result.pages, data };
+  } catch (error) {
+    return { success: false, error: error.message === 'INVALID_URL' || error.message === 'PAGE_UNREACHABLE' ? error.message : 'GRAB_FAILED' };
+  }
+});
+
+ipcMain.handle('select-torrent-file', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openFile'],
+    filters: [{ name: 'Torrent / Metalink', extensions: ['torrent', 'metalink', 'meta4'] }],
+  });
+  return result.canceled ? null : result.filePaths[0];
+});
+
+// Files produced by the cutter, the only raw paths the renderer may reveal.
+const producedFiles = new Set();
+ipcMain.handle('reveal-produced-file', (_event, filePath) => {
+  if (!producedFiles.has(filePath) || !fs.existsSync(filePath)) return { success: false, error: 'FILE_NOT_FOUND' };
+  require('electron').shell.showItemInFolder(filePath);
   return { success: true };
 });
 
@@ -528,7 +577,8 @@ app.whenReady().then(async () => {
     require('electron').shell.openExternal(targetUrl);
   });
 
-  ipcMain.on('start-download', (event, id, url, options) => {
+  // Every download start goes through here, so the free quota also covers DVR recordings.
+  function startDownload(id, url, options) {
     if (currentLicenseStatus === 'FREE') {
       const used = quotaManager.getUsedCount();
       if (used >= 10) {
@@ -538,7 +588,7 @@ app.whenReady().then(async () => {
             error: 'Quota gratuit épuisé (10/10). Veuillez activer une licence PRO ou ELITE pour continuer.' 
           });
         }
-        return;
+        return false;
       }
     }
     const accepted = dlManager && dlManager.download(id, url, options);
@@ -551,6 +601,11 @@ app.whenReady().then(async () => {
         });
       }
     }
+    return Boolean(accepted);
+  }
+
+  ipcMain.on('start-download', (_event, id, url, options) => {
+    startDownload(id, url, options);
   });
 
   ipcMain.on('cancel-download', (event, id) => {
@@ -627,71 +682,104 @@ app.whenReady().then(async () => {
     return result.filePaths[0];
   });
 
-  ipcMain.handle('ffmpeg-cut', async (event, options) => {
-     if (dlManager) return dlManager.ffmpegCutVideo(options);
-     return { success: false, error: 'Manager not ready' };
+  ipcMain.handle('ffmpeg-cut', async (_event, options) => {
+    if (!dlManager) return { success: false, error: 'Manager not ready' };
+    const result = await dlManager.ffmpegCutVideo(options || {});
+    if (result.success) producedFiles.add(result.dest);
+    return result;
   });
 
   ipcMain.handle('get-saved-folder', () => {
     return store.get('output_folder', '');
   });
 
-  // --- DVR & WATCHLIST SYSTEM ---
-  ipcMain.handle('get-watchlist', () => {
-    return store.get('watchlist', []);
-  });
-
-  ipcMain.on('add-to-watchlist', (event, item) => {
+  // --- DVR: record watched channels automatically when they go live ---
+  const MAX_WATCHLIST = 50;
+  const DVR_INTERVAL_MS = 3 * 60 * 1000;
+  const readWatchlist = () => {
     const list = store.get('watchlist', []);
-    if (!list.some(i => i.url === item.url)) {
-      list.push(item);
-      store.set('watchlist', list);
-    }
-  });
+    return Array.isArray(list) ? list.filter(item => item && typeof item.url === 'string') : [];
+  };
+  const watchKey = (item) => item.id || item.url;
 
-  ipcMain.on('remove-from-watchlist', (event, url) => {
-    let list = store.get('watchlist', []);
-    list = list.filter(i => i.url !== url);
+  ipcMain.handle('get-watchlist', () => readWatchlist());
+
+  ipcMain.handle('add-to-watchlist', (_event, item) => {
+    const list = readWatchlist();
+    let url;
+    try {
+      url = new URL(String(item && item.url || '').trim());
+    } catch {
+      return { success: false, error: 'INVALID_URL', list };
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return { success: false, error: 'INVALID_URL', list };
+    if (list.some(entry => entry.url === url.toString())) return { success: true, list };
+    if (list.length >= MAX_WATCHLIST) return { success: false, error: 'WATCHLIST_FULL', list };
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 120) : url.hostname;
+    list.push({
+      id: crypto.randomBytes(6).toString('hex'),
+      url: url.toString(),
+      name,
+      outputFolder: typeof item.outputFolder === 'string' ? item.outputFolder.slice(0, 1024) : '',
+      addedAt: Date.now(),
+      lastRecordingAt: null,
+    });
     store.set('watchlist', list);
+    setTimeout(checkWatchlist, 1000);
+    return { success: true, list };
   });
 
-  // Background Scheduler for DVR
-  setInterval(async () => {
-    const list = store.get('watchlist', []);
-    for (const item of list) {
-      // Don't check if already downloading
-      if (dlManager && dlManager.tasks && dlManager.tasks.has(item.id)) continue;
-      
-      try {
-        const ytDlpPath = dlManager.getYtDlpPath();
-        const { spawn } = require('child_process');
-        const proc = spawn(ytDlpPath, [
-          item.url,
-          '--simulate',
-          '--no-playlist',
-          '--print', 'is_live',
-          '--quiet'
-        ]);
-        
-        let output = '';
-        proc.stdout.on('data', d => { output += d.toString(); });
-        
-        proc.on('close', () => {
-          const isLive = output.trim() === 'True';
-          if (isLive) {
-            console.log(`[DVR] ${item.url} is LIVE! Auto-starting download...`);
-            // Start download with relentless mode automatically
-            const options = { ...item.options, isLive: true, relentlessMode: true };
-            if (dlManager) dlManager.download(item.id, item.url, options);
-          }
-        });
-        
-        setTimeout(() => { try { proc.kill(); } catch {} }, 30000);
-      } catch (e) {
-        console.error('[DVR] Error checking live status:', e);
-      }
+  ipcMain.handle('remove-from-watchlist', (_event, key) => {
+    const list = readWatchlist().filter(item => watchKey(item) !== key);
+    store.set('watchlist', list);
+    return list;
+  });
+
+  const dvrRecordings = new Map(); // watch key -> task id of the running recording
+  const dvrChecking = new Set();
+
+  function isLiveNow(url) {
+    return new Promise((resolve) => {
+      const { spawn } = require('child_process');
+      const proxyArgs = networkArguments({ ...getSettings(), speedLimitKBps: 0 });
+      const proc = spawn(dlManager.getYtDlpPath(), [url, '--simulate', '--no-playlist', '--print', 'is_live', '--quiet', ...proxyArgs], { windowsHide: true });
+      let output = '';
+      const timer = setTimeout(() => { try { proc.kill(); } catch { /* gone */ } }, 30000);
+      proc.stdout.on('data', (data) => { output += data.toString(); });
+      proc.on('error', () => { clearTimeout(timer); resolve(false); });
+      proc.on('close', () => { clearTimeout(timer); resolve(output.trim().split(/\s+/)[0] === 'True'); });
+    });
+  }
+
+  function checkWatchlist() {
+    if (!dlManager) return;
+    for (const item of readWatchlist()) {
+      const key = watchKey(item);
+      const running = dvrRecordings.get(key);
+      if ((running && dlManager.tasks.has(running)) || dvrChecking.has(key)) continue;
+      dvrChecking.add(key);
+      isLiveNow(item.url).then((live) => {
+        if (!live) return;
+        const id = `dvr-${crypto.randomBytes(4).toString('hex')}`;
+        const title = `${item.name || item.url} (live)`;
+        const options = {
+          format: 'optimized', isLive: true, relentlessMode: true, ghostMode: false, useCookies: false, autoCut: false,
+          outputFolder: item.outputFolder || store.get('output_folder', '') || app.getPath('downloads'),
+          language: getSettings().language, title,
+        };
+        console.log(`[DVR] ${item.url} is live: recording.`);
+        if (!startDownload(id, item.url, options)) return;
+        dvrRecordings.set(key, id);
+        store.set('watchlist', readWatchlist().map(entry => (watchKey(entry) === key ? { ...entry, lastRecordingAt: Date.now() } : entry)));
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('download-added', { id, url: item.url, options, title });
+          mainWindow.webContents.send('watchlist-updated', readWatchlist());
+        }
+      }).catch((error) => console.error('[DVR] live check failed:', error.message))
+        .finally(() => dvrChecking.delete(key));
     }
-  }, 3 * 60 * 1000); // Check every 3 minutes
+  }
+  setInterval(checkWatchlist, DVR_INTERVAL_MS);
 
 
   ipcMain.on('save-output-folder', (event, folder) => {
@@ -869,7 +957,7 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
   bridge.listen().catch((error) => console.error('[Bridge] not started:', error.message));
 
   
-  const aria2 = new Aria2Engine({ binPath: resolveAria2Path(), log: (message) => console.log(message) });
+  const aria2 = new Aria2Engine({ binPath: resolveAria2Path(), dataDir: appDataPath, log: (message) => console.log(message) });
   dlManager = new YtDlpManager(mainWindow, store, () => currentLicenseStatus, { taskStore, getSettings, aria2 });
   dlManager.restore();
   desktop = setupDesktopIntegration({ manager: dlManager, getSettings, getWindow: () => mainWindow, taskStore });

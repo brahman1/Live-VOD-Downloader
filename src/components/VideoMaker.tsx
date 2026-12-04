@@ -1,190 +1,129 @@
-import { useState } from 'react';
-import { Scissors, FileVideo, Zap, Target, FolderOpen, Video, Trash2, CheckCircle2, Loader2, PlaySquare } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Scissors, FileVideo, Loader2, FolderOpen, CheckCircle2 } from 'lucide-react';
 import { Translator } from '../App';
 
 interface VideoMakerProps {
   t: Translator;
-  defaultFolder: string;
+  /** File handed over from the history ("Cut" button). */
+  initialInput?: { path: string; nonce: number } | null;
 }
 
-export default function VideoMaker({ t, defaultFolder }: VideoMakerProps) {
+const TIME = /^(\d{1,2}:)?\d{1,2}:\d{2}(\.\d{1,3})?$|^\d+(\.\d{1,3})?$/;
+
+/** Cuts a segment out of a video with ffmpeg: stream copy (instant) or re-encode (frame-accurate). */
+export default function VideoMaker({ t, initialInput }: VideoMakerProps) {
   const [inputPath, setInputPath] = useState('');
   const [start, setStart] = useState('00:00:00');
-  const [end, setEnd] = useState('00:00:15');
+  const [end, setEnd] = useState('00:00:30');
   const [mode, setMode] = useState<'fast' | 'accurate'>('fast');
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [resultMsg, setResultMsg] = useState('');
-  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState('');
+  const [error, setError] = useState('');
 
-  const handleSelectInput = async () => {
-    if (window.electronAPI?.selectVideoFile) {
-      const file = await window.electronAPI.selectVideoFile();
-      if (file) setInputPath(file);
+  useEffect(() => {
+    if (initialInput?.path) {
+      setInputPath(initialInput.path);
+      setResult('');
+      setError('');
+    }
+  }, [initialInput]);
+
+  const selectInput = async () => {
+    const file = await window.electronAPI?.selectVideoFile?.();
+    if (file) {
+      setInputPath(file);
+      setResult('');
+      setError('');
     }
   };
 
-  const handleProcess = async () => {
-    if (!inputPath || !window.electronAPI) return;
-    setIsProcessing(true);
-    setResultMsg('');
-    setErr('');
+  const validTimes = TIME.test(start.trim()) && (!end.trim() || TIME.test(end.trim()));
 
+  const cut = async () => {
+    if (!inputPath || !validTimes || busy) return;
+    setBusy(true);
+    setResult('');
+    setError('');
     try {
-      const parts = inputPath.split(/[/\\]/);
-      const name = parts.pop() || 'video';
-      const baseFolder = defaultFolder || parts.join('\\');
-      const outputPath = `${baseFolder}\\${name.split('.')[0]}_cut_${Date.now()}.mp4`;
-
-      const options = {
-        input: inputPath,
-        start,
-        end,
-        mode,
-        outputPath
-      };
-
-      const result = await window.electronAPI.ffmpegCut(options);
-      
-      if (result.success) {
-        setResultMsg(t('VM_SUCCESS') + ' ' + result.dest);
-      } else {
-        setErr(result.error || t('SYSTEM_ERROR'));
-      }
-    } catch (e: any) {
-      setErr(e.message || t('SYSTEM_ERROR'));
+      const response = await window.electronAPI.ffmpegCut({ input: inputPath, start: start.trim(), end: end.trim(), mode, outputPath: '' });
+      if (response.success && response.dest) setResult(response.dest);
+      else setError(t(`ERR_${response.error || 'CUT_FAILED'}`));
+    } catch {
+      setError(t('ERR_CUT_FAILED'));
     } finally {
-      setIsProcessing(false);
+      setBusy(false);
     }
   };
+
+  const inputClass = 'bg-slate-50 border border-slate-300 rounded-xl py-2 px-3 text-slate-900 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/30 w-32';
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-500">
-      <div className="bg-gradient-to-br from-[#FE2C55]/10 to-[#25F4EE]/10 border border-[#FE2C55]/20 p-6 sm:p-8 rounded-3xl shadow-xl backdrop-blur-xl relative overflow-hidden">
-        <div className="absolute -top-12 -right-12 w-48 h-48 bg-[#25F4EE]/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-3 bg-gradient-to-br from-[#FE2C55] to-[#25F4EE] rounded-xl shadow-lg">
-            <Scissors className="w-6 h-6 text-white" />
-          </div>
-          <h2 className="text-2xl font-black bg-clip-text text-transparent bg-gradient-to-r from-[#FE2C55] to-[#25F4EE]">
-            Video Maker
-          </h2>
+    <div className="bg-white border border-slate-200/90 p-6 rounded-3xl shadow-sm space-y-5">
+      <div className="flex items-start gap-4">
+        <div className="p-3 bg-rose-50 rounded-xl border border-rose-100">
+          <Scissors className="w-6 h-6 text-rose-600" />
         </div>
-
-        <div className="space-y-6 relative z-10">
-          {/* Input File */}
-          <div className="bg-slate-900/60 border border-slate-700/50 p-5 rounded-2xl">
-            <label className="text-sm text-slate-400 font-medium mb-3 block">{t('VM_SELECT_TUPLE')}</label>
-            <div className="flex gap-3">
-              <div className="flex-1 bg-slate-800/50 rounded-xl px-4 py-3 border border-slate-700 flex items-center gap-3 overflow-hidden">
-                <FileVideo className="w-5 h-5 text-slate-500 shrink-0" />
-                <span className="truncate text-slate-300 text-sm font-mono flex-1">
-                  {inputPath || t('NO_FILE_SELECTED')}
-                </span>
-                {inputPath && (
-                  <button onClick={() => setInputPath('')} className="text-slate-500 hover:text-[#FE2C55] transition-colors">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-              <button
-                onClick={handleSelectInput}
-                className="px-5 py-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-slate-600 rounded-xl text-white font-medium transition-all duration-300 flex items-center gap-2 cursor-pointer shadow-lg shadow-black/20"
-              >
-                <FolderOpen className="w-4 h-4" />
-                {t('BROWSE')}
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Timeline */}
-            <div className="bg-slate-900/60 border border-slate-700/50 p-5 rounded-2xl">
-              <label className="text-sm text-slate-400 font-medium mb-4 flex items-center gap-2">
-                <PlaySquare className="w-4 h-4" />
-                {t('VM_TIMELINE')}
-              </label>
-              <div className="flex items-center gap-4">
-                <div className="flex-1">
-                  <label className="text-xs text-slate-500 mb-1 block">Start (HH:MM:SS)</label>
-                  <input
-                    type="text"
-                    value={start}
-                    onChange={(e) => setStart(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-center text-slate-200 focus:border-[#25F4EE] focus:ring-1 focus:ring-[#25F4EE] outline-none font-mono transition-colors"
-                  />
-                </div>
-                <div className="text-slate-600 font-light mt-4">-</div>
-                <div className="flex-1">
-                  <label className="text-xs text-slate-500 mb-1 block">End (HH:MM:SS)</label>
-                  <input
-                    type="text"
-                    value={end}
-                    onChange={(e) => setEnd(e.target.value)}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-center text-slate-200 focus:border-[#FE2C55] focus:ring-1 focus:ring-[#FE2C55] outline-none font-mono transition-colors"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Mode */}
-            <div className="bg-slate-900/60 border border-slate-700/50 p-5 rounded-2xl">
-              <label className="text-sm text-slate-400 font-medium mb-4 block">{t('VM_PROCESSING_MODE')}</label>
-              <div className="grid grid-cols-2 gap-3 h-[72px]">
-                <button
-                  onClick={() => setMode('fast')}
-                  className={`relative flex items-center justify-center gap-2 rounded-xl text-sm font-bold transition-all duration-300 border ${
-                    mode === 'fast'
-                      ? 'bg-[#25F4EE]/20 text-[#25F4EE] border-[#25F4EE]/50 shadow-[0_4px_15px_rgba(37,244,238,0.2)]'
-                      : 'bg-slate-800 text-slate-400 border-transparent hover:bg-slate-700 cursor-pointer'
-                  }`}
-                >
-                  <Zap className="w-4 h-4" />
-                  {t('VM_FAST_CUT')}
-                </button>
-                <button
-                  onClick={() => setMode('accurate')}
-                  className={`relative flex items-center justify-center gap-2 rounded-xl text-sm font-bold transition-all duration-300 border ${
-                    mode === 'accurate'
-                      ? 'bg-[#FE2C55]/20 text-[#FE2C55] border-[#FE2C55]/50 shadow-[0_4px_15px_rgba(254,44,85,0.2)]'
-                      : 'bg-slate-800 text-slate-400 border-transparent hover:bg-slate-700 cursor-pointer'
-                  }`}
-                >
-                  <Target className="w-4 h-4" />
-                  {t('VM_ACCURATE_CUT')}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Action button */}
-          <button
-            onClick={handleProcess}
-            disabled={!inputPath || isProcessing}
-            className={`w-full py-4 rounded-xl font-bold transition-all duration-300 flex items-center justify-center gap-3 ${
-              !inputPath || isProcessing
-                ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                : 'bg-gradient-to-r from-[#FE2C55] to-[#25F4EE] text-white hover:shadow-[0_8px_25px_rgba(254,44,85,0.4)] cursor-pointer hover:-translate-y-1'
-            }`}
-          >
-            {isProcessing ? <Loader2 className="w-5 h-5 animate-spin" /> : <Video className="w-5 h-5" />}
-            {isProcessing ? t('VM_PROCESSING') : t('VM_CUT_VIDEO')}
-          </button>
-
-          {/* Feedback */}
-          {err && (
-            <div className="p-4 bg-red-500/10 border border-red-500/20 text-red-400 rounded-xl text-sm flex gap-2 items-start mt-4">
-              <span className="block mt-0.5">⚠️</span> 
-              <span>{err}</span>
-            </div>
-          )}
-          {resultMsg && (
-            <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded-xl text-sm flex gap-2 items-start mt-4 break-all">
-              <CheckCircle2 className="w-5 h-5 shrink-0" />
-              <span>{resultMsg}</span>
-            </div>
-          )}
+        <div>
+          <h3 className="text-lg font-bold text-slate-900">{t('VM_TITLE')}</h3>
+          <p className="text-sm text-slate-500 font-medium">{t('VM_DESC')}</p>
         </div>
       </div>
+
+      <div className="flex gap-3 items-center">
+        <div className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center gap-3">
+          <FileVideo className="w-5 h-5 text-slate-400 shrink-0" />
+          <span className="truncate text-sm text-slate-700 font-mono" title={inputPath}>{inputPath || t('VM_NO_FILE')}</span>
+        </div>
+        <button onClick={selectInput} className="px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-bold border border-slate-300 cursor-pointer">
+          {t('VM_CHOOSE')}
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-4">
+        <label className="text-sm font-bold text-slate-700 space-y-1">
+          <span className="block">{t('VM_START')}</span>
+          <input value={start} onChange={(e) => setStart(e.target.value)} className={inputClass} aria-invalid={!TIME.test(start.trim())} />
+        </label>
+        <label className="text-sm font-bold text-slate-700 space-y-1">
+          <span className="block">{t('VM_END')}</span>
+          <input value={end} onChange={(e) => setEnd(e.target.value)} placeholder={t('VM_END_OPTIONAL')} className={inputClass} />
+        </label>
+        <div className="flex rounded-xl border border-slate-300 overflow-hidden text-sm font-bold" role="radiogroup" aria-label={t('VM_PROCESSING_MODE')}>
+          {(['fast', 'accurate'] as const).map(value => (
+            <button
+              key={value}
+              role="radio"
+              aria-checked={mode === value}
+              onClick={() => setMode(value)}
+              className={`px-4 py-2 cursor-pointer ${mode === value ? 'bg-rose-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
+            >
+              {value === 'fast' ? t('VM_FAST_CUT') : t('VM_ACCURATE_CUT')}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="text-xs text-slate-500 font-medium">{mode === 'fast' ? t('VM_FAST_HINT') : t('VM_ACCURATE_HINT')}</p>
+      {!validTimes && <p className="text-xs font-bold text-amber-700">{t('VM_TIME_FORMAT')}</p>}
+
+      <button
+        onClick={cut}
+        disabled={!inputPath || !validTimes || busy}
+        className="w-full py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black flex items-center justify-center gap-2 cursor-pointer"
+      >
+        {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Scissors className="w-5 h-5" />}
+        {busy ? t('VM_PROCESSING') : t('VM_CUT_VIDEO')}
+      </button>
+
+      {result && (
+        <div role="status" className="flex flex-wrap items-center gap-3 bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-sm">
+          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+          <span className="flex-1 min-w-0 truncate font-medium text-emerald-800" title={result}>{t('VM_SUCCESS')} {result}</span>
+          <button onClick={() => window.electronAPI?.revealProducedFile?.(result)} className="flex items-center gap-1.5 text-xs font-bold text-emerald-800 hover:underline cursor-pointer">
+            <FolderOpen className="w-4 h-4" /> {t('SHOW_IN_FOLDER')}
+          </button>
+        </div>
+      )}
+      {error && <p role="alert" className="text-sm font-bold text-rose-600">{error}</p>}
     </div>
   );
 }

@@ -27,7 +27,7 @@ export interface DownloadTask {
 
 /** Result of probing a link before download. */
 export interface UrlProbe {
-  kind: 'file' | 'media';
+  kind: 'file' | 'media' | 'torrent';
   fileName?: string;
   size?: number | null;
   resumable?: boolean | null;
@@ -65,6 +65,7 @@ export interface AppSettings {
   scheduleStart: string;
   scheduleStop: string;
   afterDone: 'none' | 'sleep' | 'shutdown';
+  siteRules: SiteRule[];
 }
 
 export interface DownloadOptions {
@@ -88,6 +89,14 @@ export interface DownloadOptions {
   category?: DownloadCategory;
   /** Folder chosen by the user, before any per-category sub-folder. */
   baseFolder?: string;
+  /** Published checksum checked by aria2 after download. */
+  checksum?: string;
+  /** Local .torrent / .metalink file handed to aria2. */
+  torrentFile?: string;
+  /** Connections per file (site rule). */
+  connections?: number;
+  /** Domain of the site rule applied to this download. */
+  siteRule?: string;
   isLive?: boolean;
   captureFromStart?: boolean;
   /** Explicitly enabled only by the browser extension's direct-stream action. */
@@ -112,4 +121,30 @@ export interface BrowserLinks {
 export interface BridgeStatus {
   port: number | null;
   paired: boolean;
+}
+
+export interface SiteRule {
+  domain: string;
+  folder: string;
+  /** 0 = default (16). */
+  connections: number;
+  /** '' = no browser cookies. */
+  cookieBrowser: string;
+}
+
+export interface WatchItem {
+  id?: string;
+  url: string;
+  name: string;
+  outputFolder?: string;
+  addedAt?: number;
+  lastRecordingAt?: number | null;
+}
+
+export interface ChecksumResult {
+  success: boolean;
+  algo?: string;
+  actual?: string;
+  match?: boolean | null;
+  error?: string;
 }

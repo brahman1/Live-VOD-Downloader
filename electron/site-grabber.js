@@ -1,0 +1,121 @@
+'use strict';
+
+const { classifyByUrl } = require('./url-router');
+
+const MAX_LINKS = 500;
+const MAX_PAGE_BYTES = 5 * 1024 * 1024;
+const LINK_PROTOCOLS = new Set(['http:', 'https:', 'ftp:']);
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+function decodeEntities(text) {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code) => {
+    if (code[0] === '#') {
+      const n = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : match;
+    }
+    return ENTITIES[code.toLowerCase()] ?? match;
+  });
+}
+
+function absolute(href, base) {
+  try {
+    const url = new URL(decodeEntities(href.trim()), base);
+    if (!LINK_PROTOCOLS.has(url.protocol)) return null;
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+const stripTags = (html) => decodeEntities(html.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 200);
+
+/**
+ * Links of an HTML page: anchors (with their text) and media/image sources.
+ * Regex-based on purpose: the main process has no DOM and never runs page scripts.
+ */
+function extractLinks(html, pageUrl) {
+  const source = String(html || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<script\b[\s\S]*?<\/script>/gi, '');
+  const baseTag = source.match(/<base\b[^>]*\bhref\s*=\s*["']([^"']+)["']/i);
+  const base = (baseTag && absolute(baseTag[1], pageUrl)) || pageUrl;
+  const links = new Map();
+  const add = (href, text) => {
+    const url = absolute(href, base);
+    if (!url) return;
+    const known = links.get(url);
+    if (!known) links.set(url, { url, text });
+    else if (!known.text && text) known.text = text;
+  };
+
+  const anchor = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi;
+  for (const m of source.matchAll(anchor)) add(m[1] ?? m[2] ?? m[3], stripTags(m[4]));
+
+  const media = /<(?:img|video|audio|source|track|embed)\b[^>]*?\b(?:src|data-src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+  for (const m of source.matchAll(media)) add(m[1] ?? m[2] ?? m[3], '');
+
+  return [...links.values()];
+}
+
+async function fetchPage(url, { fetchFn, timeoutMs }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchFn(url, {
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' },
+    });
+    const type = response.headers.get('content-type') || '';
+    if (!response.ok || !/text\/html|application\/xhtml/i.test(type)) return null;
+    const length = Number(response.headers.get('content-length') || 0);
+    if (length > MAX_PAGE_BYTES) return null;
+    const text = await response.text();
+    return { html: text.slice(0, MAX_PAGE_BYTES), finalUrl: response.url || url };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Collects the downloadable links of a page and, with depth 2, of the pages
+ * it links to on the same site (files may live on another host, e.g. a CDN).
+ * Pages themselves are crawled, not returned; other sites' pages are skipped.
+ */
+async function grabSite(startUrl, { depth = 1, maxPages = 30, fetchFn = fetch, timeoutMs = 15000 } = {}) {
+  const start = absolute(startUrl, undefined);
+  if (!start || !/^https?:/.test(start)) throw new Error('INVALID_URL');
+  const startHost = new URL(start).hostname;
+  const visited = new Set();
+  const found = new Map();
+  let frontier = [start];
+  let pages = 0;
+
+  for (let level = 1; level <= Math.min(2, Math.max(1, depth)) && frontier.length; level++) {
+    const next = [];
+    for (const pageUrl of frontier) {
+      if (visited.has(pageUrl) || pages >= maxPages) continue;
+      visited.add(pageUrl);
+      const page = await fetchPage(pageUrl, { fetchFn, timeoutMs });
+      if (!page) continue;
+      pages++;
+      for (const link of extractLinks(page.html, page.finalUrl)) {
+        const host = new URL(link.url).hostname;
+        const kind = classifyByUrl(link.url);
+        // Links without a file extension are most likely pages: crawl same-site ones, list none.
+        if (kind === 'unknown') {
+          if (host === startHost && level < depth) next.push(link.url);
+          continue;
+        }
+        if (!found.has(link.url) && found.size < MAX_LINKS) found.set(link.url, link);
+      }
+    }
+    frontier = next;
+  }
+
+  if (pages === 0) throw new Error('PAGE_UNREACHABLE');
+  return { pageUrl: start, pages, links: [...found.values()] };
+}
+
+module.exports = { extractLinks, grabSite, decodeEntities };

@@ -12,8 +12,11 @@ const FILE_EXTENSIONS = new Set([
   'mp4', 'mkv', 'webm', 'avi', 'mov', 'wmv', 'flv', 'm4v',
   'mp3', 'm4a', 'flac', 'wav', 'ogg', 'opus', 'aac',
   'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tif', 'tiff', 'psd',
-  'torrent',
+  'torrent', 'metalink', 'meta4',
 ]);
+// aria2 follows these: it fetches the description, then downloads what it lists.
+const TORRENT_EXTENSIONS = new Set(['torrent', 'metalink', 'meta4']);
+const TORRENT_CONTENT_TYPES = /application\/(x-bittorrent|metalink4?\+xml)/i;
 const STREAM_EXTENSIONS = new Set(['m3u8', 'mpd', 'f4m', 'ism']);
 const STREAM_CONTENT_TYPES = /mpegurl|dash\+xml|vnd\.ms-sstr/i;
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'ftp:', 'sftp:']);
@@ -82,11 +85,27 @@ function sanitizeFileName(name) {
   return /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(cleaned) ? `_${cleaned}` : cleaned;
 }
 
+/** Magnet links and .torrent/.metalink URLs: { kind: 'torrent', fileName } or null. */
+function torrentInfo(url) {
+  if (typeof url !== 'string') return null;
+  if (/^magnet:\?/i.test(url)) {
+    let name = '';
+    try { name = new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('dn') || ''; } catch { /* no name */ }
+    if (!/[?&]xt=urn:(btih|btmh):/i.test(url)) return null;
+    return { kind: 'torrent', fileName: sanitizeFileName(name), size: null, resumable: true, contentType: '' };
+  }
+  const parsed = parse(url);
+  if (!parsed || !TORRENT_EXTENSIONS.has(extensionOf(parsed.pathname))) return null;
+  return { kind: 'torrent', fileName: fileNameFrom('', url), size: null, resumable: true, contentType: '' };
+}
+
 /**
  * Decides which engine downloads a link. When a proxy is configured no network
  * probe is made (it would bypass the proxy); ambiguous links then go to yt-dlp.
  */
 async function probeUrl(url, { fetchFn = globalThis.fetch, timeoutMs = 8000, allowNetwork = true } = {}) {
+  const torrent = torrentInfo(url);
+  if (torrent) return torrent;
   const parsed = parse(url);
   if (!parsed) return { kind: 'media' };
   const byUrl = classifyByUrl(url);
@@ -124,7 +143,7 @@ async function probeUrl(url, { fetchFn = globalThis.fetch, timeoutMs = 8000, all
     const contentType = header('content-type');
     const contentDisposition = header('content-disposition');
     const byHeaders = classifyByHeaders({ contentType, contentDisposition });
-    const kind = byUrl === 'file' && byHeaders !== 'media' ? 'file' : byHeaders === 'file' ? 'file' : 'media';
+    const kind = TORRENT_CONTENT_TYPES.test(contentType) ? 'torrent' : byUrl === 'file' && byHeaders !== 'media' ? 'file' : byHeaders === 'file' ? 'file' : 'media';
 
     const range = header('content-range').match(/\/(\d+)$/);
     const length = Number.parseInt(range ? range[1] : header('content-length'), 10);
@@ -140,4 +159,4 @@ async function probeUrl(url, { fetchFn = globalThis.fetch, timeoutMs = 8000, all
   }
 }
 
-module.exports = { classifyByUrl, classifyByHeaders, probeUrl, sanitizeFileName, fileNameFrom };
+module.exports = { torrentInfo, classifyByUrl, classifyByHeaders, probeUrl, sanitizeFileName, fileNameFrom };

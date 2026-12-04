@@ -9,7 +9,9 @@ const { liveArguments } = require('./platform-adapters');
 const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
 const { toProgress, globalOptionsFromSettings, CONNECTIONS_PER_DOWNLOAD } = require('./aria2-engine');
-const { sanitizeFileName } = require('./url-router');
+const { sanitizeFileName, torrentInfo } = require('./url-router');
+const { aria2Checksum } = require('./checksum');
+const { matchRule, applyRule } = require('./site-rules');
 const { categoryFor, folderNameFor } = require('./categories');
 
 const USER_AGENTS = [
@@ -560,6 +562,12 @@ class YtDlpManager {
       this._finishTask(id, 'failed', 'ARIA2_MISSING');
       return;
     }
+    const isTorrent = Boolean(options.torrentFile || torrentInfo(task.url));
+    // Peers are reached directly: a torrent would bypass the user's proxy.
+    if (isTorrent && this.getSettings().proxy) {
+      this._finishTask(id, 'failed', 'ARIA2_TORRENT_PROXY');
+      return;
+    }
     try {
       await this.aria2.start(globalOptionsFromSettings(this.getSettings()));
 
@@ -584,10 +592,16 @@ class YtDlpManager {
         headers.push(`Cookie: ${options.customCookies.replace(/[\r\n]/g, '')}`);
       }
 
-      const gid = await this.aria2.add(task.url, { dir, out, headers });
+      const connections = Number(options.connections) > 0 ? Number(options.connections) : CONNECTIONS_PER_DOWNLOAD;
+      const checksum = options.checksum ? aria2Checksum(options.checksum) : null;
+      const gid = options.torrentFile
+        ? await this.aria2.addTorrent(options.torrentFile, { dir })
+        : isTorrent
+          ? await this.aria2.add(task.url, { dir })
+          : await this.aria2.add(task.url, { dir, out, headers, connections, checksum });
       task.gid = gid;
       this.gidToTask.set(gid, id);
-      this.sendLog(id, `aria2 : ${CONNECTIONS_PER_DOWNLOAD} connexions -> ${dir}`);
+      this.sendLog(id, isTorrent ? `aria2 : torrent -> ${dir}` : `aria2 : ${connections} connexions -> ${dir}${checksum ? ' (empreinte vérifiée à la fin)' : ''}`);
 
       // The user may have paused or cancelled while aria2 was starting.
       if (task.isCancelled || task.finished) {
@@ -617,6 +631,15 @@ class YtDlpManager {
       if (task.isPaused) return;
       this.sendToWindow('download-progress', { id, percent: progress.percent, speed: progress.speed, eta: progress.eta, size: progress.size });
       this.sendToWindow('download-segments', { id, segments: progress.segments, connections: progress.connections });
+    } else if (status.status === 'complete' && Array.isArray(status.followedBy) && status.followedBy.length) {
+      // A magnet's metadata, a .torrent or a metalink: aria2 now downloads the real files.
+      this.gidToTask.delete(status.gid);
+      for (const next of status.followedBy) {
+        this.gidToTask.set(next, id);
+        this.aria2.track(next);
+      }
+      task.gid = status.followedBy[0];
+      this.sendLog(id, 'aria2 : métadonnées reçues, téléchargement des fichiers.');
     } else if (status.status === 'complete') {
       this.gidToTask.delete(status.gid);
       task.gid = null;
@@ -667,6 +690,14 @@ class YtDlpManager {
     // Category (IDM-style) and, if enabled, a sub-folder per category. The
     // base folder is kept so a re-download never nests "Video/Video".
     const settings = this.getSettings();
+    // Per-site rule (folder, connections, browser cookies), applied once per download.
+    if (!options.siteRule) {
+      const rule = matchRule(url, settings.siteRules);
+      if (rule) {
+        options = applyRule(options, rule);
+        this.sendLog(id, `Règle du site appliquée : ${rule.domain}`);
+      }
+    }
     const category = categoryFor({ engine: options.engine, format: options.format, fileName: options.fileName, url });
     const baseFolder = options.baseFolder || options.outputFolder || app.getPath('downloads');
     options = {
@@ -1272,6 +1303,13 @@ class YtDlpManager {
           if (!this.tasks.get(id)?.isPaused) this.pause(id);
         }
       }
+      // Torrent peers never go through a proxy: pause them as soon as one is set.
+      if (settings.proxy) {
+        for (const id of new Set(this.gidToTask.values())) {
+          const task = this.tasks.get(id);
+          if (task && !task.isPaused && (task.options.torrentFile || torrentInfo(task.url))) this.pause(id);
+        }
+      }
     }
     this._processQueue();
   }
@@ -1793,10 +1831,19 @@ class YtDlpManager {
 
   ffmpegCutVideo(options) {
       return new Promise((resolve) => {
-          const { input, start, end, mode, outputPath } = options;
-          if (!input || !fs.existsSync(input)) {
-              return resolve({ success: false, error: 'Fichier source introuvable.' });
+          const { input, start, end, mode } = options;
+          if (typeof input !== 'string' || !input || !fs.existsSync(input) || !fs.statSync(input).isFile()) {
+              return resolve({ success: false, error: 'CUT_SOURCE_MISSING' });
           }
+          // "HH:MM:SS(.ms)", "MM:SS" or seconds; anything else is refused.
+          const TIME_RE = /^(\d{1,2}:)?\d{1,2}:\d{2}(\.\d{1,3})?$|^\d+(\.\d{1,3})?$/;
+          if ((start && !TIME_RE.test(String(start))) || (end && !TIME_RE.test(String(end)))) {
+              return resolve({ success: false, error: 'CUT_TIME_FORMAT' });
+          }
+          // The output sits next to the source; "fast" keeps the container, re-encoding makes an MP4.
+          const ext = path.extname(input);
+          const outputExt = mode === 'fast' ? (ext || '.mp4') : '.mp4';
+          const outputPath = path.join(path.dirname(input), `${path.basename(input, ext)}_cut_${Date.now()}${outputExt}`);
 
           const ffmpegBin = this.getFfmpegBin();
           if (os.platform() !== 'win32') {
@@ -1828,7 +1875,7 @@ class YtDlpManager {
                   resolve({ success: true, dest: outputPath });
               } else {
                   console.error("FFmpeg cut error:", errLog);
-                  resolve({ success: false, error: `Erreur FFmpeg (Code ${code})` });
+                  resolve({ success: false, error: 'CUT_FAILED' });
               }
           });
 

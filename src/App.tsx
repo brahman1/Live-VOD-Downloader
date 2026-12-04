@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { DownloadCloud, ListVideo, Settings as SettingsIcon, Rss, History, Terminal, ClipboardPaste, X, Power } from 'lucide-react';
+import { DownloadCloud, ListVideo, Settings as SettingsIcon, Rss, History, Terminal, ClipboardPaste, X, Power, Wrench } from 'lucide-react';
 import Dashboard from './components/Dashboard';
 import QueueManager from './components/QueueManager';
 import Settings from './components/Settings';
@@ -9,8 +9,9 @@ import LicenseModal from './components/LicenseModal';
 import SocialHub from './components/SocialHub';
 import HistoryManager from './components/HistoryManager';
 import LinksModal from './components/LinksModal';
+import Tools from './components/Tools';
 import { queueLinks } from './queueLinks';
-import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus } from './types';
+import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult } from './types';
 import locales from './locales.json';
 
 type Unsubscribe = () => void;
@@ -47,6 +48,15 @@ declare global {
       getBridgeStatus: () => Promise<BridgeStatus>;
       createPairingCode: () => Promise<{ code: string; expiresAt: number } | null>;
       revokeBridge: () => Promise<BridgeStatus>;
+      verifyChecksum: (id: string, expected?: string) => Promise<ChecksumResult>;
+      grabSite: (url: string, options: { depth: 1 | 2 }) => Promise<{ success: boolean; data?: BrowserLinks; pages?: number; error?: string }>;
+      selectTorrentFile: () => Promise<string | null>;
+      revealProducedFile: (filePath: string) => Promise<{ success: boolean; error?: string }>;
+      getWatchlist: () => Promise<WatchItem[]>;
+      addToWatchlist: (item: WatchItem) => Promise<{ success: boolean; error?: string; list: WatchItem[] }>;
+      removeFromWatchlist: (key: string) => Promise<WatchItem[]>;
+      onWatchlistUpdated: (callback: (list: WatchItem[]) => void) => Unsubscribe;
+      onDownloadAdded: (callback: (data: { id: string; url: string; options: DownloadOptions; title?: string }) => void) => Unsubscribe;
       cancelDownload: (id: string) => void;
       stopLive: (id: string) => void;
       pauseDownload: (id: string) => void;
@@ -83,7 +93,9 @@ export type Translator = (key: string) => string;
 export type Language = 'en' | 'fr';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'queue' | 'history' | 'settings' | 'socialhub'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'queue' | 'history' | 'settings' | 'socialhub' | 'tools'>('dashboard');
+  // Video handed from the history to the cutter (nonce re-opens the same file).
+  const [cutInput, setCutInput] = useState<{ path: string; nonce: number } | null>(null);
   const [tasks, setTasks] = useState<DownloadTask[]>([]);
   const [logs, setLogs] = useState<{id: string|null, message: string}[]>([]);
   const [showSupportWindow, setShowSupportWindow] = useState(false);
@@ -276,6 +288,13 @@ export default function App() {
         setBrowserLinks(data);
       }));
 
+      // Downloads started by the main process (DVR recordings) join the queue view.
+      unsubscribers.push(window.electronAPI.onDownloadAdded?.(({ id, url, options, title }) => {
+        setTasks(prev => (prev.some(task => task.id === id) ? prev : [...prev, {
+          id, url, options, title, createdAt: Date.now(), status: 'pending', progress: 0, speed: '', eta: '', size: '', destination: ''
+        }]));
+      }));
+
       unsubscribers.push(apiAny.onAppUpdateNotAvailable?.(() => {
         setAppUpdate(prev => ({
           ...prev,
@@ -406,6 +425,11 @@ export default function App() {
     setActiveTab('queue');
     if (skipped > 0) setShowLicenseModal(true);
   };
+  const handleCut = (task: DownloadTask) => {
+    if (!task.destination) return;
+    setCutInput({ path: task.destination, nonce: Date.now() });
+    setActiveTab('tools');
+  };
   const acceptClipboardOffer = () => {
     if (!clipboardOffer) return;
     setIncomingUrl({ url: clipboardOffer.url, nonce: Date.now() });
@@ -467,6 +491,13 @@ export default function App() {
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${activeTab === 'socialhub' ? 'bg-purple-500/10 text-purple-700 font-black border-l-4 border-purple-500 shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
             >
               <Rss className="w-4 h-4 text-amber-500" /> {t('TAB_SITTER')}
+            </button>
+
+            <button 
+              onClick={() => setActiveTab('tools')}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${activeTab === 'tools' ? 'bg-cyan-500/10 text-cyan-700 font-black border-l-4 border-cyan-500 shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
+            >
+              <Wrench className="w-4 h-4 text-rose-500" /> {t('TAB_TOOLS')}
             </button>
 
             <button 
@@ -622,6 +653,7 @@ export default function App() {
               remainingDownloads={quota.remainingDownloads}
               onOpenLicense={() => setShowLicenseModal(true)}
               incomingUrl={incomingUrl}
+              onGrabbedLinks={setBrowserLinks}
             />
           </div>
           
@@ -648,6 +680,7 @@ export default function App() {
               onOpenFile={handleOpenFile}
               onShowInFolder={handleShowInFolder}
               onRedownload={handleRedownload}
+              onCut={handleCut}
               t={t}
             />
           )}
@@ -655,6 +688,9 @@ export default function App() {
           <div className={activeTab === 'socialhub' ? '' : 'hidden'}>
             <SocialHub onStartDownload={handleStartDownload} t={t} />
           </div>
+          {activeTab === 'tools' && (
+            <Tools t={t} outputFolder={outputFolder || defaultFolder} cutInput={cutInput} />
+          )}
           {activeTab === 'settings' && <Settings language={language} setLanguage={changeLanguage} settings={settings} onUpdateSettings={updateSettings} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} appVersion={appVersion} />}
         </div>
       </main>

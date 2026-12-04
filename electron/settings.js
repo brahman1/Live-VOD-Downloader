@@ -2,6 +2,7 @@
 
 const { clampConcurrency } = require('./download-queue');
 const { TIME } = require('./scheduler');
+const { normalizeRules } = require('./site-rules');
 
 const COOKIE_BROWSERS = ['chrome', 'firefox', 'edge', 'brave', 'opera', 'vivaldi', 'safari'];
 const LANGUAGES = ['en', 'fr'];
@@ -28,6 +29,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   scheduleStop: '08:00',
   /** What to do once every download has finished. */
   afterDone: 'none',
+  /** Per-site rules: { domain, folder, connections, cookieBrowser }. */
+  siteRules: [],
 });
 
 /** Returns a complete, valid settings object. Invalid values fall back to the previous or default value. */
@@ -55,6 +58,7 @@ function normalizeSettings(input, base = DEFAULT_SETTINGS) {
   if (TIME.test(src.scheduleStart || '')) out.scheduleStart = src.scheduleStart;
   if (TIME.test(src.scheduleStop || '')) out.scheduleStop = src.scheduleStop;
   if (AFTER_DONE_ACTIONS.includes(src.afterDone)) out.afterDone = src.afterDone;
+  if ('siteRules' in src) out.siteRules = normalizeRules(src.siteRules);
 
   return out;
 }

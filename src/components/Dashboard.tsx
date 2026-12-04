@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
-import { Download, Link, Shuffle, Sparkles, RefreshCw, Radio, FileVideo, ClipboardPaste, FolderOpen, Loader2, PlayCircle, ShieldCheck, Zap, FileDown } from 'lucide-react';
-import { DownloadOptions, UrlProbe } from '../types';
+import { Download, Link, Shuffle, Sparkles, RefreshCw, Radio, FileVideo, ClipboardPaste, FolderOpen, Loader2, PlayCircle, ShieldCheck, Zap, FileDown, Magnet, Fingerprint } from 'lucide-react';
+import { DownloadOptions, UrlProbe, BrowserLinks } from '../types';
 import { Translator } from '../App';
 import BatchAdd from './BatchAdd';
+import SiteGrabber from './SiteGrabber';
 
 interface DashboardProps {
   onStartDownload: (url: string, options: DownloadOptions) => string;
@@ -15,6 +16,8 @@ interface DashboardProps {
   onOpenLicense?: () => void;
   /** Link handed over from outside (clipboard monitor); checked right away. */
   incomingUrl?: { url: string; nonce: number } | null;
+  /** Links found by the site grabber, shown in the link picker. */
+  onGrabbedLinks?: (data: BrowserLinks) => void;
 }
 
 interface VideoMetadata {
@@ -28,13 +31,15 @@ interface VideoMetadata {
   error?: string;
 }
 
-export default function Dashboard({ onStartDownload, t, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', remainingDownloads = 10, onOpenLicense, incomingUrl }: DashboardProps) {
+export default function Dashboard({ onStartDownload, t, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', remainingDownloads = 10, onOpenLicense, incomingUrl, onGrabbedLinks }: DashboardProps) {
   const [url, setUrl] = useState('');
   // We no longer have a manual 'live' vs 'video' tab. It's inferred.
   const [inferredType, setInferredType] = useState<'live' | 'video'>('video');
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
   // Set when the link is a plain file: it skips yt-dlp and goes to aria2.
   const [fileProbe, setFileProbe] = useState<UrlProbe | null>(null);
+  // Optional published checksum: aria2 verifies the file once downloaded.
+  const [expectedChecksum, setExpectedChecksum] = useState('');
   
   const [format, setFormat] = useState<DownloadOptions['format']>('optimized');
   const [resolution, setResolution] = useState<'1080' | '720' | '480' | '360'>(() => licenseStatus === 'FREE' ? '720' : '1080');
@@ -87,7 +92,8 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
     
     try {
       const probe = await window.electronAPI.probeUrl?.(targetUrl);
-      if (probe?.kind === 'file') {
+      if (probe?.kind === 'file' || probe?.kind === 'torrent') {
+        setExpectedChecksum('');
         setFileProbe(probe);
         setIsChecking(false);
         return;
@@ -190,11 +196,28 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
       autoCut: false,
       outputFolder,
       engine: 'aria2',
-      fileName: fileProbe.fileName || undefined,
+      fileName: fileProbe.kind === 'torrent' ? undefined : fileProbe.fileName || undefined,
       title: fileProbe.fileName || undefined,
+      checksum: fileProbe.kind === 'file' && expectedChecksum.trim() ? expectedChecksum.trim() : undefined,
     });
     setUrl('');
     setFileProbe(null);
+    setExpectedChecksum('');
+  };
+
+  // A local .torrent / .metalink file goes straight to aria2.
+  const handleOpenTorrentFile = async () => {
+    const file = await window.electronAPI?.selectTorrentFile?.();
+    if (!file) return;
+    if (licenseStatus === 'FREE' && remainingDownloads <= 0) {
+      onOpenLicense?.();
+      return;
+    }
+    const name = file.split(/[\\/]/).pop() || file;
+    onStartDownload(`file:///${file.replace(/\\/g, '/')}`, {
+      format: 'master', useCookies: false, ghostMode: false, relentlessMode: false, autoCut: false,
+      outputFolder, engine: 'aria2', torrentFile: file, title: name,
+    });
   };
 
   return (
@@ -239,6 +262,15 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
               )}
             </div>
 
+            {!url && !metadata && !fileProbe && (
+              <button
+                onClick={handleOpenTorrentFile}
+                className="flex items-center gap-2 text-xs font-bold text-slate-500 hover:text-cyan-700 cursor-pointer"
+              >
+                <Magnet className="w-4 h-4" /> {t('OPEN_TORRENT_FILE')}
+              </button>
+            )}
+
             {checkError && (
               <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm font-bold">
                  🚨 {t(checkError) || checkError}
@@ -255,7 +287,7 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
                   <div className="flex-1 min-w-0">
                     <h3 className="font-bold text-slate-900 truncate" title={fileProbe.fileName || url}>{fileProbe.fileName || url}</h3>
                     <div className="flex items-center flex-wrap gap-2 mt-2 text-xs font-bold">
-                      <span className="bg-slate-100 px-2 py-1 rounded text-slate-600 border border-slate-200 uppercase tracking-wider">{t('FILE_DOWNLOAD')}</span>
+                      <span className="bg-slate-100 px-2 py-1 rounded text-slate-600 border border-slate-200 uppercase tracking-wider">{fileProbe.kind === 'torrent' ? t('TORRENT_DOWNLOAD') : t('FILE_DOWNLOAD')}</span>
                       {fileProbe.size ? (
                         <span className="bg-blue-50 text-blue-700 px-2 py-1 rounded border border-blue-200">{formatBytes(fileProbe.size)}</span>
                       ) : null}
@@ -278,6 +310,24 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
                     {t('MODIFY') || 'Modifier'}
                   </button>
                 </div>
+
+                {fileProbe.kind === 'torrent' ? (
+                  <p className="text-xs text-slate-500 font-medium px-1">{t('TORRENT_HINT')}</p>
+                ) : (
+                  <label className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center gap-3 shadow-sm">
+                    <Fingerprint className="w-5 h-5 text-slate-500 shrink-0" />
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-[10px] font-bold text-slate-500 uppercase">{t('CHECKSUM_EXPECTED')}</span>
+                      <input
+                        value={expectedChecksum}
+                        onChange={(e) => setExpectedChecksum(e.target.value)}
+                        placeholder={t('CHECKSUM_PLACEHOLDER')}
+                        spellCheck={false}
+                        className="w-full bg-transparent text-xs font-mono text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                      />
+                    </span>
+                  </label>
+                )}
 
                 <button
                   onClick={handleDownloadFile}
@@ -523,6 +573,8 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
             )}
           </div>
         </div>
+
+        <SiteGrabber t={t} onLinks={(data) => onGrabbedLinks?.(data)} />
 
         <BatchAdd
           onStartDownload={onStartDownload}

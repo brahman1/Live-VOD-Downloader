@@ -66,6 +66,8 @@ export default function QueueManager({ tasks: allTasks, onCancel, onStopLive, on
   const getHumanError = (errorMsg: string) => {
     if (errorMsg.includes('ARIA2_MISSING')) return { icon: <AlertCircle/>, text: t('ERR_ARIA2_MISSING'), color: 'text-red-400' };
     if (errorMsg.includes('ARIA2_PROXY_UNSUPPORTED')) return { icon: <ShieldAlert/>, text: t('ERR_ARIA2_PROXY'), color: 'text-amber-500' };
+    if (errorMsg.includes('ARIA2_TORRENT_PROXY')) return { icon: <ShieldAlert/>, text: t('ERR_TORRENT_PROXY'), color: 'text-amber-500' };
+    if (errorMsg.startsWith('ARIA2|32|')) return { icon: <AlertCircle/>, text: t('ERR_CHECKSUM_MISMATCH'), color: 'text-red-500' };
     if (errorMsg.startsWith('ARIA2')) return { icon: <AlertCircle/>, text: t('ERR_ARIA2_FAILED'), color: 'text-red-400' };
     if (errorMsg.includes('SUB_ONLY')) return { icon: <Lock/>, text: t('SUB_ONLY'), color: 'text-purple-400' };
     if (errorMsg.includes('RESTRICTED')) return { icon: <ShieldAlert/>, text: t('RESTRICTED'), color: 'text-orange-400' };
