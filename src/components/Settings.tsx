@@ -1,9 +1,13 @@
-import { Server, KeySquare, Cloud, CheckCircle2, Globe } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Server, KeySquare, Cloud, CheckCircle2, Globe, Gauge } from 'lucide-react';
 import { Language, Translator } from '../App';
+import { AppSettings } from '../types';
 
 interface SettingsProps {
   language: Language;
   setLanguage: (lang: Language) => void;
+  settings: AppSettings | null;
+  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings | undefined>;
   t: Translator;
   outputFolder: string;
   setOutputFolder: (folder: string) => void;
@@ -13,7 +17,91 @@ interface SettingsProps {
   appVersion?: string;
 }
 
-export default function Settings({ language, setLanguage, t, outputFolder, setOutputFolder, defaultFolder, appUpdate, setAppUpdate, appVersion = '1.2.0' }: SettingsProps) {
+function DownloadNetworkSettings({ settings, onUpdateSettings, t }: Pick<SettingsProps, 'settings' | 'onUpdateSettings' | 't'>) {
+  const [speedDraft, setSpeedDraft] = useState('');
+  const [proxyDraft, setProxyDraft] = useState('');
+  const [proxyRejected, setProxyRejected] = useState(false);
+
+  useEffect(() => {
+    if (!settings) return;
+    setSpeedDraft(String(settings.speedLimitKBps));
+    setProxyDraft(settings.proxy);
+  }, [settings]);
+
+  if (!settings) return null;
+
+  const saveProxy = async () => {
+    const proxy = proxyDraft.trim();
+    if (proxy === settings.proxy) return;
+    const saved = await onUpdateSettings({ proxy });
+    // The main process ignores malformed proxies and keeps the previous value.
+    setProxyRejected(Boolean(saved) && saved!.proxy !== proxy);
+  };
+
+  const inputClass = 'w-full bg-slate-50 border border-slate-300 rounded-xl py-2.5 px-4 text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all font-semibold text-sm';
+
+  return (
+    <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
+      <div className="flex items-start gap-4 mb-5">
+        <div className="p-3 bg-purple-50 rounded-xl border border-purple-100">
+          <Gauge className="w-6 h-6 text-purple-600" />
+        </div>
+        <div className="flex-1">
+          <h3 className="text-lg font-bold text-slate-900">{t('DOWNLOADS_NETWORK_TITLE')}</h3>
+          <p className="text-sm text-slate-500 font-medium">{t('DOWNLOADS_NETWORK_DESC')}</p>
+        </div>
+      </div>
+
+      <div className="grid gap-5 md:grid-cols-3">
+        <label className="block">
+          <span className="text-sm font-bold text-slate-800">{t('MAX_CONCURRENT_LABEL')} : {settings.maxConcurrent}</span>
+          <input
+            type="range"
+            min={1}
+            max={10}
+            value={settings.maxConcurrent}
+            onChange={(e) => onUpdateSettings({ maxConcurrent: Number(e.target.value) })}
+            className="w-full mt-3 accent-indigo-600 cursor-pointer"
+          />
+          <span className="text-xs text-slate-500">{t('MAX_CONCURRENT_HINT')}</span>
+        </label>
+
+        <label className="block">
+          <span className="text-sm font-bold text-slate-800">{t('SPEED_LIMIT_LABEL')}</span>
+          <input
+            type="number"
+            min={0}
+            step={100}
+            inputMode="numeric"
+            value={speedDraft}
+            onChange={(e) => setSpeedDraft(e.target.value)}
+            onBlur={() => onUpdateSettings({ speedLimitKBps: Number(speedDraft) || 0 })}
+            className={`${inputClass} mt-2`}
+          />
+          <span className="text-xs text-slate-500">{t('SPEED_LIMIT_HINT')}</span>
+        </label>
+
+        <label className="block">
+          <span className="text-sm font-bold text-slate-800">{t('PROXY_LABEL')}</span>
+          <input
+            type="text"
+            placeholder="socks5://127.0.0.1:1080"
+            value={proxyDraft}
+            onChange={(e) => { setProxyDraft(e.target.value); setProxyRejected(false); }}
+            onBlur={saveProxy}
+            aria-invalid={proxyRejected}
+            className={`${inputClass} mt-2 ${proxyRejected ? 'border-red-400' : ''}`}
+          />
+          <span className={`text-xs ${proxyRejected ? 'text-red-600 font-semibold' : 'text-slate-500'}`}>
+            {proxyRejected ? t('PROXY_INVALID') : t('PROXY_HINT')}
+          </span>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+export default function Settings({ language, setLanguage, settings, onUpdateSettings, t, outputFolder, setOutputFolder, defaultFolder, appUpdate, setAppUpdate, appVersion = '1.2.0' }: SettingsProps) {
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-500 pb-20">
       
@@ -118,18 +206,8 @@ export default function Settings({ language, setLanguage, t, outputFolder, setOu
         </div>
       </div>
 
-      {/* Proxies */}
-      <div className="bg-white border border-slate-200/90 p-6 rounded-2xl opacity-60 pointer-events-none shadow-sm">
-        <div className="flex items-start gap-4 mb-4">
-          <div className="p-3 bg-purple-50 rounded-xl border border-purple-100">
-            <Server className="w-6 h-6 text-purple-600" />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-lg font-bold text-slate-900">{t('NETWORK_TITLE')}</h3>
-            <p className="text-sm text-slate-500 font-medium">{t('NETWORK_DESC')}</p>
-          </div>
-        </div>
-      </div>
+      {/* Downloads & network */}
+      <DownloadNetworkSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
 
       {/* App Version & Updates */}
       <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">

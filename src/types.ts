@@ -1,7 +1,10 @@
+export type DownloadStatus = 'pending' | 'downloading' | 'paused' | 'completed' | 'error';
+
 export interface DownloadTask {
   id: string;
   url: string;
-  status: 'pending' | 'downloading' | 'paused' | 'completed' | 'error';
+  title?: string;
+  status: DownloadStatus;
   progress: number;
   speed: string;
   eta: string;
@@ -10,6 +13,35 @@ export interface DownloadTask {
   errorMsg?: string;
   options: DownloadOptions;
   thumbnail?: string; // Random placeholder or generated
+  createdAt?: number;
+  finishedAt?: number;
+  /** True when the app was closed while this download was running. */
+  interrupted?: boolean;
+}
+
+/** Download record persisted by the main process (no live speed/ETA). */
+export interface StoredTask {
+  id: string;
+  url: string;
+  title?: string;
+  status: DownloadStatus;
+  progress?: number;
+  size?: string;
+  destination?: string;
+  errorMsg?: string;
+  options: DownloadOptions;
+  createdAt?: number;
+  finishedAt?: number;
+  interrupted?: boolean;
+}
+
+export interface AppSettings {
+  maxConcurrent: number;
+  /** 0 means unlimited. Applied per download. */
+  speedLimitKBps: number;
+  proxy: string;
+  language: 'en' | 'fr';
+  defaultCookieBrowser: string;
 }
 
 export interface DownloadOptions {
@@ -23,6 +55,8 @@ export interface DownloadOptions {
   autoCut: boolean;
   outputFolder?: string;
   language?: 'en' | 'fr';
+  /** Display title known when the download was added (e.g. from the preview). */
+  title?: string;
   isLive?: boolean;
   captureFromStart?: boolean;
   /** Explicitly enabled only by the browser extension's direct-stream action. */

@@ -1,6 +1,7 @@
 import { DownloadTask } from '../types';
 import { XCircle, Play, AlertCircle, HardDrive, ShieldAlert, WifiOff, FileVideo, Pause, AlertTriangle, Lock, Trash2 } from 'lucide-react';
 import { Translator } from '../App';
+import { taskTitle } from '../taskDisplay';
 
 interface QueueManagerProps {
   tasks: DownloadTask[];
@@ -12,8 +13,8 @@ interface QueueManagerProps {
   t: Translator;
 }
 
-const isVideoDownload = (task: DownloadTask) =>
-  task.options.format === 'video_all' || task.options.format === 'video_only';
+// Lives restart from "now" when resumed, so they get Stop & save instead of pause.
+const isPausable = (task: DownloadTask) => !task.options.isLive;
 
 export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onResume, onRemove, t }: QueueManagerProps) {
 
@@ -56,12 +57,17 @@ export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onR
             <div className="w-24 h-16 bg-slate-100 rounded-xl shrink-0 border border-slate-200 relative overflow-hidden flex items-center justify-center shadow-sm">
               <div className="absolute inset-0 bg-gradient-to-tr from-cyan-100/50 to-purple-100/50"></div>
               <Play className="w-5 h-5 text-slate-400" />
-              <div className="absolute top-1 left-1 bg-red-500 px-1.5 py-0.5 rounded text-[10px] font-bold text-white shadow-md shadow-red-500/20">LIVE</div>
+              {task.options.isLive && (
+                <div className="absolute top-1 left-1 bg-red-500 px-1.5 py-0.5 rounded text-[10px] font-bold text-white shadow-md shadow-red-500/20">LIVE</div>
+              )}
             </div>
 
             {/* URL + format meta */}
             <div className="flex-1 min-w-0">
-              <h4 className="text-sm font-bold text-slate-900 truncate leading-relaxed" title={task.url}>{task.url}</h4>
+              <h4 className="text-sm font-bold text-slate-900 truncate leading-relaxed" title={taskTitle(task)}>{taskTitle(task)}</h4>
+              {taskTitle(task) !== task.url && (
+                <p className="text-[11px] text-slate-400 truncate" title={task.url}>{task.url}</p>
+              )}
               <div className="text-xs text-slate-500 flex gap-2 mt-1">
                 <span className="capitalize">{task.options.format}</span>
                 <span>•</span>
@@ -72,11 +78,10 @@ export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onR
 
           {/* Control Buttons — always below, never overflow */}
           <div className="flex items-center gap-2">
-            {(task.status === 'downloading' || task.status === 'paused') && !task.speed?.includes(t('SAVING')) && (
+            {(task.status === 'pending' || task.status === 'downloading' || task.status === 'paused') && !task.speed?.includes(t('SAVING')) && (
               <>
-                {/* Pause / Resume uniquement pour les téléchargements vidéo (pas les lives) */}
-                {isVideoDownload(task) && (
-                  task.status === 'downloading' ? (
+                {isPausable(task) && (
+                  task.status !== 'paused' ? (
                     <button
                       onClick={() => onPause(task.id)}
                       className="flex items-center gap-1.5 py-1.5 px-3 bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20 hover:text-yellow-300 rounded-lg transition-all duration-300 cursor-pointer group text-xs border border-transparent hover:border-yellow-500/30 hover:shadow-[0_5px_15px_rgba(234,179,8,0.3)] hover:-translate-y-0.5"
@@ -107,7 +112,7 @@ export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onR
               </>
             )}
             
-            {(task.status === 'completed' || task.status === 'error' || task.status === 'downloading' || task.status === 'paused') && (
+            {(task.status === 'completed' || task.status === 'error' || task.status === 'pending' || task.status === 'downloading' || task.status === 'paused') && (
               <button
                 onClick={() => onRemove(task.id)}
                 className="flex items-center gap-1.5 py-1.5 px-3 bg-white text-slate-600 hover:bg-red-50 hover:text-red-600 rounded-lg transition-all duration-300 cursor-pointer group text-xs border border-slate-200 hover:border-red-200 shadow-sm"
@@ -151,17 +156,17 @@ export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onR
               <div className="flex items-center gap-2 p-2 bg-yellow-500/10 rounded-lg border border-yellow-500/20 shadow-[0_0_10px_rgba(234,179,8,0.1)]">
                 <AlertTriangle className="w-4 h-4 text-yellow-500 shrink-0" />
                 <span className="text-xs text-yellow-400">
-                  {isVideoDownload(task) ? t('PAUSE_VIDEO_WARNING') : t('PAUSE_WARNING')}
+                  {task.interrupted ? t('PAUSE_INTERRUPTED') : isPausable(task) ? t('PAUSE_VIDEO_WARNING') : t('PAUSE_WARNING')}
                 </span>
               </div>
             </div>
           )}
 
-          {task.status === 'downloading' && (
+          {(task.status === 'downloading' || task.status === 'pending') && (
             <div className="space-y-2">
               <div className="flex justify-between text-xs font-bold text-cyan-600">
                 <span className="animate-pulse">
-                  {task.progress === 0 && /Connexion|Connecting|Flux détecté|Stream detected/.test(task.speed || '') ? task.speed : t('RECORDING')}
+                  {task.progress === 0 && /En attente|Queued|Connexion|Connecting|Flux détecté|Stream detected/.test(task.speed || '') ? task.speed : task.status === 'pending' ? t('STATUS_QUEUED') : t('RECORDING')}
                 </span>
                 <span>{task.progress}%</span>
               </div>

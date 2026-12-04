@@ -1,15 +1,18 @@
 import { DownloadTask } from '../types';
-import { ShieldAlert, WifiOff, AlertTriangle, Lock, Trash2, FolderOpen, History, CheckCircle2, XOctagon } from 'lucide-react';
+import { ShieldAlert, WifiOff, AlertTriangle, Lock, Trash2, FolderOpen, History, CheckCircle2, XOctagon, ExternalLink } from 'lucide-react';
 import { Translator } from '../App';
+import { taskTitle } from '../taskDisplay';
 
 interface HistoryManagerProps {
   tasks: DownloadTask[];
   onRemove: (id: string) => void;
   onClearAll: () => void;
+  onOpenFile: (id: string) => void;
+  onShowInFolder: (id: string) => void;
   t: Translator;
 }
 
-export default function HistoryManager({ tasks, onRemove, onClearAll, t }: HistoryManagerProps) {
+export default function HistoryManager({ tasks, onRemove, onClearAll, onOpenFile, onShowInFolder, t }: HistoryManagerProps) {
 
   const getHumanError = (errorMsg: string) => {
     if (errorMsg.includes('SUB_ONLY')) return { icon: <Lock/>, text: t('SUB_ONLY'), color: 'text-purple-400' };
@@ -52,18 +55,45 @@ export default function HistoryManager({ tasks, onRemove, onClearAll, t }: Histo
             </div>
 
             <div className="flex-1 min-w-0">
-              <h4 className="text-sm font-bold text-slate-900 truncate leading-relaxed" title={task.url}>{task.url}</h4>
+              <h4 className="text-sm font-bold text-slate-900 truncate leading-relaxed" title={taskTitle(task)}>{taskTitle(task)}</h4>
+              {taskTitle(task) !== task.url && (
+                <p className="text-[11px] text-slate-400 truncate" title={task.url}>{task.url}</p>
+              )}
               <div className="text-xs text-slate-500 flex gap-2 mt-1">
                 <span className="capitalize">{task.options.format}</span>
                 <span>•</span>
                 <span>{task.options.ghostMode ? t('GHOST_ON') : t('GHOST_OFF')}</span>
+                {task.size && (<><span>•</span><span>{task.size}</span></>)}
+                {task.finishedAt && (<><span>•</span><span>{new Date(task.finishedAt).toLocaleString()}</span></>)}
               </div>
             </div>
+
+            {task.status === 'completed' && task.destination && (
+              <>
+                <button
+                  onClick={() => onOpenFile(task.id)}
+                  className="p-2 text-slate-400 hover:bg-cyan-50 hover:text-cyan-700 rounded-lg transition-all duration-300"
+                  title={t('OPEN_FILE')}
+                  aria-label={t('OPEN_FILE')}
+                >
+                  <ExternalLink className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => onShowInFolder(task.id)}
+                  className="p-2 text-slate-400 hover:bg-cyan-50 hover:text-cyan-700 rounded-lg transition-all duration-300"
+                  title={t('SHOW_IN_FOLDER')}
+                  aria-label={t('SHOW_IN_FOLDER')}
+                >
+                  <FolderOpen className="w-4 h-4" />
+                </button>
+              </>
+            )}
             
             <button
                 onClick={() => onRemove(task.id)}
                 className="p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 rounded-lg transition-all duration-300 group"
                 title={t('REMOVE_BTN')}
+                aria-label={t('REMOVE_BTN')}
               >
                 <Trash2 className="w-4 h-4" />
             </button>
@@ -85,7 +115,7 @@ export default function HistoryManager({ tasks, onRemove, onClearAll, t }: Histo
             })() : (
                <div className="flex items-center gap-2 px-3 py-2 bg-slate-50 rounded-lg text-xs font-mono text-slate-600 border border-slate-200 break-all shadow-sm">
                   <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                  {task.options.outputFolder || t('DESTINATION_FOLDER')}
+                  {task.destination || task.options.outputFolder || t('DESTINATION_FOLDER')}
                </div>
             )}
           </div>

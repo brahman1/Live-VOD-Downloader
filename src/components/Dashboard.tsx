@@ -151,7 +151,7 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
         finalCookieFilePath = (metadata as any).stealthCookiePath;
     }
     
-    onStartDownload(url, { format, resolution, useCookies: finalUseCookies, cookieBrowser: finalCookieBrowser, cookieFilePath: finalCookieFilePath, ghostMode, relentlessMode, autoCut, outputFolder, isLive: inferredType === 'live', rawUrl: (metadata as any).rawUrl, cookies: (metadata as any).cookies });
+    onStartDownload(url, { format, resolution, useCookies: finalUseCookies, cookieBrowser: finalCookieBrowser, cookieFilePath: finalCookieFilePath, ghostMode, relentlessMode, autoCut, outputFolder, isLive: inferredType === 'live', title: metadata?.title || undefined, rawUrl: (metadata as any).rawUrl, cookies: (metadata as any).cookies });
     setUrl('');
     setMetadata(null);
   };

@@ -6,6 +6,8 @@ const os = require('os');
 const ffmpegPath = require('ffmpeg-static');
 const locales = require('../src/locales.json');
 const { liveArguments } = require('./platform-adapters');
+const { DownloadQueue } = require('./download-queue');
+const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
 
 const USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -14,17 +16,18 @@ const USER_AGENTS = [
 ];
 
 class YtDlpManager {
-  constructor(window, store, getLicenseStatus) {
+  constructor(window, store, getLicenseStatus, { taskStore = null, getSettings = () => DEFAULT_SETTINGS } = {}) {
     this.window = window;
     this.store = store;
     this.getLicenseStatus = getLicenseStatus;
+    this.taskStore = taskStore;
+    this.getSettings = getSettings;
     this.processes = new Map();
     this.destinations = new Map();
     this.tasks = new Map();
-    this.queue = [];
-    this.activeDownloads = 0;
-    this.MAX_CONCURRENT = 3;
-    this.language = 'en'; // default
+    const settings = getSettings();
+    this.queue = new DownloadQueue(settings.maxConcurrent);
+    this.language = settings.language || 'en';
     this.tempDir = path.join(os.tmpdir(), 'livevault-temp');
     if (!fs.existsSync(this.tempDir)) {
       try { fs.mkdirSync(this.tempDir, { recursive: true }); } catch (e) {}
@@ -151,9 +154,7 @@ class YtDlpManager {
   }
 
   _releaseSlot(task) {
-    if (!task || !task.hasActiveSlot) return;
-    task.hasActiveSlot = false;
-    this.activeDownloads = Math.max(0, this.activeDownloads - 1);
+    if (task) this.queue.release(task.id);
   }
 
   _finishTask(id, status, error) {
@@ -167,7 +168,7 @@ class YtDlpManager {
     this._releaseSlot(task);
     if (task.deleteRequested) this._deleteTaskFiles(id, task);
     this.tasks.delete(id);
-    this.queue = this.queue.filter(queued => queued.id !== id);
+    this.queue.remove(id);
     if (status === 'completed') this.sendToWindow('download-complete', { id });
     if (status === 'cancelled') this.sendToWindow('download-error', { id, error: 'CANCELED' });
     if (status === 'failed') this.sendToWindow('download-error', { id, error: error || 'PROCESS_ERROR' });
@@ -384,7 +385,36 @@ class YtDlpManager {
     });
   }
 
+  /** Mirrors download events into the persistent task store. */
+  _persistEvent(channel, payload) {
+    if (!this.taskStore || !payload || !payload.id) return;
+    const { id } = payload;
+    const record = this.taskStore.get(id);
+    if (!record) return;
+    switch (channel) {
+      case 'download-progress': {
+        const patch = { size: payload.size || record.size || '' };
+        if (Number.isFinite(payload.percent)) patch.progress = payload.percent;
+        if (record.status !== 'paused' && record.status !== 'error') patch.status = 'downloading';
+        this.taskStore.update(id, patch);
+        break;
+      }
+      case 'download-destination':
+        this.taskStore.update(id, { destination: payload.dest });
+        break;
+      case 'download-complete':
+        this.taskStore.update(id, { status: 'completed', progress: 100, errorMsg: undefined, finishedAt: Date.now() });
+        break;
+      case 'download-error':
+        this.taskStore.update(id, { status: 'error', errorMsg: payload.error, finishedAt: Date.now() });
+        break;
+      default:
+        break;
+    }
+  }
+
   sendToWindow(channel, payload) {
+    this._persistEvent(channel, payload);
     if (this.window && !this.window.isDestroyed() && this.window.webContents && !this.window.webContents.isDestroyed()) {
       this.window.webContents['send'](channel, payload);
     }
@@ -418,13 +448,14 @@ class YtDlpManager {
   }
 
   _processQueue() {
-    while (this.activeDownloads < this.MAX_CONCURRENT && this.queue.length > 0) {
-      const queued = this.queue.shift();
-      const task = this.tasks.get(queued.id);
-      if (!task || task.state !== 'queued') continue;
+    let id;
+    while ((id = this.queue.startNext()) !== null) {
+      const task = this.tasks.get(id);
+      if (!task || task.state !== 'queued') {
+        this.queue.release(id);
+        continue;
+      }
       task.state = 'running';
-      task.hasActiveSlot = true;
-      this.activeDownloads++;
       const startMsg = this.language === 'fr' ? `Démarrage: ${task.url}` : `Starting: ${task.url}`;
       this.sendLog(task.id, startMsg);
       this.sendToWindow('download-progress', {
@@ -463,7 +494,6 @@ class YtDlpManager {
     this.tasks.set(id, {
         id,
         state: 'queued',
-        hasActiveSlot: false,
         isCancelled: false,
         parts: [],
         url: url,
@@ -471,7 +501,16 @@ class YtDlpManager {
         isTikTokPhoto: isTikTokPhoto
     });
 
-    this.queue.push({ id, url, options });
+    if (this.taskStore) {
+      const title = typeof options.title === 'string' ? options.title.slice(0, 300) : undefined;
+      if (this.taskStore.has(id)) {
+        this.taskStore.update(id, { url, options, title, status: 'pending', progress: 0, errorMsg: undefined, finishedAt: undefined });
+      } else {
+        this.taskStore.create({ id, url, options, title });
+      }
+    }
+
+    this.queue.enqueue(id);
     this.sendLog(id, this.language === 'fr' ? 'Mis en file d\'attente...' : 'Queued...');
     this.sendToWindow('download-progress', { id, percent: 0, speed: 'En attente', eta: '', size: '' });
     this._processQueue();
@@ -586,6 +625,7 @@ class YtDlpManager {
       }
 
        args.push(...liveArguments(url, options.isLive, options.captureFromStart === true));
+       args.push(...networkArguments(this.getSettings()));
 
       const status = this.getLicenseStatus();
     if (status === 'FREE') {
@@ -789,8 +829,16 @@ class YtDlpManager {
         // --- PAUSE: process was killed by user to pause the download ---
         // The .part file must stay on disk for yt-dlp's -c flag to resume later.
         // Do NOT rename, do NOT send any completion event.
-        if (task && task.isPaused) {
+        if (task && task.isPaused && !task.isCancelled) {
           this.sendLog(id, 'Processus arrêté (pause). Fichier .part conservé pour reprise.');
+          // A paused download must give its slot back, otherwise a few pauses
+          // starve the whole queue.
+          this._releaseSlot(task);
+          if (task.resumeRequested) {
+            task.resumeRequested = false;
+            this._requeue(task);
+          }
+          this._processQueue();
           return;
         }
 
@@ -906,18 +954,34 @@ class YtDlpManager {
       }
     }
     this.processes.clear();
+    // Running downloads are saved as-is and come back paused on next launch.
+    if (this.taskStore) this.taskStore.flush();
   }
 
   pause(id) {
     const proc = this.processes.get(id);
     const task = this.tasks.get(id);
-    if (!proc || !task) return;
+    if (!task || task.isPaused || task.finished) return;
 
     this.sendLog(id, 'Mise en pause du téléchargement...');
 
     // Mark as paused BEFORE killing so the close handler doesn't trigger completion
     task.isPaused = true;
+    task.resumeRequested = false;
     task.state = 'paused';
+    if (this.taskStore) this.taskStore.update(id, { status: 'paused' });
+
+    if (!proc) {
+      // Waiting in the queue or between live retries: nothing to kill, just
+      // leave the queue and hand any slot to the next download.
+      if (task.retryTimer) {
+        clearTimeout(task.retryTimer);
+        task.retryTimer = null;
+      }
+      this.queue.remove(id);
+      this._processQueue();
+      return;
+    }
 
     // Kill the process immediately — the .part file stays on disk
     // yt-dlp's -c (continue) flag will pick up from the .part file on resume
@@ -935,11 +999,67 @@ class YtDlpManager {
     if (!task || !task.isPaused) return;
 
     this.sendLog(id, 'Reprise du téléchargement...');
-    task.isPaused = false;
-    task.state = 'running';
 
-    // Restart yt-dlp with same args — the -c flag resumes from the .part file automatically
-    this._executeYtDlp(id, task.url, task.options);
+    if (this.processes.has(id)) {
+      // The paused process is still shutting down; requeue once it has closed
+      // so two yt-dlp instances never write the same .part file.
+      task.resumeRequested = true;
+      return;
+    }
+    this._requeue(task);
+    this._processQueue();
+  }
+
+  /** Puts a paused task back in the queue; yt-dlp's -c flag resumes from the .part file. */
+  _requeue(task) {
+    task.isPaused = false;
+    task.state = 'queued';
+    if (this.taskStore) this.taskStore.update(task.id, { status: 'pending', interrupted: undefined });
+    this.queue.enqueue(task.id);
+    this.sendToWindow('download-progress', {
+      id: task.id,
+      percent: this.taskStore?.get(task.id)?.progress || 0,
+      speed: this.language === 'fr' ? 'En attente' : 'Queued',
+      eta: '',
+      size: this.taskStore?.get(task.id)?.size || ''
+    });
+  }
+
+  /**
+   * Rebuilds paused tasks from the store after a restart so they can be
+   * resumed. Must run before any new download is accepted.
+   */
+  restore() {
+    if (!this.taskStore) return;
+    for (const record of this.taskStore.all()) {
+      if (record.status !== 'paused') continue;
+      this.tasks.set(record.id, {
+        id: record.id,
+        state: 'paused',
+        isPaused: true,
+        isCancelled: false,
+        parts: [],
+        url: record.url,
+        options: { ...record.options },
+        isTikTokPhoto: false
+      });
+      if (record.destination) this.destinations.set(record.id, record.destination);
+    }
+  }
+
+  getTasks() {
+    return this.taskStore ? this.taskStore.all() : [];
+  }
+
+  clearHistory() {
+    if (this.taskStore) this.taskStore.clearHistory();
+  }
+
+  /** Applies settings that affect running state (queue size, log language). */
+  applySettings(settings) {
+    this.queue.setMaxConcurrent(settings.maxConcurrent);
+    if (settings.language) this.language = settings.language;
+    this._processQueue();
   }
 
 
@@ -1379,6 +1499,9 @@ class YtDlpManager {
               '--dump-json',
               '--no-playlist'
           ];
+          // Previews must go through the same proxy as downloads.
+          const { proxy } = this.getSettings();
+          if (proxy) args.push('--proxy', proxy);
           
           if (!cleanUrl.includes('youtube.com') && !cleanUrl.includes('youtu.be')) {
               args.push('--user-agent', USER_AGENTS[0]);
@@ -1506,7 +1629,11 @@ class YtDlpManager {
       ? 'Suppression définitive du téléchargement et des fichiers...' 
       : 'Permanently deleting download and files...';
     this.sendLog(id, removeMsg);
-    
+
+    // Forget the record first so the cancellation events below are not persisted.
+    const record = this.taskStore ? this.taskStore.get(id) : null;
+    if (this.taskStore) this.taskStore.remove(id);
+
     const task = this.tasks.get(id);
     if (task) {
       task.deleteRequested = true;
@@ -1515,6 +1642,8 @@ class YtDlpManager {
     }
 
     // Completed/history tasks have no process. Deleting them cannot affect queue state.
+    // After a restart the destination is only known from the stored record.
+    if (record?.destination && !this.destinations.has(id)) this.destinations.set(id, record.destination);
     this._deleteTaskFiles(id, null);
   }
 }

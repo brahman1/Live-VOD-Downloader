@@ -1,13 +1,21 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Registers a listener and returns a function that removes it, so React
+// effects can unsubscribe on cleanup instead of stacking duplicate handlers.
+function subscribe(channel, callback) {
+  const listener = (_event, data) => callback(data);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
 contextBridge.exposeInMainWorld('electronAPI', {
   download: (id, url, options) => ipcRenderer.send('start-download', id, url, options),
-  onDownloadProgress: (callback) => ipcRenderer.on('download-progress', (_event, data) => callback(data)),
-  onDownloadDestination: (callback) => ipcRenderer.on('download-destination', (_event, data) => callback(data)),
-  onDownloadError: (callback) => ipcRenderer.on('download-error', (_event, data) => callback(data)),
-  onDownloadComplete: (callback) => ipcRenderer.on('download-complete', (_event, data) => callback(data)),
-  onQuotaUpdated: (callback) => ipcRenderer.on('quota-updated', (_event, data) => callback(data)),
-  onLog: (callback) => ipcRenderer.on('log', (_event, data) => callback(data)),
+  onDownloadProgress: (callback) => subscribe('download-progress', callback),
+  onDownloadDestination: (callback) => subscribe('download-destination', callback),
+  onDownloadError: (callback) => subscribe('download-error', callback),
+  onDownloadComplete: (callback) => subscribe('download-complete', callback),
+  onQuotaUpdated: (callback) => subscribe('quota-updated', callback),
+  onLog: (callback) => subscribe('log', callback),
   cancelDownload: (id) => ipcRenderer.send('cancel-download', id),
   stopLive: (id) => ipcRenderer.send('stop-live', id),
   pauseDownload: (id) => ipcRenderer.send('pause-download', id),
@@ -26,17 +34,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getSavedFolder: () => ipcRenderer.invoke('get-saved-folder'),
   saveOutputFolder: (folder) => ipcRenderer.send('save-output-folder', folder),
   fetchTwitchFollows: (cookiePath) => ipcRenderer.invoke('fetch-twitch-follows', cookiePath),
-  onAppUpdateAvailable: (callback) => ipcRenderer.on('app-update-available', (_event, data) => callback(data)),
-  onAppUpdateNotAvailable: (callback) => ipcRenderer.on('app-update-not-available', (_event, data) => callback(data)),
-  onAppUpdateRateLimited: (callback) => ipcRenderer.on('app-update-rate-limited', () => callback()),
-  onAppUpdateProgress: (callback) => ipcRenderer.on('app-update-progress', (_event, data) => callback(data)),
-  onAppUpdateDownloaded: (callback) => ipcRenderer.on('app-update-downloaded', (_event, data) => callback(data)),
-  onAppUpdateError: (callback) => ipcRenderer.on('app-update-error', (_event, data) => callback(data)),
-  onAppUpdateLog: (callback) => ipcRenderer.on('app-update-log', (_event, data) => callback(data)),
-  onExtensionIntercept: (callback) => ipcRenderer.on('extension-intercept', (_event, data) => callback(data)),
+  onAppUpdateAvailable: (callback) => subscribe('app-update-available', callback),
+  onAppUpdateNotAvailable: (callback) => subscribe('app-update-not-available', callback),
+  onAppUpdateRateLimited: (callback) => subscribe('app-update-rate-limited', callback),
+  onAppUpdateProgress: (callback) => subscribe('app-update-progress', callback),
+  onAppUpdateDownloaded: (callback) => subscribe('app-update-downloaded', callback),
+  onAppUpdateError: (callback) => subscribe('app-update-error', callback),
+  onAppUpdateLog: (callback) => subscribe('app-update-log', callback),
+  onExtensionIntercept: (callback) => subscribe('extension-intercept', callback),
   startAppUpdate: () => ipcRenderer.invoke('start-app-update'),
   installAppUpdate: () => ipcRenderer.invoke('install-app-update'),
   checkAppUpdate: (manual) => ipcRenderer.invoke('check-app-update', manual),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
-  openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url)
+  openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
+  getTasks: () => ipcRenderer.invoke('get-tasks'),
+  clearHistory: () => ipcRenderer.invoke('clear-history'),
+  getSettings: () => ipcRenderer.invoke('get-settings'),
+  setSettings: (patch) => ipcRenderer.invoke('set-settings', patch),
+  openTaskFile: (id) => ipcRenderer.invoke('open-task-file', id),
+  showTaskInFolder: (id) => ipcRenderer.invoke('show-task-in-folder', id)
 });

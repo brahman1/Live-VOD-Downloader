@@ -4,6 +4,8 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const YtDlpManager = require('./yt-dlp-manager');
+const { TaskStore } = require('./task-store');
+const { normalizeSettings } = require('./settings');
 
 class SimpleStore {
   constructor(name) {
@@ -66,6 +68,14 @@ const appDataPath = path.join(app.getPath('appData'), 'LiveAndVODDownloader');
 app.setPath('userData', appDataPath);
 
 const store = new SimpleStore('config');
+
+// Download records survive restarts; interrupted downloads come back paused.
+const taskStore = new TaskStore(path.join(appDataPath, 'tasks.json'));
+taskStore.load();
+
+function getSettings() {
+  return normalizeSettings(store.get('settings', {}));
+}
 
 const LEMON_API = 'https://api.lemonsqueezy.com/v1/licenses/validate';
 const BUY_URL_PRO = 'https://livestreamsownloadmanager.lemonsqueezy.com/checkout/buy/67d072dd-18ac-456c-827f-0c1f9e7c7c17';
@@ -167,6 +177,45 @@ function createWindow() {
 }
 
 ipcMain.handle('get-app-version', () => app.getVersion());
+
+ipcMain.handle('get-downloads-path', () => app.getPath('downloads'));
+
+ipcMain.handle('get-tasks', () => taskStore.all());
+
+ipcMain.handle('clear-history', () => {
+  taskStore.clearHistory();
+  return taskStore.all();
+});
+
+ipcMain.handle('get-settings', () => getSettings());
+
+ipcMain.handle('set-settings', (_event, patch) => {
+  const next = normalizeSettings(patch, getSettings());
+  store.set('settings', next);
+  if (dlManager) dlManager.applySettings(next);
+  return next;
+});
+
+// File actions take a task id, never a raw path, so the renderer can only
+// open files this app downloaded itself.
+function taskDestination(id) {
+  const destination = typeof id === 'string' ? taskStore.get(id)?.destination : null;
+  return destination && fs.existsSync(destination) ? destination : null;
+}
+
+ipcMain.handle('open-task-file', async (_event, id) => {
+  const destination = taskDestination(id);
+  if (!destination) return { success: false, error: 'FILE_NOT_FOUND' };
+  const error = await require('electron').shell.openPath(destination);
+  return error ? { success: false, error } : { success: true };
+});
+
+ipcMain.handle('show-task-in-folder', (_event, id) => {
+  const destination = taskDestination(id);
+  if (!destination) return { success: false, error: 'FILE_NOT_FOUND' };
+  require('electron').shell.showItemInFolder(destination);
+  return { success: true };
+});
 
 ipcMain.handle('select-cookie-file', async () => {
   const result = await dialog.showOpenDialog({
@@ -839,7 +888,8 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
   });
 
   
-  dlManager = new YtDlpManager(mainWindow, store, () => currentLicenseStatus);
+  dlManager = new YtDlpManager(mainWindow, store, () => currentLicenseStatus, { taskStore, getSettings });
+  dlManager.restore();
   dlManager.checkForUpdates();
   setupAutoUpdater(mainWindow);
 

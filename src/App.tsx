@@ -8,19 +8,27 @@ import InterceptModal from './components/InterceptModal';
 import LicenseModal from './components/LicenseModal';
 import SocialHub from './components/SocialHub';
 import HistoryManager from './components/HistoryManager';
-import { DownloadTask, DownloadOptions } from './types';
+import { DownloadTask, DownloadOptions, AppSettings, StoredTask } from './types';
 import locales from './locales.json';
+
+type Unsubscribe = () => void;
 
 // Declare types for the electron preload interface
 declare global {
   interface Window {
     electronAPI: {
       download: (id: string, url: string, options: DownloadOptions) => void;
-      onDownloadProgress: (callback: (data: any) => void) => void;
-      onDownloadDestination: (callback: (data: any) => void) => void;
-      onDownloadError: (callback: (data: any) => void) => void;
-      onDownloadComplete: (callback: (data: any) => void) => void;
-      onLog: (callback: (data: {id: string|null, message: string}) => void) => void;
+      onDownloadProgress: (callback: (data: any) => void) => Unsubscribe;
+      onDownloadDestination: (callback: (data: any) => void) => Unsubscribe;
+      onDownloadError: (callback: (data: any) => void) => Unsubscribe;
+      onDownloadComplete: (callback: (data: any) => void) => Unsubscribe;
+      onLog: (callback: (data: {id: string|null, message: string}) => void) => Unsubscribe;
+      getTasks: () => Promise<StoredTask[]>;
+      clearHistory: () => Promise<StoredTask[]>;
+      getSettings: () => Promise<AppSettings>;
+      setSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+      openTaskFile: (id: string) => Promise<{ success: boolean; error?: string }>;
+      showTaskInFolder: (id: string) => Promise<{ success: boolean; error?: string }>;
       cancelDownload: (id: string) => void;
       stopLive: (id: string) => void;
       pauseDownload: (id: string) => void;
@@ -40,6 +48,17 @@ declare global {
 
 function generateId() {
   return Math.random().toString(36).substring(2, 9);
+}
+
+function fromStoredTask(record: StoredTask): DownloadTask {
+  return {
+    ...record,
+    progress: record.progress || 0,
+    size: record.size || '',
+    destination: record.destination || '',
+    speed: '',
+    eta: ''
+  };
 }
 
 export type Translator = (key: string) => string;
@@ -81,11 +100,43 @@ export default function App() {
   const [appVersion, setAppVersion] = useState<string>('1.2.0');
   const [interceptedVideo, setInterceptedVideo] = useState<{url: string, pageUrl?: string, mode?: 'page' | 'direct', cookies: string, headers?: Record<string, string>, isLive: boolean} | null>(null);
 
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+
   const t: Translator = (key) => (locales[language] as Record<string, string>)[key] || key;
+
+  const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
+    const next = await window.electronAPI?.setSettings?.(patch);
+    if (next) {
+      setSettings(next);
+      setLanguage(next.language);
+    }
+    return next;
+  }, []);
+
+  const changeLanguage = useCallback((lang: Language) => {
+    setLanguage(lang);
+    updateSettings({ language: lang });
+  }, [updateSettings]);
 
   useEffect(() => {
     const api = window.electronAPI as any;
     const apiAny = window.electronAPI as any;
+    const unsubscribers: Array<Unsubscribe | undefined> = [];
+
+    // Restore saved downloads. Events that arrived first win over stored state.
+    window.electronAPI?.getTasks?.().then((stored) => {
+      if (!Array.isArray(stored)) return;
+      setTasks(prev => {
+        const known = new Set(prev.map(task => task.id));
+        return [...stored.filter(record => !known.has(record.id)).map(fromStoredTask), ...prev];
+      });
+    });
+
+    window.electronAPI?.getSettings?.().then((saved) => {
+      if (!saved) return;
+      setSettings(saved);
+      setLanguage(saved.language);
+    });
 
     if (apiAny) {
       apiAny.getAppVersion?.().then((version: string) => {
@@ -115,15 +166,15 @@ export default function App() {
     });
 
     if (window.electronAPI) {
-      window.electronAPI.onDownloadDestination(({id, dest}) => {
+      unsubscribers.push(window.electronAPI.onDownloadDestination(({id, dest}) => {
          setTasks(prev => prev.map(task => task.id === id ? { ...task, destination: dest } : task));
-      });
+      }));
 
-      window.electronAPI.onDownloadProgress(({id, percent, speed, eta, size}) => {
+      unsubscribers.push(window.electronAPI.onDownloadProgress(({id, percent, speed, eta, size}) => {
          setTasks(prev => prev.map(task => task.id === id ? { ...task, percent, progress: percent, speed, eta, size, status: task.status === 'paused' ? 'paused' : 'downloading' } : task));
-      });
+      }));
 
-      window.electronAPI.onDownloadError(({id, error}) => {
+      unsubscribers.push(window.electronAPI.onDownloadError(({id, error}) => {
          if (id) {
            setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'error', errorMsg: error } : task));
            // If error is about quota exhausted, pop up license modal
@@ -131,25 +182,25 @@ export default function App() {
               setShowLicenseModal(true);
            }
          }
-      });
+      }));
 
-      window.electronAPI.onDownloadComplete(({id}) => {
+      unsubscribers.push(window.electronAPI.onDownloadComplete(({id}) => {
          setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'completed', progress: 100 } : task));
-      });
+      }));
 
       const apiAny = window.electronAPI as any;
-      apiAny.onQuotaUpdated?.(({ usedDownloads, remainingDownloads }: any) => {
+      unsubscribers.push(apiAny.onQuotaUpdated?.(({ usedDownloads, remainingDownloads }: any) => {
          setQuota({ usedDownloads, remainingDownloads });
          if (remainingDownloads <= 0) {
             setShowLicenseModal(true);
          }
-      });
+      }));
 
-      window.electronAPI.onLog((logData) => {
+      unsubscribers.push(window.electronAPI.onLog((logData) => {
         setLogs(prev => [...prev.slice(-199), logData]);
-      });
+      }));
 
-      apiAny.onAppUpdateAvailable?.((data: any) => {
+      unsubscribers.push(apiAny.onAppUpdateAvailable?.((data: any) => {
         setAppUpdate(prev => ({
           ...prev,
           available: true,
@@ -158,55 +209,60 @@ export default function App() {
           releaseNotes: data.releaseNotes || '',
           downloadUrl: data.downloadUrl
         }));
-      });
+      }));
 
-      apiAny.onExtensionIntercept?.((data: any) => {
+      unsubscribers.push(apiAny.onExtensionIntercept?.((data: any) => {
         setInterceptedVideo(data);
-      });
+      }));
 
-      apiAny.onAppUpdateNotAvailable?.(() => {
+      unsubscribers.push(apiAny.onAppUpdateNotAvailable?.(() => {
         setAppUpdate(prev => ({
           ...prev,
           available: false,
           rateLimited: false,
           notAvailable: true
         }));
-      });
+      }));
 
-      apiAny.onAppUpdateRateLimited?.(() => {
+      unsubscribers.push(apiAny.onAppUpdateRateLimited?.(() => {
         setAppUpdate(prev => ({
           ...prev,
           available: false,
           notAvailable: false,
           rateLimited: true
         }));
-      });
+      }));
 
-      apiAny.onAppUpdateProgress?.((data: any) => {
+      unsubscribers.push(apiAny.onAppUpdateProgress?.((data: any) => {
         setAppUpdate(prev => ({
           ...prev,
           downloading: true,
           percent: Math.round(data.percent || 0)
         }));
-      });
+      }));
 
-      apiAny.onAppUpdateDownloaded?.((data: any) => {
+      unsubscribers.push(apiAny.onAppUpdateDownloaded?.((data: any) => {
         setAppUpdate(prev => ({
           ...prev,
           downloading: false,
           downloaded: true,
           version: data.version
         }));
-      });
+      }));
 
       apiAny.checkAppUpdate?.(false);
     }
+
+    return () => {
+      for (const off of unsubscribers) off?.();
+    };
   }, []);
 
   const handleStartDownload = useCallback((url: string, options: DownloadOptions): string => {
     const id = generateId();
     const newTask: DownloadTask = {
-      id, url, options, status: 'pending', progress: 0, speed: '', eta: '', size: '', destination: ''
+      id, url, options, title: options.title, createdAt: Date.now(),
+      status: 'pending', progress: 0, speed: '', eta: '', size: '', destination: ''
     };
     setTasks(prev => [...prev, newTask]);
     
@@ -233,7 +289,7 @@ export default function App() {
 
   const handleResume = (id: string) => {
     window.electronAPI?.resumeDownload(id);
-    setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'downloading', speed: t('STATUS_RESUMING') } : task));
+    setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'downloading', interrupted: false, speed: t('STATUS_RESUMING') } : task));
   };
 
   const handleRemove = (id: string) => {
@@ -249,8 +305,12 @@ export default function App() {
   const activeDownloads = activeTasks.length;
 
   const handleClearHistory = () => {
+    window.electronAPI?.clearHistory?.();
     setTasks(prev => prev.filter(t => !['completed', 'error'].includes(t.status)));
   };
+
+  const handleOpenFile = (id: string) => { window.electronAPI?.openTaskFile?.(id); };
+  const handleShowInFolder = (id: string) => { window.electronAPI?.showTaskInFolder?.(id); };
 
   return (
     <div className="flex h-screen bg-[#F1F5F9] text-slate-800 font-sans overflow-hidden selection:bg-cyan-500/20">
@@ -445,6 +505,8 @@ export default function App() {
               tasks={historyTasks}
               onRemove={handleRemove}
               onClearAll={handleClearHistory}
+              onOpenFile={handleOpenFile}
+              onShowInFolder={handleShowInFolder}
               t={t}
             />
           )}
@@ -452,7 +514,7 @@ export default function App() {
           <div className={activeTab === 'socialhub' ? '' : 'hidden'}>
             <SocialHub onStartDownload={handleStartDownload} t={t} />
           </div>
-          {activeTab === 'settings' && <Settings language={language} setLanguage={setLanguage} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} appVersion={appVersion} />}
+          {activeTab === 'settings' && <Settings language={language} setLanguage={changeLanguage} settings={settings} onUpdateSettings={updateSettings} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} appVersion={appVersion} />}
         </div>
       </main>
 
@@ -479,7 +541,7 @@ export default function App() {
           };
           const targetUrl = data.mode === 'direct' ? data.url : (data.pageUrl || data.url);
           window.electronAPI.download(newId, targetUrl, opts);
-          setTasks(prev => [{ id: newId, url: targetUrl, options: opts, status: 'downloading', progress: 0, speed: '', eta: '', size: '', destination: '' }, ...prev]);
+          setTasks(prev => [{ id: newId, url: targetUrl, options: opts, createdAt: Date.now(), status: 'downloading', progress: 0, speed: '', eta: '', size: '', destination: '' }, ...prev]);
           setActiveTab('queue');
         }}
       />

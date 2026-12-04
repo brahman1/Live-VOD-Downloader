@@ -168,22 +168,23 @@ export default function SocialHub({ onStartDownload, t }: SocialHubProps) {
   useEffect(() => {
     if (!window.electronAPI) return;
 
-    window.electronAPI.onDownloadComplete(({ id }: { id: string }) => {
-      setChannels(prev => prev.map(ch => ch.recordingTaskId === id ? { 
-        ...ch, 
-        status: ch.status === 'live' ? 'live' : 'waiting', 
-        recordingTaskId: undefined, 
-        recordingFinished: true, 
-        lastChecked: new Date().toLocaleTimeString() 
-      } : ch));
+    const offComplete = window.electronAPI.onDownloadComplete(({ id }: { id: string }) => {
       setChannels(prev => {
+        // Release the channel's check lock before clearing its recordingTaskId,
+        // otherwise the lookup below can no longer find the channel.
         const ch = prev.find(c => c.recordingTaskId === id);
         if (ch) checkingRef.current.delete(ch.id);
-        return prev;
+        return prev.map(c => c.recordingTaskId === id ? {
+          ...c,
+          status: c.status === 'live' ? 'live' : 'waiting',
+          recordingTaskId: undefined,
+          recordingFinished: true,
+          lastChecked: new Date().toLocaleTimeString()
+        } : c);
       });
     });
 
-    window.electronAPI.onDownloadError(({ id }: { id: string }) => {
+    const offError = window.electronAPI.onDownloadError(({ id }: { id: string }) => {
       setChannels(prev => {
         const ch = prev.find(c => c.recordingTaskId === id);
         if (ch) checkingRef.current.delete(ch.id);
@@ -191,10 +192,15 @@ export default function SocialHub({ onStartDownload, t }: SocialHubProps) {
           ...c, 
           status: c.status === 'live' ? 'live' : 'waiting', 
           recordingTaskId: undefined, 
-          lastChecked: new Date().toLocaleTimeString() 
+          lastChecked: new Date().toLocaleTimeString()
         } : c);
       });
     });
+
+    return () => {
+      offComplete?.();
+      offError?.();
+    };
   }, []);
 
   const checkChannel = useCallback(async (ch: WatchedChannel) => {
