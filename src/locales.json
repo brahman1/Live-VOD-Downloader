@@ -215,11 +215,19 @@
     "DOWNLOADS_NETWORK_DESC": "Control how many downloads run at once, their speed and the proxy they use.",
     "MAX_CONCURRENT_LABEL": "Simultaneous downloads",
     "MAX_CONCURRENT_HINT": "Extra downloads wait in the queue.",
-    "SPEED_LIMIT_LABEL": "Speed limit per download (KB/s)",
-    "SPEED_LIMIT_HINT": "0 = unlimited. Applies to new and resumed downloads.",
+    "SPEED_LIMIT_LABEL": "Speed limit (KB/s)",
+    "SPEED_LIMIT_HINT": "0 = unlimited. Files: shared by all downloads. Videos: per download.",
     "PROXY_LABEL": "Proxy",
-    "PROXY_HINT": "http://, https:// or socks5:// — leave empty for a direct connection.",
-    "PROXY_INVALID": "Invalid proxy address: the previous value is kept."
+    "PROXY_HINT": "http://, https:// or socks5:// (videos only) — leave empty for a direct connection.",
+    "PROXY_INVALID": "Invalid proxy address: the previous value is kept.",
+    "FILE_DOWNLOAD": "File",
+    "TURBO_DOWNLOAD": "Turbo download (16 connections)",
+    "RESUMABLE": "Resumable",
+    "NOT_RESUMABLE": "No resume (server)",
+    "CONNECTIONS": "connections",
+    "ERR_ARIA2_MISSING": "The multi-connection engine (aria2c) is missing. Install aria2 or reinstall the app.",
+    "ERR_ARIA2_PROXY": "File downloads only support HTTP(S) proxies. Change the proxy in Settings.",
+    "ERR_ARIA2_FAILED": "File download failed (server or network error)."
   },
   "fr": {
     "URL_PLACEHOLDER": "Collez votre lien ici...",
@@ -437,10 +445,18 @@
     "DOWNLOADS_NETWORK_DESC": "Réglez le nombre de téléchargements simultanés, leur vitesse et le proxy utilisé.",
     "MAX_CONCURRENT_LABEL": "Téléchargements simultanés",
     "MAX_CONCURRENT_HINT": "Les téléchargements en trop attendent dans la file.",
-    "SPEED_LIMIT_LABEL": "Limite de vitesse par téléchargement (Ko/s)",
-    "SPEED_LIMIT_HINT": "0 = illimité. S’applique aux nouveaux téléchargements et aux reprises.",
+    "SPEED_LIMIT_LABEL": "Limite de vitesse (Ko/s)",
+    "SPEED_LIMIT_HINT": "0 = illimité. Fichiers : limite partagée par tous. Vidéos : par téléchargement.",
     "PROXY_LABEL": "Proxy",
-    "PROXY_HINT": "http://, https:// ou socks5:// — laisser vide pour une connexion directe.",
-    "PROXY_INVALID": "Adresse de proxy invalide : la valeur précédente est conservée."
+    "PROXY_HINT": "http://, https:// ou socks5:// (vidéos seulement) — laisser vide pour une connexion directe.",
+    "PROXY_INVALID": "Adresse de proxy invalide : la valeur précédente est conservée.",
+    "FILE_DOWNLOAD": "Fichier",
+    "TURBO_DOWNLOAD": "Téléchargement turbo (16 connexions)",
+    "RESUMABLE": "Reprise possible",
+    "NOT_RESUMABLE": "Pas de reprise (serveur)",
+    "CONNECTIONS": "connexions",
+    "ERR_ARIA2_MISSING": "Le moteur multi-connexion (aria2c) est absent. Installez aria2 ou réinstallez l’application.",
+    "ERR_ARIA2_PROXY": "Les fichiers ne passent que par un proxy HTTP(S). Changez le proxy dans les Réglages.",
+    "ERR_ARIA2_FAILED": "Échec du téléchargement du fichier (erreur serveur ou réseau)."
   }
 }

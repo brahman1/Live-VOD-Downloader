@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Download, Link, Shuffle, Sparkles, RefreshCw, Radio, FileVideo, ClipboardPaste, FolderOpen, Loader2, PlayCircle, ShieldCheck, Zap } from 'lucide-react';
-import { DownloadOptions } from '../types';
+import { Download, Link, Shuffle, Sparkles, RefreshCw, Radio, FileVideo, ClipboardPaste, FolderOpen, Loader2, PlayCircle, ShieldCheck, Zap, FileDown } from 'lucide-react';
+import { DownloadOptions, UrlProbe } from '../types';
 import { Translator } from '../App';
 
 interface DashboardProps {
@@ -30,6 +30,8 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
   // We no longer have a manual 'live' vs 'video' tab. It's inferred.
   const [inferredType, setInferredType] = useState<'live' | 'video'>('video');
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
+  // Set when the link is a plain file: it skips yt-dlp and goes to aria2.
+  const [fileProbe, setFileProbe] = useState<UrlProbe | null>(null);
   
   const [format, setFormat] = useState<DownloadOptions['format']>('optimized');
   const [resolution, setResolution] = useState<'1080' | '720' | '480' | '360'>(() => licenseStatus === 'FREE' ? '720' : '1080');
@@ -77,9 +79,16 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
     setIsChecking(true);
     setCheckError('');
     setMetadata(null);
+    setFileProbe(null);
     setRelentlessMode(false); // Reset entre chaque nouveau lien
     
     try {
+      const probe = await window.electronAPI.probeUrl?.(targetUrl);
+      if (probe?.kind === 'file') {
+        setFileProbe(probe);
+        setIsChecking(false);
+        return;
+      }
       const data = await window.electronAPI.getVideoInfo(targetUrl, {
           useCookies, cookieBrowser, cookieFilePath
       });
@@ -109,6 +118,7 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
      const value = e.target.value;
      setUrl(value);
      setMetadata(null);
+     setFileProbe(null);
      setCheckError('');
      setRelentlessMode(false); // Reset quand l'utilisateur change le lien
   };
@@ -156,6 +166,27 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
     setMetadata(null);
   };
 
+  const handleDownloadFile = () => {
+    if (!url || !fileProbe) return;
+    if (licenseStatus === 'FREE' && remainingDownloads <= 0) {
+       onOpenLicense?.();
+       return;
+    }
+    onStartDownload(url, {
+      format: 'master',
+      useCookies: false,
+      ghostMode: false,
+      relentlessMode: false,
+      autoCut: false,
+      outputFolder,
+      engine: 'aria2',
+      fileName: fileProbe.fileName || undefined,
+      title: fileProbe.fileName || undefined,
+    });
+    setUrl('');
+    setFileProbe(null);
+  };
+
   return (
     <div className="animate-in fade-in slide-in-from-bottom-2 duration-500 h-full flex flex-col xl:flex-row gap-8">
       
@@ -191,7 +222,7 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
                 </button>
               </div>
               
-              {!metadata && !isChecking && url && (
+              {!metadata && !fileProbe && !isChecking && url && (
                 <button onClick={() => handleURLComplete(url)} className="px-6 rounded-2xl bg-cyan-600 text-white font-black hover:bg-cyan-500 transition-colors shadow-md shadow-cyan-600/20">
                   {t('VALIDATE') || 'Valider'}
                 </button>
@@ -201,6 +232,49 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
             {checkError && (
               <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm font-bold">
                  🚨 {t(checkError) || checkError}
+              </div>
+            )}
+
+            {/* PLAIN FILE: multi-connection download with aria2 */}
+            {fileProbe && (
+              <div className="space-y-4 animate-in zoom-in-95 duration-300">
+                <div className="bg-white border border-slate-200 rounded-xl p-4 flex gap-4 items-center shadow-sm">
+                  <div className="w-14 h-14 shrink-0 rounded-xl bg-cyan-50 border border-cyan-100 flex items-center justify-center">
+                    <FileDown className="w-7 h-7 text-cyan-600" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="font-bold text-slate-900 truncate" title={fileProbe.fileName || url}>{fileProbe.fileName || url}</h3>
+                    <div className="flex items-center flex-wrap gap-2 mt-2 text-xs font-bold">
+                      <span className="bg-slate-100 px-2 py-1 rounded text-slate-600 border border-slate-200 uppercase tracking-wider">{t('FILE_DOWNLOAD')}</span>
+                      {fileProbe.size ? (
+                        <span className="bg-blue-50 text-blue-700 px-2 py-1 rounded border border-blue-200">{formatBytes(fileProbe.size)}</span>
+                      ) : null}
+                      {fileProbe.resumable !== null && fileProbe.resumable !== undefined && (
+                        <span className={`px-2 py-1 rounded border ${fileProbe.resumable ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}>
+                          {fileProbe.resumable ? t('RESUMABLE') : t('NOT_RESUMABLE')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex items-center gap-3 shadow-sm">
+                  <FolderOpen className="w-5 h-5 text-slate-500" />
+                  <div className="flex-1 min-w-0">
+                    <span className="text-[10px] font-bold text-slate-500 uppercase">{t('DESTINATION_FOLDER')}</span>
+                    <div className="text-xs text-slate-700 font-medium truncate tracking-tight">{outputFolder || defaultFolder}</div>
+                  </div>
+                  <button onClick={handleSelectOutputFolder} className="text-xs bg-slate-200 hover:bg-slate-300 px-3 py-1.5 rounded-lg text-slate-700 transition-colors border border-slate-300 font-bold shadow-sm cursor-pointer">
+                    {t('MODIFY') || 'Modifier'}
+                  </button>
+                </div>
+
+                <button
+                  onClick={handleDownloadFile}
+                  className="w-full py-4 rounded-2xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:brightness-110 text-white font-black flex items-center justify-center gap-2 shadow-lg shadow-cyan-600/20 transition-all cursor-pointer"
+                >
+                  <Zap className="w-5 h-5" /> {t('TURBO_DOWNLOAD')}
+                </button>
               </div>
             )}
 

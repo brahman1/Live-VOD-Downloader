@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
   getTasks: () => ipcRenderer.invoke('get-tasks'),
+  probeUrl: (url) => ipcRenderer.invoke('probe-url', url),
+  onDownloadSegments: (callback) => subscribe('download-segments', callback),
   clearHistory: () => ipcRenderer.invoke('clear-history'),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   setSettings: (patch) => ipcRenderer.invoke('set-settings', patch),

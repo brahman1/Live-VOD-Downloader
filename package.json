@@ -55,7 +55,8 @@
           "from": "bin",
           "to": "bin",
           "filter": [
-            "yt-dlp.exe"
+            "yt-dlp.exe",
+            "aria2c.exe"
           ]
         }
       ]

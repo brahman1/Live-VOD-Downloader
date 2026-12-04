@@ -15,6 +15,9 @@ interface HistoryManagerProps {
 export default function HistoryManager({ tasks, onRemove, onClearAll, onOpenFile, onShowInFolder, t }: HistoryManagerProps) {
 
   const getHumanError = (errorMsg: string) => {
+    if (errorMsg.includes('ARIA2_MISSING')) return { icon: <AlertTriangle/>, text: t('ERR_ARIA2_MISSING'), color: 'text-red-400' };
+    if (errorMsg.includes('ARIA2_PROXY_UNSUPPORTED')) return { icon: <ShieldAlert/>, text: t('ERR_ARIA2_PROXY'), color: 'text-amber-500' };
+    if (errorMsg.startsWith('ARIA2')) return { icon: <AlertTriangle/>, text: t('ERR_ARIA2_FAILED'), color: 'text-red-400' };
     if (errorMsg.includes('SUB_ONLY')) return { icon: <Lock/>, text: t('SUB_ONLY'), color: 'text-purple-400' };
     if (errorMsg.includes('RESTRICTED')) return { icon: <ShieldAlert/>, text: t('RESTRICTED'), color: 'text-orange-400' };
     if (errorMsg.includes('IP_BLOCKED')) return { icon: <ShieldAlert/>, text: t('IP_BLOCKED'), color: 'text-red-400' };
@@ -60,7 +63,7 @@ export default function HistoryManager({ tasks, onRemove, onClearAll, onOpenFile
                 <p className="text-[11px] text-slate-400 truncate" title={task.url}>{task.url}</p>
               )}
               <div className="text-xs text-slate-500 flex gap-2 mt-1">
-                <span className="capitalize">{task.options.format}</span>
+                <span className="capitalize">{task.options.engine === 'aria2' ? t('FILE_DOWNLOAD') : task.options.format}</span>
                 <span>•</span>
                 <span>{task.options.ghostMode ? t('GHOST_ON') : t('GHOST_OFF')}</span>
                 {task.size && (<><span>•</span><span>{task.size}</span></>)}

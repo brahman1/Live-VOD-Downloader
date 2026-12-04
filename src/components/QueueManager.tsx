@@ -16,9 +16,27 @@ interface QueueManagerProps {
 // Lives restart from "now" when resumed, so they get Stop & save instead of pause.
 const isPausable = (task: DownloadTask) => !task.options.isLive;
 
+/** IDM-style view of which parts of the file are already downloaded. */
+function SegmentBar({ segments }: { segments: number[] }) {
+  return (
+    <div className="flex gap-px h-2.5 rounded overflow-hidden bg-slate-100 border border-slate-200" aria-hidden="true">
+      {segments.map((done, index) => (
+        <div
+          key={index}
+          className="flex-1 bg-cyan-500 transition-opacity duration-500"
+          style={{ opacity: 0.12 + done * 0.88 }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onResume, onRemove, t }: QueueManagerProps) {
 
   const getHumanError = (errorMsg: string) => {
+    if (errorMsg.includes('ARIA2_MISSING')) return { icon: <AlertCircle/>, text: t('ERR_ARIA2_MISSING'), color: 'text-red-400' };
+    if (errorMsg.includes('ARIA2_PROXY_UNSUPPORTED')) return { icon: <ShieldAlert/>, text: t('ERR_ARIA2_PROXY'), color: 'text-amber-500' };
+    if (errorMsg.startsWith('ARIA2')) return { icon: <AlertCircle/>, text: t('ERR_ARIA2_FAILED'), color: 'text-red-400' };
     if (errorMsg.includes('SUB_ONLY')) return { icon: <Lock/>, text: t('SUB_ONLY'), color: 'text-purple-400' };
     if (errorMsg.includes('RESTRICTED')) return { icon: <ShieldAlert/>, text: t('RESTRICTED'), color: 'text-orange-400' };
     if (errorMsg.includes('IP_BLOCKED')) return { icon: <ShieldAlert/>, text: t('IP_BLOCKED'), color: 'text-red-400' };
@@ -69,7 +87,7 @@ export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onR
                 <p className="text-[11px] text-slate-400 truncate" title={task.url}>{task.url}</p>
               )}
               <div className="text-xs text-slate-500 flex gap-2 mt-1">
-                <span className="capitalize">{task.options.format}</span>
+                <span className="capitalize">{task.options.engine === 'aria2' ? t('FILE_DOWNLOAD') : task.options.format}</span>
                 <span>•</span>
                 <span>{task.options.ghostMode ? t('GHOST_ON') : t('GHOST_OFF')}</span>
               </div>
@@ -176,8 +194,14 @@ export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onR
                   style={{ width: `${Math.max(5, task.progress)}%` }}
                 />
               </div>
+              {task.segments && task.segments.length > 0 && (
+                <SegmentBar segments={task.segments} />
+              )}
               <div className="flex justify-between text-[11px] text-slate-500">
-                <span>{task.speed || t('CALCULATING')}</span>
+                <span>
+                  {task.speed || t('CALCULATING')}
+                  {task.connections ? ` · ${task.connections} ${t('CONNECTIONS')}` : ''}
+                </span>
                 <span>{task.size || '---'}</span>
                 <span>{task.eta}</span>
               </div>

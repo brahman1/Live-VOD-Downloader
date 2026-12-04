@@ -6,6 +6,17 @@ const crypto = require('crypto');
 const YtDlpManager = require('./yt-dlp-manager');
 const { TaskStore } = require('./task-store');
 const { normalizeSettings } = require('./settings');
+const { Aria2Engine } = require('./aria2-engine');
+const { probeUrl } = require('./url-router');
+
+/** Bundled aria2c (Windows build), else the one on PATH (Homebrew, apt...). */
+function resolveAria2Path() {
+  const name = process.platform === 'win32' ? 'aria2c.exe' : 'aria2c';
+  const bundled = app.isPackaged
+    ? path.join(process.resourcesPath, 'bin', name)
+    : path.join(__dirname, '../bin', name);
+  return fs.existsSync(bundled) ? bundled : name;
+}
 
 class SimpleStore {
   constructor(name) {
@@ -181,6 +192,14 @@ ipcMain.handle('get-app-version', () => app.getVersion());
 ipcMain.handle('get-downloads-path', () => app.getPath('downloads'));
 
 ipcMain.handle('get-tasks', () => taskStore.all());
+
+// Decides whether a link is a plain file (aria2, multi-connection) or a page
+// that yt-dlp must extract. No network probe when a proxy is set, so the
+// probe never goes around it.
+ipcMain.handle('probe-url', (_event, url) => {
+  if (typeof url !== 'string' || url.length > 4096) return { kind: 'media' };
+  return probeUrl(url.trim(), { allowNetwork: !getSettings().proxy });
+});
 
 ipcMain.handle('clear-history', () => {
   taskStore.clearHistory();
@@ -888,7 +907,8 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
   });
 
   
-  dlManager = new YtDlpManager(mainWindow, store, () => currentLicenseStatus, { taskStore, getSettings });
+  const aria2 = new Aria2Engine({ binPath: resolveAria2Path(), log: (message) => console.log(message) });
+  dlManager = new YtDlpManager(mainWindow, store, () => currentLicenseStatus, { taskStore, getSettings, aria2 });
   dlManager.restore();
   dlManager.checkForUpdates();
   setupAutoUpdater(mainWindow);

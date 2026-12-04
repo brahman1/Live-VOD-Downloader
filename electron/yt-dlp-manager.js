@@ -8,6 +8,8 @@ const locales = require('../src/locales.json');
 const { liveArguments } = require('./platform-adapters');
 const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
+const { toProgress, globalOptionsFromSettings, CONNECTIONS_PER_DOWNLOAD } = require('./aria2-engine');
+const { sanitizeFileName } = require('./url-router');
 
 const USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -16,12 +18,19 @@ const USER_AGENTS = [
 ];
 
 class YtDlpManager {
-  constructor(window, store, getLicenseStatus, { taskStore = null, getSettings = () => DEFAULT_SETTINGS } = {}) {
+  constructor(window, store, getLicenseStatus, { taskStore = null, getSettings = () => DEFAULT_SETTINGS, aria2 = null } = {}) {
     this.window = window;
     this.store = store;
     this.getLicenseStatus = getLicenseStatus;
     this.taskStore = taskStore;
     this.getSettings = getSettings;
+    this.aria2 = aria2;
+    this.gidToTask = new Map();
+    this.shuttingDown = false;
+    if (aria2) {
+      aria2.on('status', (status) => this._onAria2Status(status));
+      aria2.on('exit', (code) => this._onAria2Exit(code));
+    }
     this.processes = new Map();
     this.destinations = new Map();
     this.tasks = new Map();
@@ -166,7 +175,16 @@ class YtDlpManager {
     if (task.liveMonitor) clearInterval(task.liveMonitor);
     this.processes.delete(id);
     this._releaseSlot(task);
-    if (task.deleteRequested) this._deleteTaskFiles(id, task);
+    const gid = task.gid;
+    if (gid && this.aria2) {
+      // Stop the aria2 transfer; delete files only once aria2 has let go of them.
+      this.gidToTask.delete(gid);
+      task.gid = null;
+      const removal = this.aria2.remove(gid);
+      if (task.deleteRequested) removal.finally(() => this._deleteTaskFiles(id, task));
+    } else if (task.deleteRequested) {
+      this._deleteTaskFiles(id, task);
+    }
     this.tasks.delete(id);
     this.queue.remove(id);
     if (status === 'completed') this.sendToWindow('download-complete', { id });
@@ -364,7 +382,7 @@ class YtDlpManager {
   _deleteTaskFiles(id, task) {
     const candidates = [this.destinations.get(id), ...(task?.parts || [])]
       .filter(Boolean)
-      .flatMap(file => [file, `${file}.part`, `${file}.ytdl`]);
+      .flatMap(file => [file, `${file}.part`, `${file}.ytdl`, `${file}.aria2`]);
     for (const file of new Set(candidates)) {
       try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch (error) {
         this.sendLog(id, `Suppression impossible : ${error.message}`);
@@ -465,7 +483,99 @@ class YtDlpManager {
         eta: '',
         size: ''
       });
-      this._executeYtDlp(task.id, task.url, task.options);
+      if (task.options.engine === 'aria2') {
+        this._executeAria2(task);
+      } else {
+        this._executeYtDlp(task.id, task.url, task.options);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // aria2 engine: plain files over HTTP(S)/FTP with many connections per file.
+  // ---------------------------------------------------------------------------
+
+  async _executeAria2(task) {
+    const { id, options } = task;
+    if (!this.aria2) {
+      this._finishTask(id, 'failed', 'ARIA2_MISSING');
+      return;
+    }
+    try {
+      await this.aria2.start(globalOptionsFromSettings(this.getSettings()));
+
+      // Paused earlier in this session: aria2 still holds the download.
+      if (task.gid && this.aria2.has(task.gid)) {
+        await this.aria2.unpause(task.gid);
+        this.sendLog(id, 'Reprise (aria2).');
+        return;
+      }
+
+      // New download, or resumed after a restart: re-adding the same dir/out
+      // lets aria2 continue from the partial file and its .aria2 control file.
+      const known = this.destinations.get(id);
+      const dir = known ? path.dirname(known) : (options.outputFolder || app.getPath('downloads'));
+      const out = known ? path.basename(known) : (options.fileName ? sanitizeFileName(options.fileName) : undefined);
+      const headers = [`User-Agent: ${USER_AGENTS[0]}`];
+      const referer = options.rawHeaders && Object.entries(options.rawHeaders)
+        .find(([name]) => name.toLowerCase() === 'referer');
+      if (referer && typeof referer[1] === 'string') headers.push(`Referer: ${referer[1].trim()}`);
+
+      const gid = await this.aria2.add(task.url, { dir, out, headers });
+      task.gid = gid;
+      this.gidToTask.set(gid, id);
+      this.sendLog(id, `aria2 : ${CONNECTIONS_PER_DOWNLOAD} connexions -> ${dir}`);
+
+      // The user may have paused or cancelled while aria2 was starting.
+      if (task.isCancelled || task.finished) {
+        this.gidToTask.delete(gid);
+        await this.aria2.remove(gid);
+      } else if (task.isPaused) {
+        await this.aria2.pause(gid);
+      }
+    } catch (error) {
+      this.sendLog(id, `aria2 : ${error.message}`);
+      this._finishTask(id, 'failed', error.code && error.code.startsWith('ARIA2_') ? error.code : `ARIA2_ERROR|${error.message}`);
+    }
+  }
+
+  _onAria2Status(status) {
+    const id = this.gidToTask.get(status.gid);
+    const task = id && this.tasks.get(id);
+    if (!task || task.finished) return;
+
+    const progress = toProgress(status);
+    if (progress.destination && this.destinations.get(id) !== progress.destination) {
+      this.destinations.set(id, progress.destination);
+      this.sendToWindow('download-destination', { id, dest: progress.destination });
+    }
+
+    if (status.status === 'active' || status.status === 'waiting') {
+      if (task.isPaused) return;
+      this.sendToWindow('download-progress', { id, percent: progress.percent, speed: progress.speed, eta: progress.eta, size: progress.size });
+      this.sendToWindow('download-segments', { id, segments: progress.segments, connections: progress.connections });
+    } else if (status.status === 'complete') {
+      this.gidToTask.delete(status.gid);
+      task.gid = null;
+      this.sendToWindow('download-progress', { id, percent: 100, speed: '', eta: '', size: progress.size });
+      this.sendToWindow('download-segments', { id, segments: progress.segments, connections: 0 });
+      this._finishTask(id, 'completed');
+    } else if (status.status === 'error') {
+      this.gidToTask.delete(status.gid);
+      task.gid = null;
+      this._finishTask(id, 'failed', `ARIA2|${status.errorCode || ''}|${status.errorMessage || ''}`);
+    }
+  }
+
+  _onAria2Exit(code) {
+    if (this.shuttingDown) return;
+    // aria2 died unexpectedly: running files fail, paused ones can be re-added later.
+    for (const [gid, id] of this.gidToTask) {
+      const task = this.tasks.get(id);
+      this.gidToTask.delete(gid);
+      if (!task) continue;
+      task.gid = null;
+      if (!task.isPaused && !task.finished) this._finishTask(id, 'failed', `ARIA2_CRASHED|${code}`);
     }
   }
 
@@ -954,6 +1064,8 @@ class YtDlpManager {
       }
     }
     this.processes.clear();
+    this.shuttingDown = true;
+    if (this.aria2) this.aria2.stop();
     // Running downloads are saved as-is and come back paused on next launch.
     if (this.taskStore) this.taskStore.flush();
   }
@@ -970,6 +1082,14 @@ class YtDlpManager {
     task.resumeRequested = false;
     task.state = 'paused';
     if (this.taskStore) this.taskStore.update(id, { status: 'paused' });
+
+    if (task.gid && this.aria2) {
+      // aria2 keeps the transfer paused in memory; resume() unpauses it.
+      this.aria2.pause(task.gid).catch((error) => this.sendLog(id, `aria2 pause : ${error.message}`));
+      this.queue.remove(id);
+      this._processQueue();
+      return;
+    }
 
     if (!proc) {
       // Waiting in the queue or between live retries: nothing to kill, just
@@ -1059,6 +1179,18 @@ class YtDlpManager {
   applySettings(settings) {
     this.queue.setMaxConcurrent(settings.maxConcurrent);
     if (settings.language) this.language = settings.language;
+    if (this.aria2 && this.aria2.isRunning()) {
+      try {
+        // The speed limit is global for aria2: it caps all file downloads together.
+        this.aria2.setGlobalOptions(globalOptionsFromSettings(settings)).catch(() => {});
+      } catch (error) {
+        // SOCKS proxy: aria2 cannot use it, so it must not keep downloading without it.
+        this.sendLog(null, `aria2 : ${error.message}`);
+        for (const id of [...this.gidToTask.values()]) {
+          if (!this.tasks.get(id)?.isPaused) this.pause(id);
+        }
+      }
+    }
     this._processQueue();
   }
 

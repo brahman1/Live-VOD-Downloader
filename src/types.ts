@@ -17,6 +17,19 @@ export interface DownloadTask {
   finishedAt?: number;
   /** True when the app was closed while this download was running. */
   interrupted?: boolean;
+  /** Completed fraction (0..1) of each slice of the file (aria2 downloads). */
+  segments?: number[];
+  /** Open connections for this download (aria2 downloads). */
+  connections?: number;
+}
+
+/** Result of probing a link before download. */
+export interface UrlProbe {
+  kind: 'file' | 'media';
+  fileName?: string;
+  size?: number | null;
+  resumable?: boolean | null;
+  contentType?: string;
 }
 
 /** Download record persisted by the main process (no live speed/ETA). */
@@ -57,6 +70,10 @@ export interface DownloadOptions {
   language?: 'en' | 'fr';
   /** Display title known when the download was added (e.g. from the preview). */
   title?: string;
+  /** 'aria2' for plain files (multi-connection); yt-dlp otherwise. */
+  engine?: 'ytdlp' | 'aria2';
+  /** Suggested file name for aria2 downloads. */
+  fileName?: string;
   isLive?: boolean;
   captureFromStart?: boolean;
   /** Explicitly enabled only by the browser extension's direct-stream action. */

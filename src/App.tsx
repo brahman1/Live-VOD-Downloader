@@ -8,7 +8,7 @@ import InterceptModal from './components/InterceptModal';
 import LicenseModal from './components/LicenseModal';
 import SocialHub from './components/SocialHub';
 import HistoryManager from './components/HistoryManager';
-import { DownloadTask, DownloadOptions, AppSettings, StoredTask } from './types';
+import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe } from './types';
 import locales from './locales.json';
 
 type Unsubscribe = () => void;
@@ -24,6 +24,8 @@ declare global {
       onDownloadComplete: (callback: (data: any) => void) => Unsubscribe;
       onLog: (callback: (data: {id: string|null, message: string}) => void) => Unsubscribe;
       getTasks: () => Promise<StoredTask[]>;
+      probeUrl: (url: string) => Promise<UrlProbe>;
+      onDownloadSegments: (callback: (data: { id: string; segments: number[]; connections: number }) => void) => Unsubscribe;
       clearHistory: () => Promise<StoredTask[]>;
       getSettings: () => Promise<AppSettings>;
       setSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
@@ -182,6 +184,10 @@ export default function App() {
               setShowLicenseModal(true);
            }
          }
+      }));
+
+      unsubscribers.push(window.electronAPI.onDownloadSegments?.(({ id, segments, connections }) => {
+         setTasks(prev => prev.map(task => task.id === id ? { ...task, segments, connections } : task));
       }));
 
       unsubscribers.push(window.electronAPI.onDownloadComplete(({id}) => {

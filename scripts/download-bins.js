@@ -77,8 +77,63 @@ function downloadFile(url, dest) {
   });
 }
 
+// aria2c powers multi-connection file downloads. Only the Windows build is
+// bundled (macOS/Linux use the system aria2c). The archive is pinned by
+// version and SHA-256: a different file is rejected, never installed.
+const ARIA2 = {
+  version: '1.37.0',
+  url: 'https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip',
+  sha256: '67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288',
+  entry: 'aria2-1.37.0-win-64bit-build1/aria2c.exe',
+};
+
+function sha256Of(file) {
+  return require('crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+async function ensureAria2() {
+  const dest = path.join(BINS_DIR, 'aria2c.exe');
+  if (fs.existsSync(dest)) {
+    console.log('aria2c.exe already exists. Skipping.');
+    return;
+  }
+  const os = require('os');
+  const { execFileSync } = require('child_process');
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria2-'));
+  const zip = path.join(workDir, 'aria2.zip');
+  try {
+    await downloadFile(ARIA2.url, zip);
+    const actual = sha256Of(zip);
+    if (actual !== ARIA2.sha256) {
+      throw new Error(`aria2 archive SHA-256 mismatch (expected ${ARIA2.sha256}, got ${actual})`);
+    }
+    const extractDir = path.join(workDir, 'x');
+    fs.mkdirSync(extractDir);
+    // On Windows use the system bsdtar: Git Bash's GNU tar cannot read zips
+    // and misreads "C:" paths as remote hosts.
+    const systemTar = process.platform === 'win32'
+      ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+      : 'tar';
+    try {
+      execFileSync(fs.existsSync(systemTar) ? systemTar : 'tar', ['-xf', zip, '-C', extractDir], { stdio: 'inherit' });
+    } catch {
+      execFileSync('unzip', ['-o', zip, '-d', extractDir], { stdio: 'inherit' });
+    }
+    fs.copyFileSync(path.join(extractDir, ARIA2.entry), dest);
+    console.log(`Done: aria2c.exe ${ARIA2.version}`);
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 (async () => {
   console.log('Checking binaries...');
+  try {
+    await ensureAria2();
+  } catch (err) {
+    console.error(`[CRITICAL] aria2c could not be installed: ${err.message}`);
+    process.exit(1);
+  }
   for (const f of FILES) {
      const dest = path.join(BINS_DIR, f.name);
      if (!fs.existsSync(dest)) {
