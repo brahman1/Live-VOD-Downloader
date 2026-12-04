@@ -1,5 +1,117 @@
+// Live & VOD Downloader — browser extension background.
+// Talks to the desktop app over a local HTTP bridge (127.0.0.1:9090-9099),
+// authenticated with a token obtained by pairing with a code shown in the app.
+
+const PORTS = [9090, 9091, 9092, 9093, 9094, 9095, 9096, 9097, 9098, 9099];
+const DEFAULT_SETTINGS = { captureDownloads: true, sendCookies: false, minCaptureMB: 10 };
+// Browser downloads with these extensions go to the app (IDM-style capture).
+const CAPTURE_EXT = /\.(zip|rar|7z|gz|tgz|bz2|xz|zst|tar|cab|exe|msi|msix|dmg|pkg|deb|rpm|apk|appimage|iso|img|mp4|mkv|webm|avi|mov|wmv|flv|m4v|mp3|m4a|flac|wav|ogg|opus|aac|pdf|epub)$/i;
+
 const candidatesByTab = new Map();
 const requestHeadersByUrl = new Map();
+
+// ---------------------------------------------------------------------------
+// Bridge to the desktop app
+// ---------------------------------------------------------------------------
+
+async function getStored() {
+  const data = await chrome.storage.local.get(['token', 'port', 'settings']);
+  return { token: data.token || '', port: data.port || null, settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) } };
+}
+
+async function ping(port, token) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 800);
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/ping`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: controller.signal,
+    });
+    const data = await response.json();
+    return data && data.app === 'livevault' ? { port, ...data } : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Finds the running app: last known port first, then every bridge port. */
+async function findApp() {
+  const { token, port } = await getStored();
+  if (port) {
+    const known = await ping(port, token);
+    if (known) return known;
+  }
+  const results = await Promise.all(PORTS.map(p => ping(p, token)));
+  const found = results.find(Boolean) || null;
+  if (found) await chrome.storage.local.set({ port: found.port });
+  return found;
+}
+
+async function appPost(path, body) {
+  const app = await findApp();
+  if (!app) throw new Error('APP_NOT_RUNNING');
+  const { token } = await getStored();
+  const response = await fetch(`http://127.0.0.1:${app.port}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) throw new Error('NOT_PAIRED');
+  if (!response.ok || data.success === false) throw new Error(data.error || `HTTP_${response.status}`);
+  return data;
+}
+
+async function pair(code) {
+  const app = await findApp();
+  if (!app) throw new Error('APP_NOT_RUNNING');
+  const response = await fetch(`http://127.0.0.1:${app.port}/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: String(code || '').trim() }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.token) throw new Error(data.error || `HTTP_${response.status}`);
+  await chrome.storage.local.set({ token: data.token, port: app.port });
+}
+
+function flagError(error) {
+  const message = String(error?.message || error);
+  chrome.action.setBadgeBackgroundColor({ color: '#dc2626' });
+  chrome.action.setBadgeText({ text: '!' });
+  chrome.action.setTitle({ title: `Live & VOD Downloader — ${message === 'NOT_PAIRED' ? 'appairage requis (cliquez ici)' : message === 'APP_NOT_RUNNING' ? 'application fermée' : message}` });
+}
+
+function clearError() {
+  chrome.action.setBadgeText({ text: '' });
+  chrome.action.setTitle({ title: 'Live & VOD Downloader' });
+}
+
+async function getCookies(url) {
+  try {
+    const cookies = await chrome.cookies.getAll({ url });
+    return cookies.map(({ name, value }) => `${name}=${value}`).join('; ');
+  } catch {
+    return '';
+  }
+}
+
+async function sendLinks(payload) {
+  try {
+    await appPost('/links', payload);
+    clearError();
+    return true;
+  } catch (error) {
+    flagError(error);
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Stream detection for the in-page panel (unchanged behaviour)
+// ---------------------------------------------------------------------------
 
 function pickPlaybackHeaders(headers = []) {
   const picked = {};
@@ -30,11 +142,13 @@ function addCandidate(tabId, url, requestHeaders = {}) {
   chrome.tabs.sendMessage(tabId, { action: 'candidate_found', candidate: { url, kind } }).catch(() => {});
 }
 
-chrome.webRequest.onBeforeSendHeaders.addListener(
-  (details) => requestHeadersByUrl.set(details.url, pickPlaybackHeaders(details.requestHeaders)),
-  { urls: ['<all_urls>'] },
-  ['requestHeaders', 'extraHeaders']
-);
+const recordHeaders = (details) => requestHeadersByUrl.set(details.url, pickPlaybackHeaders(details.requestHeaders));
+try {
+  chrome.webRequest.onBeforeSendHeaders.addListener(recordHeaders, { urls: ['<all_urls>'] }, ['requestHeaders', 'extraHeaders']);
+} catch {
+  // Firefox has no 'extraHeaders' option.
+  chrome.webRequest.onBeforeSendHeaders.addListener(recordHeaders, { urls: ['<all_urls>'] }, ['requestHeaders']);
+}
 
 chrome.webRequest.onResponseStarted.addListener(
   (details) => {
@@ -46,12 +160,7 @@ chrome.webRequest.onResponseStarted.addListener(
   []
 );
 
-async function getPageCookies(pageUrl) {
-  const cookies = await chrome.cookies.getAll({ url: pageUrl });
-  return cookies.map(({ name, value }) => `${name}=${value}`).join('; ');
-}
-
-async function sendDownloadRequest(request, sender) {
+async function sendStreamRequest(request, sender) {
   const pageUrl = request.pageUrl;
   const page = new URL(pageUrl);
   if (!['http:', 'https:'].includes(page.protocol)) throw new Error('Invalid page URL');
@@ -62,38 +171,152 @@ async function sendDownloadRequest(request, sender) {
   if (mode === 'direct' && !capture) throw new Error('The selected stream has expired. Reload the page.');
 
   const headers = capture?.headers || {};
-  const cookies = request.includeCookies === true ? await getPageCookies(pageUrl) : '';
-  const url = mode === 'direct' ? capture.url : pageUrl;
-  const response = await fetch('http://127.0.0.1:9090/intercept', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      url,
-      pageUrl,
-      mode,
-      isLive: request.isLive === true,
-      // Cookies are never collected or sent unless the user checked the box.
-      cookies,
-      headers: {
-        referer: headers.referer || pageUrl,
-        origin: headers.origin || page.origin,
-        'user-agent': headers['user-agent'] || ''
-      }
-    })
+  // Cookies are never collected or sent unless the user checked the box.
+  const cookies = request.includeCookies === true ? await getCookies(pageUrl) : '';
+  await appPost('/intercept', {
+    url: mode === 'direct' ? capture.url : pageUrl,
+    pageUrl,
+    mode,
+    isLive: request.isLive === true,
+    cookies,
+    headers: {
+      referer: headers.referer || pageUrl,
+      origin: headers.origin || page.origin,
+      'user-agent': headers['user-agent'] || '',
+    },
   });
-  if (!response.ok) throw new Error(`Desktop application rejected the request (${response.status})`);
 }
+
+// ---------------------------------------------------------------------------
+// IDM-style capture of regular browser downloads
+// ---------------------------------------------------------------------------
+
+function fileNameOf(path) {
+  return String(path || '').split(/[\\/]/).pop() || '';
+}
+
+function urlFileName(url) {
+  try { return decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); } catch { return ''; }
+}
+
+chrome.downloads.onCreated.addListener(async (item) => {
+  const { settings } = await getStored();
+  if (!settings.captureDownloads) return;
+  const url = item.finalUrl || item.url;
+  // blob:/data: downloads only exist inside the browser: leave them alone.
+  if (!/^(https?|ftp):/i.test(url) || item.byExtensionId === chrome.runtime.id) return;
+  if (item.state && item.state !== 'in_progress') return;
+
+  const fileName = fileNameOf(item.filename) || urlFileName(url);
+  const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize > 0 ? item.fileSize : null;
+  const bigEnough = size !== null && size >= settings.minCaptureMB * 1024 * 1024;
+  if (!CAPTURE_EXT.test(fileName) && !CAPTURE_EXT.test(urlFileName(url)) && !bigEnough) return;
+
+  const cookies = settings.sendCookies ? await getCookies(url) : '';
+  const sent = await sendLinks({
+    source: 'download',
+    pageUrl: item.referrer || '',
+    referer: item.referrer || '',
+    cookies,
+    links: [{ url, fileName, size }],
+  });
+  // Only take the download away from the browser once the app has it.
+  if (sent) {
+    try {
+      await chrome.downloads.cancel(item.id);
+      await chrome.downloads.erase({ id: item.id });
+    } catch { /* already finished or removed */ }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Context menus
+// ---------------------------------------------------------------------------
+
+function createMenus() {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: 'lvdl-link', title: 'Télécharger le lien avec Live & VOD Downloader', contexts: ['link'] });
+    chrome.contextMenus.create({ id: 'lvdl-media', title: 'Télécharger ce média avec Live & VOD Downloader', contexts: ['video', 'audio'] });
+    chrome.contextMenus.create({ id: 'lvdl-page', title: 'Télécharger la vidéo de cette page', contexts: ['page'] });
+    chrome.contextMenus.create({ id: 'lvdl-all', title: 'Tout télécharger sur cette page…', contexts: ['page'] });
+  });
+}
+chrome.runtime.onInstalled.addListener(createMenus);
+chrome.runtime.onStartup.addListener(createMenus);
+
+async function sendPageVideo(pageUrl) {
+  try {
+    await appPost('/intercept', { url: pageUrl, pageUrl, mode: 'page', isLive: false, cookies: '', headers: { referer: pageUrl } });
+    clearError();
+  } catch (error) {
+    flagError(error);
+  }
+}
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  const pageUrl = info.pageUrl || tab?.url || '';
+  const { settings } = await getStored();
+  if (info.menuItemId === 'lvdl-link' && info.linkUrl) {
+    const cookies = settings.sendCookies ? await getCookies(info.linkUrl) : '';
+    await sendLinks({ source: 'link', pageUrl, referer: pageUrl, cookies, links: [{ url: info.linkUrl, text: info.selectionText || '' }] });
+  } else if (info.menuItemId === 'lvdl-media') {
+    const src = info.srcUrl || '';
+    // MSE players expose blob: URLs; the page itself is what yt-dlp can extract.
+    if (!src || src.startsWith('blob:')) await sendPageVideo(pageUrl);
+    else await sendLinks({ source: 'link', pageUrl, referer: pageUrl, links: [{ url: src }] });
+  } else if (info.menuItemId === 'lvdl-page') {
+    await sendPageVideo(pageUrl);
+  } else if (info.menuItemId === 'lvdl-all' && tab?.id !== undefined) {
+    let links = [];
+    try {
+      links = await chrome.tabs.sendMessage(tab.id, { action: 'collect_links' });
+    } catch {
+      flagError(new Error('Rechargez la page puis réessayez'));
+      return;
+    }
+    if (Array.isArray(links) && links.length > 0) {
+      await sendLinks({ source: 'page', pageUrl, referer: pageUrl, links });
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Messages from the in-page panel and the popup
+// ---------------------------------------------------------------------------
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'page_candidate') {
     addCandidate(sender.tab?.id, request.url, {});
     return;
   }
-  if (request.action !== 'download') return;
-  sendDownloadRequest(request, sender)
-    .then(() => sendResponse({ success: true }))
-    .catch((error) => sendResponse({ success: false, error: error.message }));
-  return true;
+  const reply = (promise) => {
+    promise
+      .then((data) => sendResponse({ success: true, ...(data || {}) }))
+      .catch((error) => sendResponse({ success: false, error: error.message }));
+    return true;
+  };
+  if (request.action === 'download') return reply(sendStreamRequest(request, sender).then(clearError));
+  if (request.action === 'status') {
+    return reply((async () => {
+      const app = await findApp();
+      const { settings } = await getStored();
+      return { running: Boolean(app), paired: Boolean(app?.paired), port: app?.port || null, version: app?.version || '', settings };
+    })());
+  }
+  if (request.action === 'pair') return reply(pair(request.code).then(clearError));
+  if (request.action === 'save_settings') {
+    return reply((async () => {
+      const { settings } = await getStored();
+      const next = { ...settings };
+      if (typeof request.settings?.captureDownloads === 'boolean') next.captureDownloads = request.settings.captureDownloads;
+      if (typeof request.settings?.sendCookies === 'boolean') next.sendCookies = request.settings.sendCookies;
+      const mb = Number(request.settings?.minCaptureMB);
+      if (Number.isFinite(mb) && mb >= 0 && mb <= 100_000) next.minCaptureMB = mb;
+      await chrome.storage.local.set({ settings: next });
+      return { settings: next };
+    })());
+  }
+  if (request.action === 'unpair') return reply(chrome.storage.local.remove('token').then(() => ({})));
 });
 
 // Keep signed URLs and captured request context for no more than five minutes.

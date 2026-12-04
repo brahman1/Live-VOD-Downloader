@@ -578,7 +578,11 @@ class YtDlpManager {
       const headers = [`User-Agent: ${USER_AGENTS[0]}`];
       const referer = options.rawHeaders && Object.entries(options.rawHeaders)
         .find(([name]) => name.toLowerCase() === 'referer');
-      if (referer && typeof referer[1] === 'string') headers.push(`Referer: ${referer[1].trim()}`);
+      if (referer && typeof referer[1] === 'string') headers.push(`Referer: ${referer[1].replace(/[\r\n]/g, '').trim()}`);
+      // Cookies forwarded by the extension (user opt-in), for downloads behind a login.
+      if (options.includeBrowserSession === true && typeof options.customCookies === 'string' && options.customCookies) {
+        headers.push(`Cookie: ${options.customCookies.replace(/[\r\n]/g, '')}`);
+      }
 
       const gid = await this.aria2.add(task.url, { dir, out, headers });
       task.gid = gid;

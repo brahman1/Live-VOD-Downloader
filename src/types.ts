@@ -99,3 +99,17 @@ export interface DownloadOptions {
   includeBrowserSession?: boolean;
   rawHeaders?: Record<string, string>;
 }
+
+/** Links sent by the browser extension (captured download, right-click, whole page). */
+export interface BrowserLinks {
+  source: 'download' | 'link' | 'page';
+  pageUrl: string;
+  referer: string;
+  cookies: string;
+  links: Array<{ url: string; fileName: string; text: string; size: number | null }>;
+}
+
+export interface BridgeStatus {
+  port: number | null;
+  paired: boolean;
+}

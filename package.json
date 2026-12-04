@@ -6,6 +6,7 @@
     "dev": "concurrently -k \"cross-env BROWSER=none vite\" \"npm run dev:electron\"",
     "dev:electron": "wait-on tcp:5173 && electron .",
     "test:core": "node --test tests/*.test.js",
+    "build:extension": "node scripts/build-extension.js",
     "prebuild": "node scripts/download-bins.js",
     "build:base": "vite build",
     "build:win": "npm run build:base && electron-builder --win",

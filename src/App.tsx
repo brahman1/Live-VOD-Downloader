@@ -8,7 +8,9 @@ import InterceptModal from './components/InterceptModal';
 import LicenseModal from './components/LicenseModal';
 import SocialHub from './components/SocialHub';
 import HistoryManager from './components/HistoryManager';
-import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory } from './types';
+import LinksModal from './components/LinksModal';
+import { queueLinks } from './queueLinks';
+import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus } from './types';
 import locales from './locales.json';
 
 type Unsubscribe = () => void;
@@ -41,6 +43,10 @@ declare global {
       onDownloadMeta: (callback: (data: { id: string; category: DownloadCategory; outputFolder: string }) => void) => Unsubscribe;
       onAfterDone: (callback: (data: AfterDoneState) => void) => Unsubscribe;
       onClipboardUrl: (callback: (data: { url: string; kind: string }) => void) => Unsubscribe;
+      onBrowserLinks: (callback: (data: BrowserLinks) => void) => Unsubscribe;
+      getBridgeStatus: () => Promise<BridgeStatus>;
+      createPairingCode: () => Promise<{ code: string; expiresAt: number } | null>;
+      revokeBridge: () => Promise<BridgeStatus>;
       cancelDownload: (id: string) => void;
       stopLive: (id: string) => void;
       pauseDownload: (id: string) => void;
@@ -112,6 +118,7 @@ export default function App() {
   const [appVersion, setAppVersion] = useState<string>('1.2.0');
   const [interceptedVideo, setInterceptedVideo] = useState<{url: string, pageUrl?: string, mode?: 'page' | 'direct', cookies: string, headers?: Record<string, string>, isLive: boolean} | null>(null);
 
+  const [browserLinks, setBrowserLinks] = useState<BrowserLinks | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [queueOrder, setQueueOrder] = useState<string[]>([]);
   const [queueHeld, setQueueHeld] = useState(false);
@@ -265,6 +272,10 @@ export default function App() {
         setInterceptedVideo(data);
       }));
 
+      unsubscribers.push(window.electronAPI.onBrowserLinks?.((data) => {
+        setBrowserLinks(data);
+      }));
+
       unsubscribers.push(apiAny.onAppUpdateNotAvailable?.(() => {
         setAppUpdate(prev => ({
           ...prev,
@@ -373,6 +384,27 @@ export default function App() {
   const handleRedownload = (task: DownloadTask) => {
     handleStartDownload(task.url, { ...task.options });
     setActiveTab('queue');
+  };
+  const confirmBrowserLinks = async (data: BrowserLinks, selected: BrowserLinks['links']) => {
+    if (licenseStatus === 'FREE' && quota.remainingDownloads <= 0) {
+      setBrowserLinks(null);
+      setShowLicenseModal(true);
+      return;
+    }
+    const { skipped } = await queueLinks(
+      selected.map(link => ({ url: link.url, fileName: link.fileName || undefined, knownFile: data.source === 'download' })),
+      {
+        onStartDownload: handleStartDownload,
+        outputFolder,
+        licenseStatus,
+        remainingDownloads: quota.remainingDownloads,
+        referer: data.referer,
+        cookies: data.cookies,
+      },
+    );
+    setBrowserLinks(null);
+    setActiveTab('queue');
+    if (skipped > 0) setShowLicenseModal(true);
   };
   const acceptClipboardOffer = () => {
     if (!clipboardOffer) return;
@@ -654,6 +686,7 @@ export default function App() {
           setActiveTab('queue');
         }}
       />
+      <LinksModal data={browserLinks} onClose={() => setBrowserLinks(null)} onConfirm={confirmBrowserLinks} t={t} />
       {showLicenseModal && (
         <LicenseModal 
           onClose={() => setShowLicenseModal(false)} 

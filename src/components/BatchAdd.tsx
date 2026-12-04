@@ -2,9 +2,9 @@ import { useRef, useState } from 'react';
 import { ListPlus, FileText, Loader2 } from 'lucide-react';
 import { DownloadOptions } from '../types';
 import { Translator } from '../App';
+import { queueLinks } from '../queueLinks';
 
 const MAX_BATCH = 500;
-const PROBE_CONCURRENCY = 4;
 
 /** Every distinct http(s)/ftp link in a block of text, in order. */
 export function extractUrls(text: string): string[] {
@@ -39,38 +39,19 @@ export default function BatchAdd({ onStartDownload, t, outputFolder, licenseStat
 
   const addAll = async () => {
     if (urls.length === 0 || busy) return;
-    const allowed = licenseStatus === 'FREE' ? Math.max(0, remainingDownloads) : urls.length;
-    if (allowed === 0) {
+    if (licenseStatus === 'FREE' && remainingDownloads <= 0) {
       onOpenLicense?.();
       return;
     }
     setBusy(true);
     setResult('');
-    const batch = urls.slice(0, allowed);
-    let files = 0;
-    let videos = 0;
-    // Probe a few links at a time, but queue them in the order they were pasted.
-    const probes = new Array(batch.length);
-    for (let i = 0; i < batch.length; i += PROBE_CONCURRENCY) {
-      const slice = batch.slice(i, i + PROBE_CONCURRENCY);
-      const results = await Promise.all(slice.map(url => window.electronAPI?.probeUrl?.(url).catch(() => null)));
-      results.forEach((probe, j) => { probes[i + j] = probe; });
-    }
-    batch.forEach((url, index) => {
-      const probe = probes[index];
-      const base = { useCookies: false, ghostMode: false, relentlessMode: false, autoCut: false, outputFolder };
-      if (probe?.kind === 'file') {
-        files++;
-        onStartDownload(url, { ...base, format: 'master', engine: 'aria2', fileName: probe.fileName || undefined, title: probe.fileName || undefined });
-      } else {
-        videos++;
-        onStartDownload(url, { ...base, format: 'video_all', resolution: licenseStatus === 'FREE' ? '720' : '1080' });
-      }
-    });
-    const skipped = urls.length - batch.length;
+    const { queued, files, videos, skipped } = await queueLinks(
+      urls.map(url => ({ url })),
+      { onStartDownload, outputFolder, licenseStatus, remainingDownloads },
+    );
     setResult(
       t('BATCH_RESULT')
-        .replace('{n}', String(batch.length))
+        .replace('{n}', String(queued))
         .replace('{files}', String(files))
         .replace('{videos}', String(videos))
       + (skipped > 0 ? ` ${t('BATCH_SKIPPED_QUOTA').replace('{n}', String(skipped))}` : '')

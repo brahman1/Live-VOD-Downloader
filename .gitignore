@@ -19,3 +19,6 @@ scratch/
 *.exe.old
 test-fb-live*.json
 twitch_following.html
+
+# Built browser extension
+dist-extension/

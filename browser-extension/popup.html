@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Live &amp; VOD Downloader</title>
+  <style>
+    body { margin: 0; width: 300px; font: 13px/1.4 system-ui, sans-serif; background: #0f1115; color: #e6e8ee; }
+    main { padding: 14px; display: grid; gap: 12px; }
+    h1 { margin: 0; font-size: 14px; }
+    .status { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: #1a1d24; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #6b7280; flex: none; }
+    .ok .dot { background: #22c55e; } .warn .dot { background: #f59e0b; } .bad .dot { background: #ef4444; }
+    section { display: grid; gap: 8px; }
+    label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    input[type=text], input[type=number] { background: #1a1d24; border: 1px solid #2b303b; color: inherit; border-radius: 6px; padding: 6px 8px; font: inherit; }
+    input[type=text] { flex: 1; letter-spacing: 3px; text-align: center; }
+    input[type=number] { width: 70px; }
+    button { background: #6366f1; color: #fff; border: 0; border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
+    button.secondary { background: #2b303b; }
+    button:disabled { opacity: .5; cursor: default; }
+    .row { display: flex; gap: 6px; }
+    .hint { color: #9aa1ad; font-size: 12px; margin: 0; }
+    .error { color: #f87171; font-size: 12px; margin: 0; min-height: 1em; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Live &amp; VOD Downloader</h1>
+    <div id="status" class="status"><span class="dot"></span><span id="statusText">Recherche de l'application…</span></div>
+
+    <section id="pairing" hidden>
+      <p class="hint">Dans l'application : Réglages → Extension navigateur → « Générer un code ». Saisissez-le ici.</p>
+      <div class="row">
+        <input id="code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
+        <button id="pairBtn">Associer</button>
+      </div>
+    </section>
+
+    <section id="options">
+      <label>Capturer les téléchargements du navigateur <input id="captureDownloads" type="checkbox"></label>
+      <label>Taille minimale capturée (Mo) <input id="minCaptureMB" type="number" min="0" max="100000" step="1"></label>
+      <label>Envoyer les cookies du site <input id="sendCookies" type="checkbox"></label>
+      <p class="hint">Les cookies permettent de télécharger les fichiers protégés par une connexion. Ils restent sur cet ordinateur.</p>
+    </section>
+
+    <p id="error" class="error"></p>
+    <button id="unpairBtn" class="secondary" hidden>Dissocier ce navigateur</button>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

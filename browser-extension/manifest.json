@@ -1,18 +1,25 @@
-﻿{
+{
   "manifest_version": 3,
-  "name": "Live & VOD IDM Interceptor",
-  "version": "2.1",
-  "description": "Bandeau de détection vidéo avec choix explicite du moteur et du flux.",
+  "name": "Live & VOD Downloader",
+  "version": "3.0.0",
+  "description": "Envoie vidéos, lives et fichiers à Live & VOD Downloader : capture des téléchargements, menu clic droit, tout télécharger sur une page.",
   "permissions": [
     "webRequest",
     "cookies",
-    "tabs"
+    "tabs",
+    "downloads",
+    "contextMenus",
+    "storage"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
   "background": {
     "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Live & VOD Downloader",
+    "default_popup": "popup.html"
   },
   "content_scripts": [
     {

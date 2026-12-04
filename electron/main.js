@@ -9,6 +9,7 @@ const { normalizeSettings } = require('./settings');
 const { Aria2Engine } = require('./aria2-engine');
 const { probeUrl } = require('./url-router');
 const { setupDesktopIntegration } = require('./desktop-integration');
+const { BridgeServer } = require('./bridge-server');
 
 /** Bundled aria2c (Windows build), else the one on PATH (Homebrew, apt...). */
 function resolveAria2Path() {
@@ -105,6 +106,7 @@ let currentLicenseStatus = 'FREE';
 let licenseDetails = null;
 let dlManager = null;
 let desktop = null;
+let bridge = null;
 
 async function validateLicense(key, isManualActivation = false) {
   if (!key || typeof key !== 'string') return { valid: false, status: 'FREE' };
@@ -209,6 +211,17 @@ ipcMain.handle('clear-history', () => {
 });
 
 ipcMain.handle('get-settings', () => getSettings());
+
+// Browser extension pairing: a short one-time code typed in the extension popup.
+ipcMain.handle('bridge-status', () => ({
+  port: bridge ? bridge.port : null,
+  paired: bridge ? bridge.isPaired() : false,
+}));
+ipcMain.handle('bridge-pairing-code', () => (bridge ? bridge.createPairingCode() : null));
+ipcMain.handle('bridge-revoke', () => {
+  if (bridge) bridge.revoke();
+  return { port: bridge ? bridge.port : null, paired: false };
+});
 
 ipcMain.handle('set-settings', (_event, patch) => {
   const next = normalizeSettings(patch, getSettings());
@@ -827,87 +840,33 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
 
   createWindow();
 
-  // --- LOCAL IDM BRIDGE SERVER ---
-  const http = require('http');
-  const MAX_BRIDGE_BODY_BYTES = 64 * 1024;
-  const isExtensionOrigin = (origin) => typeof origin === 'string' && origin.startsWith('chrome-extension://');
-  const server = http.createServer((req, res) => {
-    const origin = req.headers.origin;
-    if (!isExtensionOrigin(origin)) {
-      res.writeHead(403, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: false, error: 'Extension origin required' }));
-      return;
-    }
-
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(200);
-      res.end();
-      return;
-    }
-
-    if (req.method === 'POST' && req.url === '/intercept') {
-      const declaredLength = Number.parseInt(req.headers['content-length'] || '0', 10);
-      if (declaredLength > MAX_BRIDGE_BODY_BYTES) {
-        res.writeHead(413);
-        res.end();
-        return;
-      }
-      let body = '';
-      let bodySize = 0;
-      req.on('data', chunk => {
-        bodySize += chunk.length;
-        if (bodySize > MAX_BRIDGE_BODY_BYTES) {
-          req.destroy();
-          return;
-        }
-        body += chunk.toString();
-      });
-      req.on('end', () => {
-        try {
-          const data = JSON.parse(body);
-          const parsedUrl = new URL(data.url);
-          if (!['http:', 'https:'].includes(parsedUrl.protocol)) throw new Error('Invalid stream URL');
-          const mode = data.mode === 'direct' ? 'direct' : 'page';
-          const pageUrl = typeof data.pageUrl === 'string' ? new URL(data.pageUrl) : parsedUrl;
-          if (!['http:', 'https:'].includes(pageUrl.protocol)) throw new Error('Invalid page URL');
-          const headers = data.headers && typeof data.headers === 'object' ? data.headers : {};
-          const sanitized = {
-            url: parsedUrl.toString(),
-            pageUrl: pageUrl.toString(),
-            mode,
-            isLive: data.isLive === true,
-            cookies: typeof data.cookies === 'string' ? data.cookies.slice(0, 32768) : '',
-            headers: Object.fromEntries(
-              Object.entries(headers)
-                .filter(([key, value]) => ['referer', 'origin', 'user-agent'].includes(key.toLowerCase()) && typeof value === 'string')
-                .map(([key, value]) => [key, value.slice(0, 4096)])
-            )
-          };
-          console.log(`[Extension Bridge] Received ${mode} download request from browser extension.`);
-          if (mainWindow && !mainWindow.isDestroyed()) {
-             mainWindow.webContents.send('extension-intercept', sanitized);
-          }
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ success: true }));
-        } catch (e) {
-          res.writeHead(400);
-          res.end(JSON.stringify({ success: false, error: 'Invalid JSON' }));
-        }
-      });
-    } else {
-      res.writeHead(404);
-      res.end();
-    }
+  // --- LOCAL BRIDGE FOR THE BROWSER EXTENSION ---
+  const sendToRenderer = (channel, payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+  };
+  const focusMainWindow = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  };
+  bridge = new BridgeServer({
+    getToken: () => store.get('bridge_token', ''),
+    setToken: (token) => store.set('bridge_token', token),
+    version: app.getVersion(),
+    log: (message) => console.log(`[Bridge] ${message}`),
+    onIntercept: (data) => {
+      console.log(`[Bridge] ${data.mode} stream request from the extension.`);
+      sendToRenderer('extension-intercept', data);
+      focusMainWindow();
+    },
+    onLinks: (data) => {
+      console.log(`[Bridge] ${data.links.length} link(s) from the extension (${data.source}).`);
+      sendToRenderer('browser-links', data);
+      focusMainWindow();
+    },
   });
-
-  server.listen(9090, '127.0.0.1', () => {
-    console.log('IDM Bridge Server running on http://127.0.0.1:9090');
-  });
+  bridge.listen().catch((error) => console.error('[Bridge] not started:', error.message));
 
   
   const aria2 = new Aria2Engine({ binPath: resolveAria2Path(), log: (message) => console.log(message) });
@@ -920,7 +879,7 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
   app.once('before-quit', () => {
     if (desktop) desktop.stop();
     if (dlManager) dlManager.shutdown();
-    server.close();
+    if (bridge) bridge.close();
   });
 
   app.on('activate', function () {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Server, KeySquare, Cloud, CheckCircle2, Globe, Gauge, CalendarClock } from 'lucide-react';
+import { Server, KeySquare, Cloud, CheckCircle2, Globe, Gauge, CalendarClock, Puzzle } from 'lucide-react';
 import { Language, Translator } from '../App';
-import { AppSettings } from '../types';
+import { AppSettings, BridgeStatus } from '../types';
 
 interface SettingsProps {
   language: Language;
@@ -174,6 +174,91 @@ function AutomationSettings({ settings, onUpdateSettings, t }: Pick<SettingsProp
   );
 }
 
+/** Pairs the browser extension with a one-time code; the extension then holds a token. */
+function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
+  const [status, setStatus] = useState<BridgeStatus | null>(null);
+  const [pairing, setPairing] = useState<{ code: string; expiresAt: number } | null>(null);
+  const [now, setNow] = useState(Date.now());
+
+  const refresh = () => window.electronAPI?.getBridgeStatus?.().then(setStatus).catch(() => {});
+  useEffect(() => { refresh(); }, []);
+
+  // While a code is shown: count down, and watch for the extension pairing with it.
+  useEffect(() => {
+    if (!pairing) return;
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      window.electronAPI?.getBridgeStatus?.().then((next) => {
+        setStatus(next);
+        if (next.paired && !status?.paired) setPairing(null);
+      }).catch(() => {});
+      if (Date.now() > pairing.expiresAt) setPairing(null);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [pairing, status?.paired]);
+
+  const generate = async () => {
+    const code = await window.electronAPI?.createPairingCode?.();
+    if (code) {
+      setNow(Date.now());
+      setPairing(code);
+    }
+  };
+  const revoke = async () => {
+    const next = await window.electronAPI?.revokeBridge?.();
+    if (next) setStatus(next);
+    setPairing(null);
+  };
+  const secondsLeft = pairing ? Math.max(0, Math.ceil((pairing.expiresAt - now) / 1000)) : 0;
+
+  return (
+    <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
+      <div className="flex items-start gap-4 mb-4">
+        <div className="p-3 bg-violet-50 rounded-xl border border-violet-100">
+          <Puzzle className="w-6 h-6 text-violet-600" />
+        </div>
+        <div className="flex-1">
+          <h3 className="text-lg font-bold text-slate-900">{t('BRIDGE_TITLE')}</h3>
+          <p className="text-sm text-slate-500 font-medium">{t('BRIDGE_DESC')}</p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 mb-4" role="status">
+        <span className={`px-3 py-1 rounded-lg text-xs font-bold border ${status?.port ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
+          {status?.port ? t('BRIDGE_LISTENING').replace('{port}', String(status.port)) : t('BRIDGE_OFF')}
+        </span>
+        <span className={`px-3 py-1 rounded-lg text-xs font-bold border ${status?.paired ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>
+          {status?.paired ? t('BRIDGE_PAIRED') : t('BRIDGE_NOT_PAIRED')}
+        </span>
+      </div>
+
+      {pairing ? (
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-wrap items-center gap-4">
+          <span className="text-3xl font-black tracking-[0.3em] text-slate-900 font-mono select-all" aria-label={t('BRIDGE_CODE')}>{pairing.code}</span>
+          <span className="text-sm text-slate-600 font-medium">
+            {t('BRIDGE_CODE_HINT').replace('{s}', String(secondsLeft))}
+          </span>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-3">
+          <button
+            onClick={generate}
+            disabled={!status?.port}
+            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-black cursor-pointer"
+          >
+            {status?.paired ? t('BRIDGE_PAIR_ANOTHER') : t('BRIDGE_GENERATE')}
+          </button>
+          {status?.paired && (
+            <button onClick={revoke} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-bold border border-slate-300 cursor-pointer">
+              {t('BRIDGE_REVOKE')}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Settings({ language, setLanguage, settings, onUpdateSettings, t, outputFolder, setOutputFolder, defaultFolder, appUpdate, setAppUpdate, appVersion = '1.2.0' }: SettingsProps) {
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-500 pb-20">
@@ -284,6 +369,8 @@ export default function Settings({ language, setLanguage, settings, onUpdateSett
 
       {/* Organisation & automation */}
       <AutomationSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
+
+      <BrowserExtensionSettings t={t} />
 
       {/* App Version & Updates */}
       <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">

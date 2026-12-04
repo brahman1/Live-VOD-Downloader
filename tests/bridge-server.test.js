@@ -1,0 +1,118 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const net = require('net');
+const { BridgeServer, sanitizeLinks } = require('../electron/bridge-server');
+
+const ORIGIN = 'chrome-extension://abcdefghijklmnop';
+
+async function startBridge() {
+  let token = '';
+  const received = { intercept: [], links: [] };
+  const bridge = new BridgeServer({
+    getToken: () => token,
+    setToken: (value) => { token = value; },
+    version: '9.9.9',
+    onIntercept: (data) => received.intercept.push(data),
+    onLinks: (data) => received.links.push(data),
+  });
+  const port = await bridge.listen([0]);
+  const call = (path, { method = 'POST', body, auth, origin = ORIGIN } = {}) => fetch(`http://127.0.0.1:${port}${path}`, {
+    method,
+    headers: {
+      ...(origin ? { Origin: origin } : {}),
+      'Content-Type': 'application/json',
+      ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { bridge, call, received, getToken: () => token };
+}
+
+test('only extension origins are answered', async () => {
+  const { bridge, call } = await startBridge();
+  try {
+    assert.equal((await call('/ping', { method: 'GET', origin: 'https://evil.example' })).status, 403);
+    assert.equal((await call('/ping', { method: 'GET', origin: null })).status, 403);
+    const ping = await call('/ping', { method: 'GET', origin: 'moz-extension://1234-abcd' });
+    assert.equal(ping.status, 200);
+    assert.deepEqual(await ping.json(), { app: 'livevault', version: '9.9.9', paired: false });
+  } finally {
+    bridge.close();
+  }
+});
+
+test('downloads require the token obtained by pairing with the app code', async () => {
+  const { bridge, call, received, getToken } = await startBridge();
+  try {
+    const link = { source: 'download', links: [{ url: 'https://example.com/a.zip' }] };
+    assert.equal((await call('/links', { body: link })).status, 401);
+    assert.equal((await call('/pair', { body: { code: '123456' } })).status, 410, 'no code generated yet');
+
+    const { code } = bridge.createPairingCode();
+    const wrong = code === '000000' ? '000001' : '000000';
+    assert.equal((await call('/pair', { body: { code: wrong } })).status, 403);
+    const paired = await call('/pair', { body: { code } });
+    const { token } = await paired.json();
+    assert.equal(token, getToken());
+    assert.equal((await call('/pair', { body: { code } })).status, 410, 'a code works once');
+
+    assert.equal((await call('/links', { body: link, auth: 'nope' })).status, 401);
+    assert.equal((await call('/links', { body: link, auth: token })).status, 200);
+    assert.equal(received.links[0].links[0].url, 'https://example.com/a.zip');
+    assert.equal((await (await call('/ping', { method: 'GET', auth: token })).json()).paired, true);
+
+    bridge.revoke();
+    assert.equal((await call('/links', { body: link, auth: token })).status, 401, 'revoked tokens stop working');
+  } finally {
+    bridge.close();
+  }
+});
+
+test('five wrong codes burn the pairing code', async () => {
+  const { bridge, call } = await startBridge();
+  try {
+    const { code } = bridge.createPairingCode();
+    const wrong = code === '999999' ? '999998' : '999999';
+    for (let i = 0; i < 5; i++) await call('/pair', { body: { code: wrong } });
+    assert.equal((await call('/pair', { body: { code } })).status, 410);
+  } finally {
+    bridge.close();
+  }
+});
+
+test('a busy port falls back to the next one', async () => {
+  const blocker = net.createServer();
+  await new Promise(resolve => blocker.listen(0, '127.0.0.1', resolve));
+  const busy = blocker.address().port;
+  const bridge = new BridgeServer({ getToken: () => '', setToken() {}, onIntercept() {}, onLinks() {} });
+  try {
+    const port = await bridge.listen([busy, 0]);
+    assert.notEqual(port, busy);
+  } finally {
+    bridge.close();
+    blocker.close();
+  }
+});
+
+test('links are validated, deduplicated and capped', () => {
+  const data = sanitizeLinks({
+    source: 'page',
+    pageUrl: 'https://site.example/list',
+    links: [
+      { url: 'https://site.example/a.zip', text: 'A' },
+      { url: 'https://site.example/a.zip' },
+      { url: 'javascript:alert(1)' },
+      { url: 'file:///C:/secret.txt' },
+      { url: 'ftp://mirror.example/b.iso', size: 42 },
+    ],
+  });
+  assert.deepEqual(data.links.map(l => l.url), ['https://site.example/a.zip', 'ftp://mirror.example/b.iso']);
+  assert.equal(data.referer, 'https://site.example/list');
+  assert.throws(() => sanitizeLinks({ links: [{ url: 'javascript:1' }] }));
+  const injected = sanitizeLinks({ cookies: 'a=1\r\nX-Evil: 1', links: [{ url: 'https://x.example/f.bin' }] });
+  assert.equal(injected.cookies, 'a=1X-Evil: 1');
+  const many = sanitizeLinks({ links: Array.from({ length: 900 }, (_, i) => ({ url: `https://x.example/${i}.bin` })) });
+  assert.equal(many.links.length, 500);
+});

@@ -86,8 +86,29 @@ function startDownload(root, isLive) {
   });
 }
 
-chrome.runtime.onMessage.addListener((request) => {
+/** Every downloadable link of the page for "Download all" (max 500). */
+function collectLinks() {
+  const seen = new Set();
+  const links = [];
+  const push = (href, text) => {
+    if (!href || seen.has(href) || links.length >= 500) return;
+    let url;
+    try { url = new URL(href, document.baseURI); } catch { return; }
+    if (!['http:', 'https:', 'ftp:'].includes(url.protocol)) return;
+    url.hash = '';
+    const clean = url.toString();
+    if (seen.has(clean)) return;
+    seen.add(clean);
+    links.push({ url: clean, text: (text || '').trim().replace(/s+/g, ' ').slice(0, 200) });
+  };
+  document.querySelectorAll('a[href]').forEach(a => push(a.getAttribute('href'), a.textContent || a.title));
+  document.querySelectorAll('video[src], audio[src], source[src]').forEach(el => push(el.src, ''));
+  return links;
+}
+
+chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   if (request.action === 'candidate_found') addCandidate(request.candidate);
+  if (request.action === 'collect_links') sendResponse(collectLinks());
 });
 
 setInterval(() => {
