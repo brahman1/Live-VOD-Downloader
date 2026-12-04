@@ -1,0 +1,221 @@
+'use strict';
+
+const { app, shell } = require('electron');
+const { spawn } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const https = require('https');
+const os = require('os');
+const path = require('path');
+
+const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
+const RELEASES_API = 'https://api.github.com/repos/brahman1/DownloaderWebSite/releases/latest';
+const AUTO_COOLDOWN = 5 * 60 * 1000;
+const MANUAL_COOLDOWN = 15 * 1000;
+
+function isNewerVersion(latest, current) {
+  const parse = v => String(v).split('.').map(n => parseInt(n, 10) || 0);
+  const l = parse(latest);
+  const c = parse(current);
+  for (let i = 0; i < Math.max(l.length, c.length); i++) {
+    if ((l[i] || 0) > (c[i] || 0)) return true;
+    if ((l[i] || 0) < (c[i] || 0)) return false;
+  }
+  return false;
+}
+
+/** Release asset for this platform (+ its .sha256 file), as published on GitHub. */
+function pickAsset(assets = [], platform = os.platform(), arch = os.arch()) {
+  const ext = platform === 'win32' ? '.exe' : platform === 'darwin' ? '.dmg' : '.zip';
+  const archKeywords = arch === 'arm64' ? ['arm64', 'aarch64', 'm1'] : ['x64', 'intel', 'mac'];
+  const matching = assets.filter(a => a.name.toLowerCase().endsWith(ext));
+  let best = null;
+  if (matching.length > 0) {
+    best = platform === 'darwin' && matching.length > 1
+      ? matching.find(a => archKeywords.some(kw => a.name.toLowerCase().includes(kw))) || matching[0]
+      : matching[0];
+  } else if (assets.length > 0) {
+    best = assets[0];
+  }
+  const checksum = best && assets.find(a => a.name.toLowerCase() === `${best.name}.sha256`.toLowerCase());
+  return { asset: best, checksum: checksum || null };
+}
+
+/**
+ * App self-update from GitHub releases. A download is only offered when the
+ * release publishes a SHA-256 file; the installer is checked against it.
+ */
+class AppUpdater {
+  constructor({ getWindow, fetchFn = globalThis.fetch }) {
+    this.getWindow = getWindow;
+    this.fetchFn = fetchFn;
+    this.latest = null;
+    this.lastCheckTime = 0;
+    this.updateFilePath = null;
+  }
+
+  _send(channel, payload) {
+    const win = this.getWindow();
+    if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+
+  _log(message) {
+    console.log('[Updater]', message);
+    this._send('app-update-log', message);
+  }
+
+  async check(manual = false) {
+    try {
+      this._log(`Update check (manual: ${manual})`);
+      const cooldown = manual ? MANUAL_COOLDOWN : AUTO_COOLDOWN;
+      const elapsed = Date.now() - this.lastCheckTime;
+      if (elapsed < cooldown) {
+        this._log(`Skipped: cooldown, ${Math.round((cooldown - elapsed) / 1000)}s left`);
+        if (this.latest) this._send('app-update-available', this.latest);
+        else if (manual) this._send('app-update-not-available', { version: app.getVersion() });
+        return;
+      }
+
+      const res = await this.fetchFn(RELEASES_API, {
+        headers: { 'User-Agent': 'Live-VOD-Downloader-App', Accept: 'application/vnd.github.v3+json' },
+      });
+      if (res.status === 403) {
+        this._log('GitHub rate limit (403)');
+        if (manual) this._send('app-update-rate-limited');
+        return;
+      }
+      if (!res.ok) {
+        this._log(`HTTP ${res.status}`);
+        if (manual) this._send('app-update-not-available', { version: app.getVersion() });
+        return;
+      }
+
+      this.lastCheckTime = Date.now();
+      const data = await res.json();
+      const latestVersion = String(data.tag_name || '').replace(/^[^\d]*/, '').trim();
+      const currentVersion = app.getVersion();
+      this._log(`Remote ${latestVersion} / local ${currentVersion}`);
+      if (!latestVersion || !isNewerVersion(latestVersion, currentVersion)) {
+        if (manual) this._send('app-update-not-available', { version: currentVersion });
+        return;
+      }
+
+      const { asset, checksum } = pickAsset(data.assets);
+      this._log(`Asset: ${asset ? asset.name : 'none, website fallback'}`);
+      this.latest = {
+        version: latestVersion,
+        releaseNotes: data.body || '',
+        downloadUrl: asset ? asset.browser_download_url : WEBSITE_URL,
+        checksumUrl: checksum ? checksum.browser_download_url : undefined,
+        isDirectDownload: Boolean(asset && checksum),
+      };
+      this._send('app-update-available', this.latest);
+    } catch (error) {
+      this._log(`Unexpected error: ${error.message}`);
+      if (manual) this._send('app-update-not-available', { version: app.getVersion() });
+    }
+  }
+
+  async download() {
+    const latest = this.latest;
+    if (!latest || !latest.downloadUrl || !latest.checksumUrl) {
+      this._send('app-update-error', 'UPDATE_NO_CHECKSUM');
+      shell.openExternal(WEBSITE_URL);
+      return { success: false };
+    }
+    if (!latest.isDirectDownload) {
+      shell.openExternal(latest.downloadUrl);
+      return { success: true };
+    }
+
+    let expected;
+    try {
+      const response = await this.fetchFn(latest.checksumUrl);
+      const text = await response.text();
+      expected = (text.match(/\b[a-fA-F0-9]{64}\b/) || [])[0];
+      if (!response.ok || !expected) throw new Error('UPDATE_NO_CHECKSUM');
+      expected = expected.toLowerCase();
+    } catch (error) {
+      this._send('app-update-error', error.message);
+      return { success: false };
+    }
+
+    const fileName = path.basename(new URL(latest.downloadUrl).pathname) || 'update_file';
+    const target = path.join(os.tmpdir(), fileName);
+    this.updateFilePath = target;
+    try { fs.unlinkSync(target); } catch (_) { /* no previous file */ }
+
+    const fail = (message) => {
+      fs.unlink(target, () => {});
+      this._send('app-update-error', message);
+    };
+    const get = (url, redirects = 0) => {
+      https.get(url, (response) => {
+        if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location && redirects < 5) {
+          response.resume();
+          get(new URL(response.headers.location, url).toString(), redirects + 1);
+          return;
+        }
+        if (response.statusCode !== 200) {
+          response.resume();
+          fail(`HTTP ${response.statusCode}`);
+          return;
+        }
+        const total = parseInt(response.headers['content-length'], 10) || 0;
+        const hash = crypto.createHash('sha256');
+        const file = fs.createWriteStream(target);
+        let received = 0;
+        response.on('data', (chunk) => {
+          hash.update(chunk);
+          received += chunk.length;
+          this._send('app-update-progress', { percent: total ? (received / total) * 100 : 0 });
+        });
+        response.pipe(file);
+        file.on('close', () => {
+          if (hash.digest('hex') !== expected) {
+            fail('UPDATE_CHECKSUM_MISMATCH');
+            return;
+          }
+          this._send('app-update-progress', { percent: 100 });
+          this._send('app-update-downloaded', { version: latest.version });
+        });
+      }).on('error', (error) => fail(error.message));
+    };
+    get(latest.downloadUrl);
+    return { success: true };
+  }
+
+  install() {
+    const file = this.updateFilePath;
+    if (!file || !fs.existsSync(file)) {
+      shell.openExternal(WEBSITE_URL);
+      return;
+    }
+    try {
+      if (os.platform() === 'win32' && path.extname(file).toLowerCase() === '.exe') {
+        spawn(file, [], { detached: true, stdio: 'ignore' }).unref();
+      } else {
+        shell.showItemInFolder(file);
+      }
+      app.quit();
+    } catch (error) {
+      console.error('Failed to install update', error);
+    }
+  }
+
+  registerIpc(ipcMain) {
+    ipcMain.handle('start-app-update', () => this.download());
+    ipcMain.handle('install-app-update', () => this.install());
+    ipcMain.handle('check-app-update', (_event, manual) => {
+      if (!manual && this.latest) this._send('app-update-available', this.latest);
+      else this.check(Boolean(manual));
+    });
+    ipcMain.handle('open-external-url', (_event, url) => {
+      const target = typeof url === 'string' && url ? url : WEBSITE_URL;
+      if (/^https?:\/\//i.test(target)) shell.openExternal(target);
+      return { success: true };
+    });
+  }
+}
+
+module.exports = { AppUpdater, isNewerVersion, pickAsset, WEBSITE_URL };

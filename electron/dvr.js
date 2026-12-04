@@ -1,0 +1,126 @@
+'use strict';
+
+const { spawn } = require('child_process');
+const crypto = require('crypto');
+
+const MAX_WATCHLIST = 50;
+const DVR_INTERVAL_MS = 3 * 60 * 1000;
+const LIVE_CHECK_TIMEOUT_MS = 30000;
+
+/** Asks yt-dlp whether a channel/page is live right now (false on any error). */
+function isLiveNow(ytDlpPath, url, extraArgs = [], spawnFn = spawn) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    let proc;
+    try {
+      proc = spawnFn(ytDlpPath, [url, '--simulate', '--no-playlist', '--print', 'is_live', '--quiet', ...extraArgs], { windowsHide: true });
+    } catch (_) {
+      resolve(false);
+      return;
+    }
+    let output = '';
+    const timer = setTimeout(() => {
+      try { proc.kill(); } catch (_) { /* gone */ }
+      finish(false);
+    }, LIVE_CHECK_TIMEOUT_MS);
+    proc.stdout.on('data', (data) => { output += data.toString(); });
+    proc.on('error', () => finish(false));
+    proc.on('close', () => finish(output.trim().split(/\s+/)[0] === 'True'));
+  });
+}
+
+/** Validated watchlist entry, or { error }. */
+function makeWatchItem(item, list) {
+  let url;
+  try {
+    url = new URL(String((item && item.url) || '').trim());
+  } catch (_) {
+    return { error: 'INVALID_URL' };
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return { error: 'INVALID_URL' };
+  if (list.some(entry => entry.url === url.toString())) return { duplicate: true };
+  if (list.length >= MAX_WATCHLIST) return { error: 'WATCHLIST_FULL' };
+  const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 120) : url.hostname;
+  return {
+    item: {
+      id: crypto.randomBytes(6).toString('hex'),
+      url: url.toString(),
+      name,
+      outputFolder: typeof item.outputFolder === 'string' ? item.outputFolder.slice(0, 1024) : '',
+      addedAt: Date.now(),
+      lastRecordingAt: null,
+    },
+  };
+}
+
+/**
+ * DVR: watched channels are checked every few minutes and recorded as soon as
+ * they go live. Recordings go through startDownload (free quota included).
+ */
+function setupDvr({ ipcMain, store, getManager, getSettings, getDefaultFolder, liveCheckArgs, startDownload, send }) {
+  const readWatchlist = () => {
+    const list = store.get('watchlist', []);
+    return Array.isArray(list) ? list.filter(item => item && typeof item.url === 'string') : [];
+  };
+  const watchKey = (item) => item.id || item.url;
+  const recordings = new Map(); // watch key -> task id of the running recording
+  const checking = new Set();
+
+  function checkWatchlist() {
+    const manager = getManager();
+    if (!manager) return;
+    for (const item of readWatchlist()) {
+      const key = watchKey(item);
+      const running = recordings.get(key);
+      if ((running && manager.tasks.has(running)) || checking.has(key)) continue;
+      checking.add(key);
+      isLiveNow(manager.getYtDlpPath(), item.url, liveCheckArgs()).then((live) => {
+        if (!live) return;
+        const id = `dvr-${crypto.randomBytes(4).toString('hex')}`;
+        const title = `${item.name || item.url} (live)`;
+        const options = {
+          format: 'optimized', isLive: true, relentlessMode: true, ghostMode: false, useCookies: false, autoCut: false,
+          outputFolder: item.outputFolder || getDefaultFolder(),
+          language: getSettings().language, title,
+        };
+        console.log(`[DVR] ${item.url} is live: recording.`);
+        if (!startDownload(id, item.url, options)) return;
+        recordings.set(key, id);
+        store.set('watchlist', readWatchlist().map(entry => (watchKey(entry) === key ? { ...entry, lastRecordingAt: Date.now() } : entry)));
+        send('download-added', { id, url: item.url, options, title });
+        send('watchlist-updated', readWatchlist());
+      }).catch((error) => console.error('[DVR] live check failed:', error.message))
+        .finally(() => checking.delete(key));
+    }
+  }
+
+  ipcMain.handle('get-watchlist', () => readWatchlist());
+
+  ipcMain.handle('add-to-watchlist', (_event, raw) => {
+    const list = readWatchlist();
+    const result = makeWatchItem(raw, list);
+    if (result.error) return { success: false, error: result.error, list };
+    if (result.duplicate) return { success: true, list };
+    list.push(result.item);
+    store.set('watchlist', list);
+    setTimeout(checkWatchlist, 1000);
+    return { success: true, list };
+  });
+
+  ipcMain.handle('remove-from-watchlist', (_event, key) => {
+    const list = readWatchlist().filter(item => watchKey(item) !== key);
+    store.set('watchlist', list);
+    return list;
+  });
+
+  const timer = setInterval(checkWatchlist, DVR_INTERVAL_MS);
+  return { check: checkWatchlist, stop: () => clearInterval(timer) };
+}
+
+module.exports = { setupDvr, isLiveNow, makeWatchItem, MAX_WATCHLIST };

@@ -64,6 +64,7 @@ export default function QueueManager({ tasks: allTasks, onCancel, onStopLive, on
 
 
   const getHumanError = (errorMsg: string) => {
+    if (errorMsg.includes('FREE_QUOTA_EXHAUSTED')) return { icon: <Lock/>, text: t('ERR_FREE_QUOTA'), color: 'text-purple-400' };
     if (errorMsg.includes('ARIA2_MISSING')) return { icon: <AlertCircle/>, text: t('ERR_ARIA2_MISSING'), color: 'text-red-400' };
     if (errorMsg.includes('ARIA2_PROXY_UNSUPPORTED')) return { icon: <ShieldAlert/>, text: t('ERR_ARIA2_PROXY'), color: 'text-amber-500' };
     if (errorMsg.includes('ARIA2_TORRENT_PROXY')) return { icon: <ShieldAlert/>, text: t('ERR_TORRENT_PROXY'), color: 'text-amber-500' };
@@ -75,7 +76,7 @@ export default function QueueManager({ tasks: allTasks, onCancel, onStopLive, on
     if (errorMsg.includes('DISK_FULL')) return { icon: <HardDrive/>, text: t('DISK_FULL'), color: 'text-red-500' };
     if (errorMsg.includes('OFFLINE')) return { icon: <WifiOff/>, text: t('OFFLINE'), color: 'text-slate-400' };
     if (errorMsg.includes('FFMPEG_MISSING')) return { icon: <AlertCircle/>, text: t('FFMPEG_MISSING'), color: 'text-red-400' };
-    if (errorMsg.includes('LIVE_START_TIMEOUT')) return { icon: <WifiOff/>, text: 'Le live n’a envoyé aucun fragment après 60 secondes.', color: 'text-orange-500' };
+    if (errorMsg.includes('LIVE_START_TIMEOUT')) return { icon: <WifiOff/>, text: t('ERR_LIVE_START_TIMEOUT'), color: 'text-orange-500' };
     if (errorMsg.includes('NEEDS_COOKIES')) return { icon: <ShieldAlert/>, text: t('ERR_NEEDS_COOKIES'), color: 'text-amber-500' };
     if (errorMsg.includes('PLATFORM_BLOCKED')) return { icon: <Lock/>, text: t('ERR_PLATFORM_BLOCKED'), color: 'text-red-400' };
     if (errorMsg.includes('Annulé') || errorMsg.includes('CANCELED')) return { icon: <XCircle/>, text: t('CANCELED'), color: 'text-slate-400' };

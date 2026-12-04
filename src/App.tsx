@@ -216,7 +216,7 @@ export default function App() {
          if (id) {
            setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'error', errorMsg: error } : task));
            // If error is about quota exhausted, pop up license modal
-           if (error && error.includes('Quota')) {
+           if (error === 'FREE_QUOTA_EXHAUSTED') {
               setShowLicenseModal(true);
            }
          }
@@ -513,7 +513,7 @@ export default function App() {
                onClick={() => setShowSupportWindow(true)}
                className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-xl text-xs transition-all border border-slate-200 shadow-sm cursor-pointer"
              >
-               <span className="flex items-center gap-2"><Terminal className="w-4 h-4 text-slate-500" /> {language === 'fr' ? 'Voir les logs' : 'View logs'}</span>
+               <span className="flex items-center gap-2"><Terminal className="w-4 h-4 text-slate-500" /> {t('VIEW_LOGS')}</span>
                {logs.length > 0 && <span className="min-w-5 h-5 px-1 rounded-full bg-slate-700 text-white flex items-center justify-center text-[10px]">{Math.min(logs.length, 199)}</span>}
              </button>
 
@@ -583,16 +583,14 @@ export default function App() {
               <span className="text-xl animate-bounce">🚀</span>
               <div>
                 <div className="font-extrabold text-sm">
-                  {language === 'fr' 
-                    ? `Mise à jour disponible : v${appUpdate.version}` 
-                    : `Update Available: v${appUpdate.version}`}
+                  {t('UPDATE_AVAILABLE_VERSION').replace('{version}', String(appUpdate.version))}
                 </div>
                 <div className="text-xs opacity-90">
-                  {appUpdate.downloaded 
-                    ? (language === 'fr' ? 'La mise à jour est prête à être installée !' : 'The update is ready to install!')
-                    : appUpdate.downloading 
-                    ? (language === 'fr' ? `Téléchargement en cours... ${appUpdate.percent}%` : `Downloading update... ${appUpdate.percent}%`)
-                    : (language === 'fr' ? 'Cliquez sur mettre à jour pour installer la nouvelle version.' : 'Click update to install the latest version.')}
+                  {appUpdate.downloaded
+                    ? t('UPDATE_READY')
+                    : appUpdate.downloading
+                    ? t('UPDATE_DOWNLOADING').replace('{percent}', String(appUpdate.percent))
+                    : t('UPDATE_CLICK_TO_INSTALL')}
                 </div>
               </div>
             </div>
@@ -603,7 +601,7 @@ export default function App() {
                   onClick={() => (window.electronAPI as any)?.installAppUpdate?.()}
                   className="px-4 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white font-black text-xs rounded-xl shadow-md transition-all cursor-pointer transform hover:scale-105"
                 >
-                  {language === 'fr' ? 'Redémarrer & Installer' : 'Restart & Install'}
+                  {t('UPDATE_RESTART_INSTALL')}
                 </button>
               ) : appUpdate.downloading ? (
                 <div className="w-32 bg-cyan-950/50 rounded-full h-3 overflow-hidden border border-cyan-300/40">
@@ -621,7 +619,7 @@ export default function App() {
                   }}
                   className="px-4 py-1.5 bg-white text-cyan-900 hover:bg-cyan-50 font-black text-xs rounded-xl shadow-md transition-all cursor-pointer transform hover:scale-105"
                 >
-                  {language === 'fr' ? 'Mettre à jour' : 'Update Now'}
+                  {t('UPDATE_NOW')}
                 </button>
               )}
 
@@ -696,7 +694,8 @@ export default function App() {
       </main>
 
       {showSupportWindow && <SupportModal logs={logs} onClose={() => setShowSupportWindow(false)} t={t} />}
-      <InterceptModal 
+      <InterceptModal
+        t={t}
         data={interceptedVideo}
         onClose={() => setInterceptedVideo(null)}
         onDownload={(data) => {

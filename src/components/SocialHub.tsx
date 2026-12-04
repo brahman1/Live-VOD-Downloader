@@ -379,7 +379,7 @@ export default function SocialHub({ onStartDownload, t }: SocialHubProps) {
   };
 
   const clearAllChannels = () => {
-    if (window.confirm("Supprimer toutes les chaînes de la liste ?")) {
+    if (window.confirm(t('CONFIRM_CLEAR_CHANNELS'))) {
       checkingRef.current.clear();
       setChannels([]);
     }
@@ -428,7 +428,7 @@ export default function SocialHub({ onStartDownload, t }: SocialHubProps) {
                    <span className="p-2 rounded-xl bg-cyan-100 text-cyan-700">
                      <Rss className="w-5 h-5" />
                    </span>
-                   {t('TAB_SITTER') || 'Stream Sitter'}
+                   {t('TAB_SITTER')}
                  </h2>
                  <span className="px-3 py-0.5 rounded-full text-xs font-black bg-cyan-100 text-cyan-800 border border-cyan-200">
                     {t('CHANNELS_COUNT').replace('{count}', String(totalCount))}
@@ -743,7 +743,7 @@ export default function SocialHub({ onStartDownload, t }: SocialHubProps) {
           {sortedFilteredChannels.length === 0 ? (
             <div className="py-16 text-center text-slate-400 bg-white border border-slate-200 rounded-3xl shadow-sm">
               <Rss className="w-12 h-12 mx-auto mb-3 opacity-20" />
-              <p className="font-semibold text-sm">{searchQuery ? "Aucune chaîne ne correspond à votre recherche." : t('SITTER_EMPTY')}</p>
+              <p className="font-semibold text-sm">{searchQuery ? t('NO_CHANNEL_MATCH') : t('SITTER_EMPTY')}</p>
             </div>
           ) : viewMode === 'list' ? (
             /* COMPACT LIST VIEW */
@@ -1031,7 +1031,7 @@ function ChannelRow({ channel, colors, onToggleEnabled, onStartRecording, onStop
         <button 
           onClick={onCheckNow} 
           disabled={isChecking}
-          title="Vérifier le statut"
+          title={t('CHECK_STATUS')}
           className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition-all disabled:opacity-50 cursor-pointer"
         >
           <RefreshCw className="w-3.5 h-3.5" />
@@ -1040,7 +1040,7 @@ function ChannelRow({ channel, colors, onToggleEnabled, onStartRecording, onStop
         {/* Remove Button */}
         <button 
           onClick={onRemove}
-          title="Supprimer"
+          title={t('REMOVE_BTN')}
           className="p-1.5 text-slate-400 hover:text-red-600 transition-colors cursor-pointer"
         >
           <Trash2 className="w-3.5 h-3.5" />

@@ -79,6 +79,8 @@ export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, 
 
 
   const getHumanError = (errorMsg: string) => {
+    if (errorMsg.includes('FREE_QUOTA_EXHAUSTED')) return { icon: <Lock/>, text: t('ERR_FREE_QUOTA'), color: 'text-purple-400' };
+    if (errorMsg.includes('LIVE_START_TIMEOUT')) return { icon: <WifiOff/>, text: t('ERR_LIVE_START_TIMEOUT'), color: 'text-orange-500' };
     if (errorMsg.includes('ARIA2_MISSING')) return { icon: <AlertTriangle/>, text: t('ERR_ARIA2_MISSING'), color: 'text-red-400' };
     if (errorMsg.includes('ARIA2_PROXY_UNSUPPORTED')) return { icon: <ShieldAlert/>, text: t('ERR_ARIA2_PROXY'), color: 'text-amber-500' };
     if (errorMsg.includes('ARIA2_TORRENT_PROXY')) return { icon: <ShieldAlert/>, text: t('ERR_TORRENT_PROXY'), color: 'text-amber-500' };

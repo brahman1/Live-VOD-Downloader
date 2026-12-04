@@ -30,7 +30,7 @@ export default function LicenseModal({ t, onClose, onSuccess, remainingDownloads
         if (result.valid) {
           onSuccess(result.status);
         } else {
-          setError(result.error || t('INVALID_LICENSE'));
+          setError(result.error ? t(`ERR_${result.error}`) : t('INVALID_LICENSE'));
         }
       }
     } catch (e: any) {
@@ -117,7 +117,7 @@ export default function LicenseModal({ t, onClose, onSuccess, remainingDownloads
           </form>
 
           <div className="pt-3 border-t border-slate-800 space-y-2">
-             <div className="text-xs text-slate-400 font-medium mb-1">Acheter une licence illimitée :</div>
+             <div className="text-xs text-slate-400 font-medium mb-1">{t('BUY_UNLIMITED_LICENSE')}</div>
              <div className="grid grid-cols-2 gap-2">
                <button
                   type="button"

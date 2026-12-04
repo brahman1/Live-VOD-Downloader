@@ -3,27 +3,24 @@ const { spawn, exec, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const ffmpegPath = require('ffmpeg-static');
-const locales = require('../src/locales.json');
 const { liveArguments } = require('./platform-adapters');
 const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
-const { toProgress, globalOptionsFromSettings, CONNECTIONS_PER_DOWNLOAD } = require('./aria2-engine');
-const { sanitizeFileName, torrentInfo } = require('./url-router');
-const { aria2Checksum } = require('./checksum');
+const { globalOptionsFromSettings } = require('./aria2-engine');
+const { torrentInfo } = require('./url-router');
 const { matchRule, applyRule } = require('./site-rules');
 const { categoryFor, folderNameFor } = require('./categories');
+const binaries = require('./binaries');
+const { USER_AGENTS } = require('./user-agents');
+const Aria2Tasks = require('./manager-aria2');
+const TikTokPhotoTasks = require('./manager-tiktok-photo');
+const MediaTools = require('./manager-media');
 
-const USER_AGENTS = [
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0'
-];
 
 class YtDlpManager {
-  constructor(window, store, getLicenseStatus, { taskStore = null, getSettings = () => DEFAULT_SETTINGS, aria2 = null } = {}) {
-    this.window = window;
-    this.store = store;
+  constructor({ getWindow = () => null, getLicenseStatus = () => 'FREE', taskStore = null, getSettings = () => DEFAULT_SETTINGS, aria2 = null } = {}) {
+    // A getter, so a window re-created later (macOS "activate") still receives events.
+    this.getWindow = getWindow;
     this.getLicenseStatus = getLicenseStatus;
     this.taskStore = taskStore;
     this.getSettings = getSettings;
@@ -53,113 +50,25 @@ class YtDlpManager {
     this.ensureBinariesReady();
   }
 
-  getBinName() {
-    if (os.platform() === 'win32') return 'yt-dlp.exe';
-    if (os.platform() === 'darwin') return 'yt-dlp_macos';
-    return 'yt-dlp'; // Linux
-  }
-
   ensureBinariesReady() {
-    const userDataBin = path.join(app.getPath('userData'), 'bin');
-    if (!fs.existsSync(userDataBin)) {
-      try { fs.mkdirSync(userDataBin, { recursive: true }); } catch (e) {}
-    }
-
-    const binName = this.getBinName();
-    const targetYtDlp = path.join(userDataBin, binName);
-    const targetFfmpeg = path.join(userDataBin, os.platform() === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-    const targetFfprobe = path.join(userDataBin, os.platform() === 'win32' ? 'ffprobe.exe' : 'ffprobe');
-
-    // 1. Copy yt-dlp if not present
-    let packagedYtDlp = app.isPackaged 
-      ? path.join(process.resourcesPath, 'bin', binName)
-      : path.join(__dirname, '../bin', binName);
-
-    if (!fs.existsSync(targetYtDlp) && fs.existsSync(packagedYtDlp)) {
-      try { fs.copyFileSync(packagedYtDlp, targetYtDlp); } catch (e) {}
-    }
-
-    // 2. Copy ffmpeg if not present or size differs
-    try {
-      const srcFfmpeg = require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
-      if (fs.existsSync(srcFfmpeg)) {
-        const srcSize = fs.statSync(srcFfmpeg).size;
-        const tgtSize = fs.existsSync(targetFfmpeg) ? fs.statSync(targetFfmpeg).size : 0;
-        if (srcSize !== tgtSize) {
-          fs.copyFileSync(srcFfmpeg, targetFfmpeg);
-        }
-      }
-    } catch (e) {}
-
-    // 3. Copy ffprobe if not present or size differs
-    try {
-      const srcFfprobe = require('ffprobe-static').path.replace('app.asar', 'app.asar.unpacked');
-      if (fs.existsSync(srcFfprobe)) {
-        const srcSize = fs.statSync(srcFfprobe).size;
-        const tgtSize = fs.existsSync(targetFfprobe) ? fs.statSync(targetFfprobe).size : 0;
-        if (srcSize !== tgtSize) {
-          fs.copyFileSync(srcFfprobe, targetFfprobe);
-        }
-      }
-    } catch (e) {}
-
-    // Fix permissions on Unix
-    if (os.platform() !== 'win32') {
-      [targetYtDlp, targetFfmpeg, targetFfprobe].forEach(p => {
-        try { if (fs.existsSync(p)) fs.chmodSync(p, '755'); } catch (e) {}
-      });
-    }
-
-    this.binDir = userDataBin;
-    return userDataBin;
+    this.binDir = binaries.ensureBinariesReady();
+    return this.binDir;
   }
 
   getYtDlpPath() {
-    const binName = this.getBinName();
-    const userBinPath = path.join(app.getPath('userData'), 'bin', binName);
-    if (fs.existsSync(userBinPath)) return userBinPath;
-
-    let binPath;
-    if (app.isPackaged) {
-      binPath = path.join(process.resourcesPath, 'bin', binName);
-    } else {
-      binPath = path.join(__dirname, '../bin', binName);
-    }
-    
-    if (os.platform() !== 'win32') {
-      try { fs.chmodSync(binPath, '755'); } catch (e) {}
-    }
-    return binPath;
+    return binaries.ytDlpPath();
   }
 
   getFfmpegDir() {
-    const userBinDir = path.join(app.getPath('userData'), 'bin');
-    const ffmpegInUserBin = path.join(userBinDir, os.platform() === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-    if (fs.existsSync(ffmpegInUserBin)) {
-      return userBinDir;
-    }
-    try {
-      const srcFfmpeg = require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
-      return path.dirname(srcFfmpeg);
-    } catch (e) {
-      return userBinDir;
-    }
+    return binaries.ffmpegDir();
   }
 
   getFfmpegBin() {
-    const userBinDir = path.join(app.getPath('userData'), 'bin');
-    const ffmpegInUserBin = path.join(userBinDir, os.platform() === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-    if (fs.existsSync(ffmpegInUserBin)) {
-      return ffmpegInUserBin;
-    }
-    return require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
+    return binaries.ffmpegBin();
   }
 
   getFfprobeBin() {
-    const userBinDir = path.join(app.getPath('userData'), 'bin');
-    const ffprobeInUserBin = path.join(userBinDir, os.platform() === 'win32' ? 'ffprobe.exe' : 'ffprobe');
-    if (fs.existsSync(ffprobeInUserBin)) return ffprobeInUserBin;
-    return require('ffprobe-static').path.replace('app.asar', 'app.asar.unpacked');
+    return binaries.ffprobeBin();
   }
 
   _redactArgs(args) {
@@ -493,8 +402,9 @@ class YtDlpManager {
 
   sendToWindow(channel, payload) {
     this._persistEvent(channel, payload);
-    if (this.window && !this.window.isDestroyed() && this.window.webContents && !this.window.webContents.isDestroyed()) {
-      this.window.webContents['send'](channel, payload);
+    const win = this.getWindow();
+    if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+      win.webContents.send(channel, payload);
     }
   }
 
@@ -550,119 +460,6 @@ class YtDlpManager {
       }
     }
     this._emitQueueOrder();
-  }
-
-  // ---------------------------------------------------------------------------
-  // aria2 engine: plain files over HTTP(S)/FTP with many connections per file.
-  // ---------------------------------------------------------------------------
-
-  async _executeAria2(task) {
-    const { id, options } = task;
-    if (!this.aria2) {
-      this._finishTask(id, 'failed', 'ARIA2_MISSING');
-      return;
-    }
-    const isTorrent = Boolean(options.torrentFile || torrentInfo(task.url));
-    // Peers are reached directly: a torrent would bypass the user's proxy.
-    if (isTorrent && this.getSettings().proxy) {
-      this._finishTask(id, 'failed', 'ARIA2_TORRENT_PROXY');
-      return;
-    }
-    try {
-      await this.aria2.start(globalOptionsFromSettings(this.getSettings()));
-
-      // Paused earlier in this session: aria2 still holds the download.
-      if (task.gid && this.aria2.has(task.gid)) {
-        await this.aria2.unpause(task.gid);
-        this.sendLog(id, 'Reprise (aria2).');
-        return;
-      }
-
-      // New download, or resumed after a restart: re-adding the same dir/out
-      // lets aria2 continue from the partial file and its .aria2 control file.
-      const known = this.destinations.get(id);
-      const dir = known ? path.dirname(known) : (options.outputFolder || app.getPath('downloads'));
-      const out = known ? path.basename(known) : (options.fileName ? sanitizeFileName(options.fileName) : undefined);
-      const headers = [`User-Agent: ${USER_AGENTS[0]}`];
-      const referer = options.rawHeaders && Object.entries(options.rawHeaders)
-        .find(([name]) => name.toLowerCase() === 'referer');
-      if (referer && typeof referer[1] === 'string') headers.push(`Referer: ${referer[1].replace(/[\r\n]/g, '').trim()}`);
-      // Cookies forwarded by the extension (user opt-in), for downloads behind a login.
-      if (options.includeBrowserSession === true && typeof options.customCookies === 'string' && options.customCookies) {
-        headers.push(`Cookie: ${options.customCookies.replace(/[\r\n]/g, '')}`);
-      }
-
-      const connections = Number(options.connections) > 0 ? Number(options.connections) : CONNECTIONS_PER_DOWNLOAD;
-      const checksum = options.checksum ? aria2Checksum(options.checksum) : null;
-      const gid = options.torrentFile
-        ? await this.aria2.addTorrent(options.torrentFile, { dir })
-        : isTorrent
-          ? await this.aria2.add(task.url, { dir })
-          : await this.aria2.add(task.url, { dir, out, headers, connections, checksum });
-      task.gid = gid;
-      this.gidToTask.set(gid, id);
-      this.sendLog(id, isTorrent ? `aria2 : torrent -> ${dir}` : `aria2 : ${connections} connexions -> ${dir}${checksum ? ' (empreinte vérifiée à la fin)' : ''}`);
-
-      // The user may have paused or cancelled while aria2 was starting.
-      if (task.isCancelled || task.finished) {
-        this.gidToTask.delete(gid);
-        await this.aria2.remove(gid);
-      } else if (task.isPaused) {
-        await this.aria2.pause(gid);
-      }
-    } catch (error) {
-      this.sendLog(id, `aria2 : ${error.message}`);
-      this._finishTask(id, 'failed', error.code && error.code.startsWith('ARIA2_') ? error.code : `ARIA2_ERROR|${error.message}`);
-    }
-  }
-
-  _onAria2Status(status) {
-    const id = this.gidToTask.get(status.gid);
-    const task = id && this.tasks.get(id);
-    if (!task || task.finished) return;
-
-    const progress = toProgress(status);
-    if (progress.destination && this.destinations.get(id) !== progress.destination) {
-      this.destinations.set(id, progress.destination);
-      this.sendToWindow('download-destination', { id, dest: progress.destination });
-    }
-
-    if (status.status === 'active' || status.status === 'waiting') {
-      if (task.isPaused) return;
-      this.sendToWindow('download-progress', { id, percent: progress.percent, speed: progress.speed, eta: progress.eta, size: progress.size });
-      this.sendToWindow('download-segments', { id, segments: progress.segments, connections: progress.connections });
-    } else if (status.status === 'complete' && Array.isArray(status.followedBy) && status.followedBy.length) {
-      // A magnet's metadata, a .torrent or a metalink: aria2 now downloads the real files.
-      this.gidToTask.delete(status.gid);
-      for (const next of status.followedBy) {
-        this.gidToTask.set(next, id);
-        this.aria2.track(next);
-      }
-      task.gid = status.followedBy[0];
-      this.sendLog(id, 'aria2 : métadonnées reçues, téléchargement des fichiers.');
-    } else if (status.status === 'complete') {
-      this.gidToTask.delete(status.gid);
-      task.gid = null;
-      this.sendToWindow('download-progress', { id, percent: 100, speed: '', eta: '', size: progress.size });
-      this.sendToWindow('download-segments', { id, segments: progress.segments, connections: 0 });
-      this._finishTask(id, 'completed');
-    } else if (status.status === 'error') {
-      this.gidToTask.delete(status.gid);
-      task.gid = null;
-      this._finishTask(id, 'failed', `ARIA2|${status.errorCode || ''}|${status.errorMessage || ''}`);
-    }
-  }
-
-  _onAria2Exit(code) {
-    if (this.shuttingDown) return;
-    // aria2 died unexpectedly: running files fail, paused ones can be re-added later.
-    for (const [gid, id] of this.gidToTask) {
-      const task = this.tasks.get(id);
-      this.gidToTask.delete(gid);
-      if (!task) continue;
-      task.gid = null;
-      if (!task.isPaused && !task.finished) this._finishTask(id, 'failed', `ARIA2_CRASHED|${code}`);
-    }
   }
 
   download(id, url, options) {
@@ -1385,506 +1182,6 @@ class YtDlpManager {
            this.sendToWindow('download-complete', { id });
       });
   }
-  async _executeTikTokPhotoProcess(id, url, options, workDir, downloadsDir) {
-      const ytDlpPath = this.getYtDlpPath();
-      const unpackedFfmpeg = this.getFfmpegDir();
-
-      const fileNameTemplate = options.relentlessMode ? `%(title).70s [%(id)s]-%(epoch)s.%(ext)s` : `%(title).70s [%(id)s].%(ext)s`;
-
-      const audioArgs = [
-          url,
-          '--ffmpeg-location', unpackedFfmpeg,
-          '--newline',
-          '-c',
-          '-P', `home:${workDir}`,
-          '--no-playlist',
-          '--restrict-filenames',
-          '-f', 'bestaudio',
-          '--recode-video', 'mp4',
-          '-o', fileNameTemplate
-      ];
-
-      const thumbArgs = [
-          url,
-          '--ffmpeg-location', unpackedFfmpeg,
-          '--newline',
-          '-c',
-          '-P', `home:${workDir}`,
-          '--no-playlist',
-          '--restrict-filenames',
-          '--write-all-thumbnails',
-          '--skip-download',
-          '-o', fileNameTemplate
-      ];
-
-      if (options.ghostMode) {
-          const agent = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
-          const ghostArgs = ['--user-agent', agent, '--sleep-requests', '1'];
-          audioArgs.push(...ghostArgs);
-          thumbArgs.push(...ghostArgs);
-      }
-      
-      if (options.useCookies) {
-          if (options.cookieBrowser === 'file' && options.cookieFilePath) {
-             audioArgs.push('--cookies', options.cookieFilePath);
-             thumbArgs.push('--cookies', options.cookieFilePath);
-          } else {
-             const browser = options.cookieBrowser || 'chrome';
-             audioArgs.push('--cookies-from-browser', browser);
-             thumbArgs.push('--cookies-from-browser', browser);
-          }
-      }
-
-      try {
-          this.sendLog(id, `[TikTok] Étape 1/3: Téléchargement du son (MP4)...`);
-          await this._runProcessAsync(id, ytDlpPath, audioArgs, 'Téléchargement Audio');
-          
-          const taskObj = this.tasks.get(id);
-          if (!taskObj || taskObj.isCancelled || taskObj.isPaused) return;
-
-          this.sendLog(id, `[TikTok] Étape 2/3: Téléchargement des images...`);
-          await this._runProcessAsync(id, ytDlpPath, thumbArgs, 'Téléchargement Images');
-          
-          if (!taskObj || taskObj.isCancelled || taskObj.isPaused) return;
-          
-          this.sendLog(id, `[TikTok] Étape 3/3: Assemblage FFmpeg...`);
-          
-          let finalMp4 = null;
-          const files = fs.readdirSync(workDir);
-          for(const f of files) {
-              if (f.endsWith('.mp4')) {
-                  finalMp4 = path.join(workDir, f);
-                  break;
-              }
-          }
-          
-          if (finalMp4) {
-              this._convertTikTokPhotoToVideo(id, finalMp4, downloadsDir);
-          } else {
-               this.sendLog(id, `[TikTok] Erreur: Audio MP4 introuvable.`);
-               this._finishTask(id, 'failed', 'AUDIO_MISSING');
-          }
-
-      } catch (err) {
-          const task = this.tasks.get(id);
-          if (err.message === 'CANCELLED') {
-              if (task && task.isPaused) {
-                 this.sendLog(id, '[TikTok] Processus arrêté (pause).');
-                 return;
-              }
-               this._finishTask(id, 'cancelled');
-              return;
-          }
-           this.sendLog(id, `[TikTok] Erreur: ${err.message}`);
-           this._finishTask(id, 'failed', `SYSTEM_ERROR|${err.message}`);
-      }
-  }
-
-  _runProcessAsync(id, bin, args, context) {
-      return new Promise((resolve, reject) => {
-          const proc = spawn(bin, args);
-          this.processes.set(id, proc);
-          
-          proc.stdout.on('data', (data) => {
-             const output = data.toString();
-             if (output.includes('[download]') && !output.includes('Destination')) {
-                 let percent = null;
-                 const percentMatch = output.match(/([\d\.]+)%/);
-                 if (percentMatch) percent = parseFloat(percentMatch[1]);
-                 if (percent !== null) {
-                     this.sendToWindow('download-progress', { id, percent, speed: context, eta: '', size: '' });
-                 }
-             }
-          });
-          
-          proc.stderr.on('data', () => {});
-          
-          proc.on('close', (code) => {
-              this.processes.delete(id);
-              const task = this.tasks.get(id);
-              if (task && (task.isCancelled || task.isPaused)) {
-                  reject(new Error('CANCELLED'));
-               } else if (code === 0) {
-                  resolve();
-              } else {
-                  reject(new Error(`Exit Code ${code}`));
-              }
-          });
-          
-          proc.on('error', (err) => {
-              this.processes.delete(id);
-              reject(err);
-          });
-      });
-  }
-
-  _convertTikTokPhotoToVideo(id, audioDest, realDownloadsDir) {
-      const dir = path.dirname(audioDest);
-      
-      this.sendLog(id, `Fusion Vidéo/Audio en cours via FFmpeg (TikTok Photo)...`);
-      this.sendToWindow('download-progress', {
-           id, percent: 100, speed: 'Assemblage ffmpeg...', eta: 'Patientez', size: ''
-      });
-
-      let images = [];
-      let finalAudioDest = audioDest;
-      
-      try {
-          const files = fs.readdirSync(dir);
-          for (const file of files) {
-              const fullPath = path.join(dir, file);
-              if (file.endsWith('.jpeg') || file.endsWith('.jpg') || file.endsWith('.webp') || file.endsWith('.png')) {
-                  images.push(fullPath);
-              } else if (!fullPath.endsWith('.mp4') && (file.endsWith('.mp3') || file.endsWith('.m4a') || file.endsWith('.wav'))) {
-                  finalAudioDest = fullPath;
-              }
-          }
-      } catch(e) {
-          this.sendLog(id, `Erreur lecture dossier tmp: ${e.message}`);
-      }
-
-      if (images.length === 0) {
-          this.sendLog(id, `Aucune image trouvée. Transfert du fichier audio uniquement.`);
-          const fallbackDest = path.join(realDownloadsDir, path.basename(finalAudioDest));
-          try {
-              fs.renameSync(finalAudioDest, fallbackDest);
-              this.destinations.set(id, fallbackDest);
-              this.sendToWindow('download-destination', { id, fallbackDest });
-          } catch(e) {}
-           this._validateMediaFile(fallbackDest).then(valid => {
-             this._finishTask(id, valid ? 'completed' : 'failed', valid ? undefined : 'INVALID_MEDIA_OUTPUT');
-           });
-          return;
-      }
-
-      const ffmpegBin = this.getFfmpegBin();
-      const finalDestName = path.basename(finalAudioDest).replace(path.extname(finalAudioDest), '_FINAL.mp4');
-      const finalDest = path.join(realDownloadsDir, finalDestName);
-      
-      let args = [];
-      
-      images.forEach((img) => {
-          args.push('-loop', '1', '-t', '5', '-i', img);
-      });
-      
-      args.push('-i', finalAudioDest);
-      
-      if (images.length > 1) {
-          let filterComplex = '';
-          for (let i = 0; i < images.length; i++) {
-              filterComplex += `[${i}:v]`;
-          }
-          filterComplex += `concat=n=${images.length}:v=1:a=0[v]`;
-          args.push('-filter_complex', filterComplex);
-          args.push('-map', '[v]', '-map', `${images.length}:a`);
-      } else {
-          args.push('-map', '0:v', '-map', '1:a');
-      }
-      
-      args.push('-c:v', 'libx264', '-c:a', 'copy', '-pix_fmt', 'yuv420p', '-shortest', '-y', finalDest);
-
-      try {
-          const proc = spawn(ffmpegBin, args);
-          
-          proc.stderr.on('data', () => {});
-
-           proc.on('error', (err) => {
-               this.sendLog(id, `Erreur FFmpeg (Photo): ${err.message}`);
-               this._finishTask(id, 'failed', 'PROCESS_ERROR');
-           });
-          
-           proc.on('close', async (code) => {
-               if (!this.tasks.has(id)) return;
-               if (code === 0 && fs.existsSync(finalDest)) {
-                   this.sendLog(id, `Vidéo TikTok générée avec succès !`);
-                   this.destinations.set(id, finalDest);
-                   this.sendToWindow('download-destination', { id, dest: finalDest });
-              } else {
-                  this.sendLog(id, `Erreur FFmpeg (Code ${code}).`);
-                  try {
-                      const rescueDest = path.join(realDownloadsDir, path.basename(finalAudioDest));
-                      fs.renameSync(finalAudioDest, rescueDest);
-                      this.destinations.set(id, rescueDest);
-                  } catch(e){}
-              }
-              
-              try { fs.rmSync(dir, { recursive: true, force: true }); } catch(e){}
-              
-               const valid = code === 0 && await this._validateMediaFile(this.destinations.get(id));
-               this._finishTask(id, valid ? 'completed' : 'failed', valid ? undefined : 'INVALID_MEDIA_OUTPUT');
-           });
-      } catch(e) {
-           this.sendLog(id, `Crash FFmpeg Spawn: ${e.message}`);
-           this._finishTask(id, 'failed', 'PROCESS_ERROR');
-      }
-  }
-
-  async getStealthCookies(targetUrl) {
-      // Kept as a compatibility stub for older callers. Silent cookie capture
-      // is intentionally disabled: authentication must be explicitly chosen by
-      // the user through a browser profile or a cookies.txt file.
-      return null;
-
-      const { BrowserWindow, session } = require('electron');
-      
-      return new Promise((resolve) => {
-          const win = new BrowserWindow({ 
-              show: false,
-              width: 800,
-              height: 600,
-              webPreferences: { 
-                 nodeIntegration: false, 
-                 contextIsolation: true,
-                 partition: 'persist:stealth'
-              } 
-          });
-          
-          win.webContents.setAudioMuted(true);
-          win.loadURL(targetUrl).catch(()=>{});
-          
-          setTimeout(async () => {
-              try {
-                  const cookies = await session.fromPartition('persist:stealth').cookies.get({ url: targetUrl });
-                  win.close();
-                  
-                  if (!cookies || cookies.length === 0) {
-                      resolve(null);
-                      return;
-                  }
-                  
-                  let netscapeCookies = "# Netscape HTTP Cookie File\n";
-                  for (const c of cookies) {
-                      const domain = c.domain.startsWith('.') ? c.domain : `.${c.domain}`;
-                      const flag = domain.startsWith('.') ? "TRUE" : "FALSE";
-                      const cookiePath = c.path;
-                      const secure = c.secure ? "TRUE" : "FALSE";
-                      const expiration = c.expirationDate ? Math.floor(c.expirationDate) : 0;
-                      netscapeCookies += `${domain}\t${flag}\t${cookiePath}\t${secure}\t${expiration}\t${c.name}\t${c.value}\n`;
-                  }
-                  
-                  const outPath = path.join(this.tempDir, `stealth_${Date.now()}.txt`);
-                  fs.writeFileSync(outPath, netscapeCookies);
-                  resolve(outPath);
-              } catch (e) {
-                  if (!win.isDestroyed()) win.close();
-                  resolve(null);
-              }
-          }, 3500);
-      });
-  }
-
-  async extractUniversalLiveUrl(targetUrl) {
-      // Raw stream extraction is only available after an explicit browser
-      // extension action; metadata probing must remain page-URL based.
-      return { success: false, error: 'RAW_INTERCEPTION_REQUIRES_CONFIRMATION' };
-
-      const { BrowserWindow, session } = require('electron');
-      
-      return new Promise((resolve) => {
-          const win = new BrowserWindow({ 
-              show: false,
-              width: 1280,
-              height: 720,
-              webPreferences: { 
-                 nodeIntegration: false, 
-                 contextIsolation: true,
-                 partition: 'persist:stealth'
-              } 
-          });
-          
-          win.webContents.setAudioMuted(true);
-          win.webContents.setUserAgent(USER_AGENTS[0]);
-
-          let foundUrl = null;
-          const stealthSession = session.fromPartition('persist:stealth');
-          
-          // Universal filter for any m3u8
-          const filter = { urls: ['*://*/*.m3u8*'] };
-          
-          stealthSession.webRequest.onBeforeRequest(filter, (details, callback) => {
-              const url = details.url.toLowerCase();
-              // Ignore known ad networks and tracking
-              if (url.includes('google') || url.includes('amazon') || url.includes('adsystem') || url.includes('pubmatic') || url.includes('doubleclick')) {
-                  return callback({});
-              }
-              
-              if (!foundUrl) {
-                  foundUrl = details.url;
-              }
-              callback({});
-          });
-
-          win.loadURL(targetUrl).catch(()=>{});
-
-          let checks = 0;
-          const interval = setInterval(async () => {
-              checks++;
-              if (foundUrl) {
-                  clearInterval(interval);
-                  let title = 'Live Stream';
-                  try {
-                      title = await win.webContents.executeJavaScript('document.title');
-                      title = title.replace(' | TikTok', '').replace(' - Twitch', '').trim();
-                  } catch(e){}
-                  
-                  stealthSession.webRequest.onBeforeRequest(null);
-                  if (!win.isDestroyed()) win.close();
-                  resolve({ success: true, rawUrl: foundUrl, title });
-              } else if (checks >= 25) { // wait up to 12.5 seconds
-                  clearInterval(interval);
-                  stealthSession.webRequest.onBeforeRequest(null);
-                  if (!win.isDestroyed()) win.close();
-                  resolve({ success: false, error: 'OFFLINE' });
-              }
-          }, 500);
-      });
-  }
-
-  getVideoMetadata(url, options = {}) {
-      return new Promise(async (resolve) => {
-          let cleanUrl = url;
-
-          const ytDlpPath = this.getYtDlpPath();
-          const args = [
-              cleanUrl,
-              '--ffmpeg-location', this.getFfmpegDir(),
-              '--dump-json',
-              '--no-playlist'
-          ];
-          // Previews must go through the same proxy as downloads.
-          const { proxy } = this.getSettings();
-          if (proxy) args.push('--proxy', proxy);
-          
-          if (!cleanUrl.includes('youtube.com') && !cleanUrl.includes('youtu.be')) {
-              args.push('--user-agent', USER_AGENTS[0]);
-          }
-          
-          if (options.useCookies) {
-              if (options.cookieBrowser === 'file' && options.cookieFilePath) {
-                  args.push('--cookies', options.cookieFilePath);
-              } else if (options.cookieBrowser && options.cookieBrowser !== 'none') {
-                  args.push('--cookies-from-browser', options.cookieBrowser);
-              }
-          }
-
-          const proc = spawn(ytDlpPath, args);
-          let output = '';
-          let errOutput = '';
-          
-          proc.stdout.on('data', d => { output += d.toString(); });
-          proc.stderr.on('data', d => { errOutput += d.toString(); });
-          
-          const timer = setTimeout(() => { try { proc.kill(); } catch{} resolve({success:false, error:'Timeout'}); }, 25000);
-
-          proc.on('close', async (code) => {
-              clearTimeout(timer);
-              if (code === 0) {
-                  try {
-                      // Dump JSON output can be multiple lines if there are multiple formats, or contain yt-dlp warning prints before the json.
-                      // Best way to parse it is to find the LAST valid json object or just parse it directly. 
-                      // actually dump-json prints exactly one json per url
-                      const data = JSON.parse(output.trim());
-                      resolve({
-                          success: true,
-                          title: data.title,
-                          thumbnail: data.thumbnail,
-                          isLive: data.is_live || false,
-                          filesize: data.filesize_approx || data.filesize || null,
-                          duration: data.duration_string || data.duration || null,
-                          extractor: data.extractor || data.extractor_key
-                      });
-                  } catch(e) {
-                      // Attempt to salvage if yt-dlp outputs warnings then JSON
-                      try {
-                          const lines = output.trim().split('\n');
-                          const lastLine = lines[lines.length - 1];
-                          const data = JSON.parse(lastLine);
-                          resolve({
-                              success: true,
-                              title: data.title,
-                              thumbnail: data.thumbnail,
-                              isLive: data.is_live || false,
-                              filesize: data.filesize_approx || data.filesize || null,
-                              duration: data.duration_string || data.duration || null,
-                              extractor: data.extractor || data.extractor_key
-                          });
-                      } catch (e2) {
-                          resolve({ success: false, error: 'JSON Parse Error' });
-                      }
-                  }
-               } else {
-                   if (errOutput.includes('not currently live') || errOutput.includes('offline') || errOutput.includes('not found')) {
-                      resolve({ success: false, error: 'OFFLINE: ' + errOutput.trim() });
-                  } else {
-                      // Dump everything to UI for debugging
-                      resolve({ success: false, error: 'DEBUG LOG: ' + errOutput.trim() });
-                  }
-              }
-          });
-
-          proc.on('error', (err) => {
-              clearTimeout(timer);
-              resolve({ success: false, error: err.message });
-          });
-      });
-  }
-
-  ffmpegCutVideo(options) {
-      return new Promise((resolve) => {
-          const { input, start, end, mode } = options;
-          if (typeof input !== 'string' || !input || !fs.existsSync(input) || !fs.statSync(input).isFile()) {
-              return resolve({ success: false, error: 'CUT_SOURCE_MISSING' });
-          }
-          // "HH:MM:SS(.ms)", "MM:SS" or seconds; anything else is refused.
-          const TIME_RE = /^(\d{1,2}:)?\d{1,2}:\d{2}(\.\d{1,3})?$|^\d+(\.\d{1,3})?$/;
-          if ((start && !TIME_RE.test(String(start))) || (end && !TIME_RE.test(String(end)))) {
-              return resolve({ success: false, error: 'CUT_TIME_FORMAT' });
-          }
-          // The output sits next to the source; "fast" keeps the container, re-encoding makes an MP4.
-          const ext = path.extname(input);
-          const outputExt = mode === 'fast' ? (ext || '.mp4') : '.mp4';
-          const outputPath = path.join(path.dirname(input), `${path.basename(input, ext)}_cut_${Date.now()}${outputExt}`);
-
-          const ffmpegBin = this.getFfmpegBin();
-          if (os.platform() !== 'win32') {
-              try { fs.chmodSync(ffmpegBin, '755'); } catch(e) {}
-          }
-
-          let args = ['-y'];
-
-          if (start) args.push('-ss', start.toString());
-          if (end) args.push('-to', end.toString());
-
-          args.push('-i', input);
-
-          if (mode === 'fast') {
-              args.push('-c', 'copy');
-          } else {
-              args.push('-c:v', 'libx264', '-preset', 'fast', '-crf', '23', '-c:a', 'aac');
-          }
-
-          args.push(outputPath);
-
-          const proc = spawn(ffmpegBin, args);
-          
-          let errLog = '';
-          proc.stderr.on('data', (d) => { errLog += d.toString(); });
-
-          proc.on('close', (code) => {
-              if (code === 0 && fs.existsSync(outputPath)) {
-                  resolve({ success: true, dest: outputPath });
-              } else {
-                  console.error("FFmpeg cut error:", errLog);
-                  resolve({ success: false, error: 'CUT_FAILED' });
-              }
-          });
-
-          proc.on('error', (err) => {
-              resolve({ success: false, error: err.message });
-          });
-      });
-  }
-
   remove(id) {
     const removeMsg = this.language === 'fr' 
       ? 'Suppression définitive du téléchargement et des fichiers...' 
@@ -1906,6 +1203,13 @@ class YtDlpManager {
     // After a restart the destination is only known from the stored record.
     if (record?.destination && !this.destinations.has(id)) this.destinations.set(id, record.destination);
     this._deleteTaskFiles(id, null);
+  }
+}
+
+// The manager is split by concern; these classes only hold methods.
+for (const Mixin of [Aria2Tasks, TikTokPhotoTasks, MediaTools]) {
+  for (const name of Object.getOwnPropertyNames(Mixin.prototype)) {
+    if (name !== 'constructor') Object.defineProperty(YtDlpManager.prototype, name, Object.getOwnPropertyDescriptor(Mixin.prototype, name));
   }
 }
 

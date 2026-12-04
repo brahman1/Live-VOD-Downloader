@@ -386,8 +386,8 @@ export default function Settings({ language, setLanguage, settings, onUpdateSett
             <Cloud className="w-6 h-6 text-green-600" />
           </div>
           <div className="flex-1">
-            <h3 className="text-lg font-bold text-slate-900">{t('DOWNLOAD_FOLDER_TITLE') || 'Dossier de destination'}</h3>
-            <p className="text-sm text-slate-500 font-medium">{t('DOWNLOAD_FOLDER_DESC') || 'Choisissez où enregistrer les vidéos et les lives'}</p>
+            <h3 className="text-lg font-bold text-slate-900">{t('DOWNLOAD_FOLDER_TITLE')}</h3>
+            <p className="text-sm text-slate-500 font-medium">{t('DOWNLOAD_FOLDER_DESC')}</p>
           </div>
         </div>
         <div className="flex gap-4 items-center">
@@ -407,7 +407,7 @@ export default function Settings({ language, setLanguage, settings, onUpdateSett
             }}
             className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-600/20 transition-all cursor-pointer"
           >
-            {t('BROWSE') || 'Parcourir...'}
+            {t('BROWSE')}
           </button>
         </div>
       </div>
@@ -499,7 +499,7 @@ export default function Settings({ language, setLanguage, settings, onUpdateSett
                 : 'bg-cyan-600 hover:bg-cyan-700 text-white shadow-cyan-600/20'
             }`}
           >
-            {appUpdate?.rateLimited ? 'Trop de requêtes ⏱️' : appUpdate?.notAvailable ? 'À jour ✅' : 'Vérifier les mises à jour'}
+            {appUpdate?.rateLimited ? t('UPDATE_RATE_LIMITED') : appUpdate?.notAvailable ? t('UPDATE_UP_TO_DATE') : t('UPDATE_CHECK')}
           </button>
         </div>
       </div>
