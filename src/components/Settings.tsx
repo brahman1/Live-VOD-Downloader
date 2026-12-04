@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Server, KeySquare, Cloud, CheckCircle2, Globe, Gauge } from 'lucide-react';
+import { Server, KeySquare, Cloud, CheckCircle2, Globe, Gauge, CalendarClock } from 'lucide-react';
 import { Language, Translator } from '../App';
 import { AppSettings } from '../types';
 
@@ -95,6 +95,79 @@ function DownloadNetworkSettings({ settings, onUpdateSettings, t }: Pick<Setting
           <span className={`text-xs ${proxyRejected ? 'text-red-600 font-semibold' : 'text-slate-500'}`}>
             {proxyRejected ? t('PROXY_INVALID') : t('PROXY_HINT')}
           </span>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+function Toggle({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <label className="flex items-start justify-between gap-4 py-3 cursor-pointer">
+      <span>
+        <span className="block text-sm font-bold text-slate-800">{label}</span>
+        <span className="block text-xs text-slate-500">{hint}</span>
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-1 w-5 h-5 accent-indigo-600 cursor-pointer shrink-0"
+      />
+    </label>
+  );
+}
+
+function AutomationSettings({ settings, onUpdateSettings, t }: Pick<SettingsProps, 'settings' | 'onUpdateSettings' | 't'>) {
+  if (!settings) return null;
+  const inputClass = 'bg-slate-50 border border-slate-300 rounded-xl py-2 px-3 text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 font-semibold text-sm disabled:opacity-50';
+
+  return (
+    <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
+      <div className="flex items-start gap-4 mb-2">
+        <div className="p-3 bg-amber-50 rounded-xl border border-amber-100">
+          <CalendarClock className="w-6 h-6 text-amber-600" />
+        </div>
+        <div className="flex-1">
+          <h3 className="text-lg font-bold text-slate-900">{t('AUTOMATION_TITLE')}</h3>
+          <p className="text-sm text-slate-500 font-medium">{t('AUTOMATION_DESC')}</p>
+        </div>
+      </div>
+
+      <div className="divide-y divide-slate-100">
+        <Toggle label={t('ORGANIZE_BY_CATEGORY')} hint={t('ORGANIZE_BY_CATEGORY_HINT')} checked={settings.organizeByCategory} onChange={(v) => onUpdateSettings({ organizeByCategory: v })} />
+        <Toggle label={t('CLIPBOARD_MONITOR')} hint={t('CLIPBOARD_MONITOR_HINT')} checked={settings.clipboardMonitor} onChange={(v) => onUpdateSettings({ clipboardMonitor: v })} />
+        <Toggle label={t('NOTIFICATIONS')} hint={t('NOTIFICATIONS_HINT')} checked={settings.notifications} onChange={(v) => onUpdateSettings({ notifications: v })} />
+        <Toggle label={t('SCHEDULE_ENABLED')} hint={t('SCHEDULE_ENABLED_HINT')} checked={settings.scheduleEnabled} onChange={(v) => onUpdateSettings({ scheduleEnabled: v })} />
+
+        <div className="flex flex-wrap items-center gap-4 py-3">
+          <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
+            {t('SCHEDULE_START')}
+            <input type="time" value={settings.scheduleStart} disabled={!settings.scheduleEnabled}
+              onChange={(e) => e.target.value && onUpdateSettings({ scheduleStart: e.target.value })} className={inputClass} />
+          </label>
+          <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
+            {t('SCHEDULE_STOP')}
+            <input type="time" value={settings.scheduleStop} disabled={!settings.scheduleEnabled}
+              onChange={(e) => e.target.value && onUpdateSettings({ scheduleStop: e.target.value })} className={inputClass} />
+          </label>
+        </div>
+
+        <label className="flex flex-wrap items-center justify-between gap-4 py-3">
+          <span>
+            <span className="block text-sm font-bold text-slate-800">{t('AFTER_DONE')}</span>
+            <span className="block text-xs text-slate-500">{t('AFTER_DONE_HINT')}</span>
+          </span>
+          <select
+            value={settings.afterDone}
+            onChange={(e) => onUpdateSettings({ afterDone: e.target.value as 'none' | 'sleep' | 'shutdown' })}
+            className={`${inputClass} cursor-pointer`}
+          >
+            <option value="none">{t('AFTER_DONE_NONE')}</option>
+            <option value="sleep">{t('AFTER_DONE_SLEEP')}</option>
+            <option value="shutdown">{t('AFTER_DONE_SHUTDOWN')}</option>
+          </select>
         </label>
       </div>
     </div>
@@ -208,6 +281,9 @@ export default function Settings({ language, setLanguage, settings, onUpdateSett
 
       {/* Downloads & network */}
       <DownloadNetworkSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
+
+      {/* Organisation & automation */}
+      <AutomationSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
 
       {/* App Version & Updates */}
       <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">

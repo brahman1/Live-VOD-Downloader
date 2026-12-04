@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { DownloadCloud, ListVideo, Settings as SettingsIcon, Rss, History, Terminal } from 'lucide-react';
+import { DownloadCloud, ListVideo, Settings as SettingsIcon, Rss, History, Terminal, ClipboardPaste, X, Power } from 'lucide-react';
 import Dashboard from './components/Dashboard';
 import QueueManager from './components/QueueManager';
 import Settings from './components/Settings';
@@ -8,10 +8,12 @@ import InterceptModal from './components/InterceptModal';
 import LicenseModal from './components/LicenseModal';
 import SocialHub from './components/SocialHub';
 import HistoryManager from './components/HistoryManager';
-import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe } from './types';
+import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory } from './types';
 import locales from './locales.json';
 
 type Unsubscribe = () => void;
+export type QueueDirection = 'up' | 'down' | 'top' | 'bottom';
+type AfterDoneState = { pending: boolean; action?: 'sleep' | 'shutdown'; seconds?: number };
 
 // Declare types for the electron preload interface
 declare global {
@@ -31,6 +33,14 @@ declare global {
       setSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
       openTaskFile: (id: string) => Promise<{ success: boolean; error?: string }>;
       showTaskInFolder: (id: string) => Promise<{ success: boolean; error?: string }>;
+      getQueueState: () => Promise<{ waiting: string[]; held: boolean }>;
+      moveInQueue: (id: string, direction: QueueDirection) => Promise<boolean>;
+      cancelAfterDone: () => Promise<boolean>;
+      onQueueOrder: (callback: (data: { waiting: string[]; held: boolean }) => void) => Unsubscribe;
+      onDownloadState: (callback: (data: { id: string; status: DownloadTask['status'] }) => void) => Unsubscribe;
+      onDownloadMeta: (callback: (data: { id: string; category: DownloadCategory; outputFolder: string }) => void) => Unsubscribe;
+      onAfterDone: (callback: (data: AfterDoneState) => void) => Unsubscribe;
+      onClipboardUrl: (callback: (data: { url: string; kind: string }) => void) => Unsubscribe;
       cancelDownload: (id: string) => void;
       stopLive: (id: string) => void;
       pauseDownload: (id: string) => void;
@@ -103,6 +113,13 @@ export default function App() {
   const [interceptedVideo, setInterceptedVideo] = useState<{url: string, pageUrl?: string, mode?: 'page' | 'direct', cookies: string, headers?: Record<string, string>, isLive: boolean} | null>(null);
 
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [queueOrder, setQueueOrder] = useState<string[]>([]);
+  const [queueHeld, setQueueHeld] = useState(false);
+  const [afterDone, setAfterDone] = useState<AfterDoneState & { deadline?: number }>({ pending: false });
+  const [afterDoneLeft, setAfterDoneLeft] = useState(0);
+  const [clipboardOffer, setClipboardOffer] = useState<{ url: string; kind: string } | null>(null);
+  // A link handed to the Dashboard from outside (clipboard); nonce re-triggers the same URL.
+  const [incomingUrl, setIncomingUrl] = useState<{ url: string; nonce: number } | null>(null);
 
   const t: Translator = (key) => (locales[language] as Record<string, string>)[key] || key;
 
@@ -186,6 +203,33 @@ export default function App() {
          }
       }));
 
+      window.electronAPI.getQueueState?.().then((state) => {
+        if (!state) return;
+        setQueueOrder(state.waiting);
+        setQueueHeld(state.held);
+      });
+
+      unsubscribers.push(window.electronAPI.onQueueOrder?.(({ waiting, held }) => {
+        setQueueOrder(waiting);
+        setQueueHeld(held);
+      }));
+
+      unsubscribers.push(window.electronAPI.onDownloadState?.(({ id, status }) => {
+        setTasks(prev => prev.map(task => task.id === id ? { ...task, status, speed: status === 'paused' ? '' : task.speed } : task));
+      }));
+
+      unsubscribers.push(window.electronAPI.onDownloadMeta?.(({ id, category, outputFolder }) => {
+        setTasks(prev => prev.map(task => task.id === id ? { ...task, options: { ...task.options, category, outputFolder } } : task));
+      }));
+
+      unsubscribers.push(window.electronAPI.onAfterDone?.((state) => {
+        setAfterDone(state.pending ? { ...state, deadline: Date.now() + (state.seconds || 60) * 1000 } : { pending: false });
+      }));
+
+      unsubscribers.push(window.electronAPI.onClipboardUrl?.((offer) => {
+        setClipboardOffer(offer);
+      }));
+
       unsubscribers.push(window.electronAPI.onDownloadSegments?.(({ id, segments, connections }) => {
          setTasks(prev => prev.map(task => task.id === id ? { ...task, segments, connections } : task));
       }));
@@ -264,6 +308,15 @@ export default function App() {
     };
   }, []);
 
+  // Countdown display for the pending after-done action.
+  useEffect(() => {
+    if (!afterDone.pending || !afterDone.deadline) return;
+    const tick = () => setAfterDoneLeft(Math.max(0, Math.ceil((afterDone.deadline! - Date.now()) / 1000)));
+    tick();
+    const timer = setInterval(tick, 500);
+    return () => clearInterval(timer);
+  }, [afterDone]);
+
   const handleStartDownload = useCallback((url: string, options: DownloadOptions): string => {
     const id = generateId();
     const newTask: DownloadTask = {
@@ -316,6 +369,17 @@ export default function App() {
   };
 
   const handleOpenFile = (id: string) => { window.electronAPI?.openTaskFile?.(id); };
+  const handleMove = (id: string, direction: QueueDirection) => { window.electronAPI?.moveInQueue?.(id, direction); };
+  const handleRedownload = (task: DownloadTask) => {
+    handleStartDownload(task.url, { ...task.options });
+    setActiveTab('queue');
+  };
+  const acceptClipboardOffer = () => {
+    if (!clipboardOffer) return;
+    setIncomingUrl({ url: clipboardOffer.url, nonce: Date.now() });
+    setActiveTab('dashboard');
+    setClipboardOffer(null);
+  };
   const handleShowInFolder = (id: string) => { window.electronAPI?.showTaskInFolder?.(id); };
 
   return (
@@ -416,6 +480,39 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 relative flex flex-col h-full overflow-hidden">
+        {afterDone.pending && (
+          <div role="alert" className="bg-amber-500 text-white px-6 py-3 flex items-center justify-between gap-4 shrink-0 z-30 shadow-lg">
+            <div className="flex items-center gap-3 font-extrabold text-sm">
+              <Power className="w-5 h-5" />
+              {(afterDone.action === 'shutdown' ? t('AFTER_DONE_SHUTDOWN_IN') : t('AFTER_DONE_SLEEP_IN')).replace('{s}', String(afterDoneLeft))}
+            </div>
+            <button
+              onClick={() => window.electronAPI?.cancelAfterDone?.()}
+              className="px-4 py-1.5 bg-white text-amber-700 font-black text-xs rounded-xl shadow-md cursor-pointer hover:bg-amber-50"
+            >
+              {t('CANCEL_BTN')}
+            </button>
+          </div>
+        )}
+
+        {clipboardOffer && (
+          <div role="status" className="absolute top-4 right-6 z-40 max-w-md bg-white border border-cyan-200 rounded-2xl shadow-xl p-4 flex items-start gap-3 animate-in slide-in-from-top-2">
+            <ClipboardPaste className="w-5 h-5 text-cyan-600 shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-extrabold text-slate-900">{t('CLIPBOARD_LINK_DETECTED')}</div>
+              <div className="text-xs text-slate-500 truncate" title={clipboardOffer.url}>{clipboardOffer.url}</div>
+              <button
+                onClick={acceptClipboardOffer}
+                className="mt-2 px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-black rounded-lg cursor-pointer"
+              >
+                {t('DOWNLOAD_THIS_LINK')}
+              </button>
+            </div>
+            <button onClick={() => setClipboardOffer(null)} aria-label={t('DISMISS')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Automatic App Update Banner */}
         {appUpdate.available && (
           <div className="bg-gradient-to-r from-cyan-600 to-blue-600 text-white px-6 py-3 shadow-lg flex items-center justify-between z-30 border-b border-cyan-400/30 shrink-0">
@@ -492,6 +589,7 @@ export default function App() {
               licenseStatus={licenseStatus}
               remainingDownloads={quota.remainingDownloads}
               onOpenLicense={() => setShowLicenseModal(true)}
+              incomingUrl={incomingUrl}
             />
           </div>
           
@@ -503,6 +601,10 @@ export default function App() {
               onPause={handlePause} 
               onResume={handleResume} 
               onRemove={handleRemove}
+              onMove={handleMove}
+              queueOrder={queueOrder}
+              queueHeld={queueHeld}
+              settings={settings}
               t={t} 
             />
           )}
@@ -513,6 +615,7 @@ export default function App() {
               onClearAll={handleClearHistory}
               onOpenFile={handleOpenFile}
               onShowInFolder={handleShowInFolder}
+              onRedownload={handleRedownload}
               t={t}
             />
           )}

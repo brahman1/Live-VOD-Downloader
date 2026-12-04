@@ -1,3 +1,5 @@
+export type DownloadCategory = 'video' | 'music' | 'documents' | 'compressed' | 'programs' | 'images' | 'other';
+
 export type DownloadStatus = 'pending' | 'downloading' | 'paused' | 'completed' | 'error';
 
 export interface DownloadTask {
@@ -55,6 +57,14 @@ export interface AppSettings {
   proxy: string;
   language: 'en' | 'fr';
   defaultCookieBrowser: string;
+  organizeByCategory: boolean;
+  clipboardMonitor: boolean;
+  notifications: boolean;
+  scheduleEnabled: boolean;
+  /** HH:MM, local time. */
+  scheduleStart: string;
+  scheduleStop: string;
+  afterDone: 'none' | 'sleep' | 'shutdown';
 }
 
 export interface DownloadOptions {
@@ -74,6 +84,10 @@ export interface DownloadOptions {
   engine?: 'ytdlp' | 'aria2';
   /** Suggested file name for aria2 downloads. */
   fileName?: string;
+  /** Set by the main process when the download is added. */
+  category?: DownloadCategory;
+  /** Folder chosen by the user, before any per-category sub-folder. */
+  baseFolder?: string;
   isLive?: boolean;
   captureFromStart?: boolean;
   /** Explicitly enabled only by the browser extension's direct-stream action. */

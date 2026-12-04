@@ -46,6 +46,27 @@ class DownloadQueue {
     return this.active.delete(id);
   }
 
+  /** Reorders a waiting download: 'up', 'down', 'top' or 'bottom'. */
+  move(id, direction) {
+    const index = this.waiting.indexOf(id);
+    if (index === -1) return false;
+    const target = {
+      up: index - 1,
+      down: index + 1,
+      top: 0,
+      bottom: this.waiting.length - 1,
+    }[direction];
+    if (target === undefined || target < 0 || target >= this.waiting.length || target === index) return false;
+    this.waiting.splice(index, 1);
+    this.waiting.splice(target, 0, id);
+    return true;
+  }
+
+  /** Waiting ids in start order. */
+  get waitingIds() {
+    return [...this.waiting];
+  }
+
   isActive(id) {
     return this.active.has(id);
   }

@@ -1,5 +1,7 @@
 import { DownloadTask } from '../types';
-import { ShieldAlert, WifiOff, AlertTriangle, Lock, Trash2, FolderOpen, History, CheckCircle2, XOctagon, ExternalLink } from 'lucide-react';
+import { useState } from 'react';
+import { ShieldAlert, WifiOff, AlertTriangle, Lock, Trash2, FolderOpen, History, CheckCircle2, XOctagon, ExternalLink, RotateCcw, Search } from 'lucide-react';
+import CategoryFilter, { CategoryChoice, taskCategory } from './CategoryFilter';
 import { Translator } from '../App';
 import { taskTitle } from '../taskDisplay';
 
@@ -9,10 +11,19 @@ interface HistoryManagerProps {
   onClearAll: () => void;
   onOpenFile: (id: string) => void;
   onShowInFolder: (id: string) => void;
+  onRedownload: (task: DownloadTask) => void;
   t: Translator;
 }
 
-export default function HistoryManager({ tasks, onRemove, onClearAll, onOpenFile, onShowInFolder, t }: HistoryManagerProps) {
+export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, onOpenFile, onShowInFolder, onRedownload, t }: HistoryManagerProps) {
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<CategoryChoice>('all');
+  const needle = query.trim().toLowerCase();
+  const tasks = allTasks
+    .filter(task => category === 'all' || taskCategory(task) === category)
+    .filter(task => !needle || [taskTitle(task), task.url, task.destination].some(v => (v || '').toLowerCase().includes(needle)))
+    .sort((a, b) => (a.finishedAt || a.createdAt || 0) - (b.finishedAt || b.createdAt || 0));
+
 
   const getHumanError = (errorMsg: string) => {
     if (errorMsg.includes('ARIA2_MISSING')) return { icon: <AlertTriangle/>, text: t('ERR_ARIA2_MISSING'), color: 'text-red-400' };
@@ -26,7 +37,7 @@ export default function HistoryManager({ tasks, onRemove, onClearAll, onOpenFile
     return { icon: <AlertTriangle />, text: t('SYSTEM_ERROR'), color: 'text-red-400' };
   };
 
-  if (tasks.length === 0) {
+  if (allTasks.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-slate-500 animate-in fade-in bg-white border border-slate-200 rounded-3xl shadow-sm">
         <div className="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center mb-6 border border-slate-200">
@@ -48,6 +59,23 @@ export default function HistoryManager({ tasks, onRemove, onClearAll, onOpenFile
            {t('CLEAR_HISTORY')}
          </button>
       </div>
+
+      <div className="relative mb-3">
+        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t('HISTORY_SEARCH')}
+          aria-label={t('HISTORY_SEARCH')}
+          className="w-full bg-white border border-slate-300 rounded-xl py-2.5 pl-9 pr-3 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+        />
+      </div>
+      <CategoryFilter tasks={allTasks} value={category} onChange={setCategory} t={t} />
+
+      {tasks.length === 0 && (
+        <p className="text-sm text-slate-500 font-medium py-6 text-center">{t('HISTORY_NO_MATCH')}</p>
+      )}
 
       {tasks.slice().reverse().map((task) => (
         <div key={task.id} className="bg-white border border-slate-200 p-4 rounded-2xl flex flex-col gap-3 transition-all duration-300 shadow-sm hover:shadow-md">
@@ -92,6 +120,14 @@ export default function HistoryManager({ tasks, onRemove, onClearAll, onOpenFile
               </>
             )}
             
+            <button
+                onClick={() => onRedownload(task)}
+                className="p-2 text-slate-400 hover:bg-indigo-50 hover:text-indigo-700 rounded-lg transition-all duration-300"
+                title={t('REDOWNLOAD')}
+                aria-label={t('REDOWNLOAD')}
+              >
+                <RotateCcw className="w-4 h-4" />
+            </button>
             <button
                 onClick={() => onRemove(task.id)}
                 className="p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 rounded-lg transition-all duration-300 group"

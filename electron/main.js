@@ -8,6 +8,7 @@ const { TaskStore } = require('./task-store');
 const { normalizeSettings } = require('./settings');
 const { Aria2Engine } = require('./aria2-engine');
 const { probeUrl } = require('./url-router');
+const { setupDesktopIntegration } = require('./desktop-integration');
 
 /** Bundled aria2c (Windows build), else the one on PATH (Homebrew, apt...). */
 function resolveAria2Path() {
@@ -103,6 +104,7 @@ let mainWindow;
 let currentLicenseStatus = 'FREE'; 
 let licenseDetails = null;
 let dlManager = null;
+let desktop = null;
 
 async function validateLicense(key, isManualActivation = false) {
   if (!key || typeof key !== 'string') return { valid: false, status: 'FREE' };
@@ -212,6 +214,7 @@ ipcMain.handle('set-settings', (_event, patch) => {
   const next = normalizeSettings(patch, getSettings());
   store.set('settings', next);
   if (dlManager) dlManager.applySettings(next);
+  if (desktop) desktop.onSettingsChanged();
   return next;
 });
 
@@ -910,10 +913,12 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
   const aria2 = new Aria2Engine({ binPath: resolveAria2Path(), log: (message) => console.log(message) });
   dlManager = new YtDlpManager(mainWindow, store, () => currentLicenseStatus, { taskStore, getSettings, aria2 });
   dlManager.restore();
+  desktop = setupDesktopIntegration({ manager: dlManager, getSettings, getWindow: () => mainWindow, taskStore });
   dlManager.checkForUpdates();
   setupAutoUpdater(mainWindow);
 
   app.once('before-quit', () => {
+    if (desktop) desktop.stop();
     if (dlManager) dlManager.shutdown();
     server.close();
   });

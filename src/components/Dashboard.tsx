@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Download, Link, Shuffle, Sparkles, RefreshCw, Radio, FileVideo, ClipboardPaste, FolderOpen, Loader2, PlayCircle, ShieldCheck, Zap, FileDown } from 'lucide-react';
 import { DownloadOptions, UrlProbe } from '../types';
 import { Translator } from '../App';
+import BatchAdd from './BatchAdd';
 
 interface DashboardProps {
   onStartDownload: (url: string, options: DownloadOptions) => string;
@@ -12,6 +13,8 @@ interface DashboardProps {
   licenseStatus?: string;
   remainingDownloads?: number;
   onOpenLicense?: () => void;
+  /** Link handed over from outside (clipboard monitor); checked right away. */
+  incomingUrl?: { url: string; nonce: number } | null;
 }
 
 interface VideoMetadata {
@@ -25,7 +28,7 @@ interface VideoMetadata {
   error?: string;
 }
 
-export default function Dashboard({ onStartDownload, t, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', remainingDownloads = 10, onOpenLicense }: DashboardProps) {
+export default function Dashboard({ onStartDownload, t, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', remainingDownloads = 10, onOpenLicense, incomingUrl }: DashboardProps) {
   const [url, setUrl] = useState('');
   // We no longer have a manual 'live' vs 'video' tab. It's inferred.
   const [inferredType, setInferredType] = useState<'live' | 'video'>('video');
@@ -113,6 +116,13 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
     }
     setIsChecking(false);
   };
+
+  useEffect(() => {
+    if (!incomingUrl) return;
+    setUrl(incomingUrl.url);
+    handleURLComplete(incomingUrl.url);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incomingUrl]);
 
   const handleUrlChange = (e: any) => {
      const value = e.target.value;
@@ -513,6 +523,15 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
             )}
           </div>
         </div>
+
+        <BatchAdd
+          onStartDownload={onStartDownload}
+          t={t}
+          outputFolder={outputFolder}
+          licenseStatus={licenseStatus}
+          remainingDownloads={remainingDownloads}
+          onOpenLicense={onOpenLicense}
+        />
       </div>
 
       {/* RIGHT COLUMN: VALUE PROP / INFO (Split Screen Design) */}

@@ -1,6 +1,8 @@
-import { DownloadTask } from '../types';
-import { XCircle, Play, AlertCircle, HardDrive, ShieldAlert, WifiOff, FileVideo, Pause, AlertTriangle, Lock, Trash2 } from 'lucide-react';
-import { Translator } from '../App';
+import { useState } from 'react';
+import { DownloadTask, AppSettings } from '../types';
+import { XCircle, Play, AlertCircle, HardDrive, ShieldAlert, WifiOff, FileVideo, Pause, AlertTriangle, Lock, Trash2, ChevronUp, ChevronDown, ChevronsUp, Clock } from 'lucide-react';
+import { Translator, QueueDirection } from '../App';
+import CategoryFilter, { CategoryChoice, taskCategory } from './CategoryFilter';
 import { taskTitle } from '../taskDisplay';
 
 interface QueueManagerProps {
@@ -10,7 +12,28 @@ interface QueueManagerProps {
   onPause: (id: string) => void;
   onResume: (id: string) => void;
   onRemove: (id: string) => void;
+  onMove: (id: string, direction: QueueDirection) => void;
+  /** Waiting ids in the order they will start. */
+  queueOrder: string[];
+  /** True outside the scheduled hours: nothing new starts. */
+  queueHeld: boolean;
+  settings: AppSettings | null;
   t: Translator;
+}
+
+/** Running first, then waiting in start order, then paused (newest first). */
+function sortForQueue(tasks: DownloadTask[], queueOrder: string[]) {
+  const position = new Map(queueOrder.map((id, index) => [id, index]));
+  const rank = (task: DownloadTask) => {
+    if (task.status === 'paused') return 2;
+    return position.has(task.id) ? 1 : 0;
+  };
+  return tasks.slice().sort((a, b) => {
+    const diff = rank(a) - rank(b);
+    if (diff !== 0) return diff;
+    if (rank(a) === 1) return position.get(a.id)! - position.get(b.id)!;
+    return (b.createdAt || 0) - (a.createdAt || 0);
+  });
 }
 
 // Lives restart from "now" when resumed, so they get Stop & save instead of pause.
@@ -31,7 +54,14 @@ function SegmentBar({ segments }: { segments: number[] }) {
   );
 }
 
-export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onResume, onRemove, t }: QueueManagerProps) {
+export default function QueueManager({ tasks: allTasks, onCancel, onStopLive, onPause, onResume, onRemove, onMove, queueOrder, queueHeld, settings, t }: QueueManagerProps) {
+  const [category, setCategory] = useState<CategoryChoice>('all');
+  const tasks = sortForQueue(
+    category === 'all' ? allTasks : allTasks.filter(task => taskCategory(task) === category),
+    queueOrder
+  );
+  const waitingPosition = new Map(queueOrder.map((id, index) => [id, index]));
+
 
   const getHumanError = (errorMsg: string) => {
     if (errorMsg.includes('ARIA2_MISSING')) return { icon: <AlertCircle/>, text: t('ERR_ARIA2_MISSING'), color: 'text-red-400' };
@@ -50,7 +80,7 @@ export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onR
     return { icon: <AlertCircle />, text: t('SYSTEM_ERROR'), color: 'text-red-400' };
   };
 
-  if (tasks.length === 0) {
+  if (allTasks.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-slate-500 animate-in fade-in bg-white border border-slate-200 rounded-3xl shadow-sm">
         <div className="w-24 h-24 bg-slate-100 rounded-full flex items-center justify-center mb-6 border border-slate-200">
@@ -64,9 +94,20 @@ export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onR
 
   return (
     <div className="space-y-4 animate-in fade-in flex-1 overflow-y-auto pr-2 pb-20">
-      <h2 className="text-xl font-black text-slate-900 mb-6">{t('ACTIVE_DOWNLOADS')}</h2>
+      <h2 className="text-xl font-black text-slate-900 mb-4">{t('ACTIVE_DOWNLOADS')}</h2>
 
-      {tasks.slice().reverse().map((task) => (
+      {queueHeld && (
+        <div role="status" className="flex items-center gap-2 p-3 mb-2 bg-indigo-50 border border-indigo-200 rounded-xl text-sm font-bold text-indigo-800">
+          <Clock className="w-4 h-4 shrink-0" />
+          {t('QUEUE_HELD')
+            .replace('{start}', settings?.scheduleStart || '')
+            .replace('{stop}', settings?.scheduleStop || '')}
+        </div>
+      )}
+
+      <CategoryFilter tasks={allTasks} value={category} onChange={setCategory} t={t} />
+
+      {tasks.map((task) => (
         <div key={task.id} className="bg-white border border-slate-200/90 p-4 rounded-2xl flex flex-col gap-3 transition-all duration-300 shadow-sm hover:shadow-md hover:border-slate-300">
 
           {/* Top row: thumbnail + meta */}
@@ -98,6 +139,22 @@ export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onR
           <div className="flex items-center gap-2">
             {(task.status === 'pending' || task.status === 'downloading' || task.status === 'paused') && !task.speed?.includes(t('SAVING')) && (
               <>
+                {waitingPosition.has(task.id) && (
+                  <div className="flex items-center gap-1 mr-1" role="group" aria-label={t('QUEUE_POSITION').replace('{n}', String(waitingPosition.get(task.id)! + 1))}>
+                    <span className="text-[11px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md px-1.5 py-1">
+                      #{waitingPosition.get(task.id)! + 1}
+                    </span>
+                    <button onClick={() => onMove(task.id, 'top')} disabled={waitingPosition.get(task.id) === 0} title={t('MOVE_TOP')} aria-label={t('MOVE_TOP')} className="p-1 rounded-md text-slate-500 hover:bg-slate-100 disabled:opacity-30 cursor-pointer">
+                      <ChevronsUp className="w-4 h-4" />
+                    </button>
+                    <button onClick={() => onMove(task.id, 'up')} disabled={waitingPosition.get(task.id) === 0} title={t('MOVE_UP')} aria-label={t('MOVE_UP')} className="p-1 rounded-md text-slate-500 hover:bg-slate-100 disabled:opacity-30 cursor-pointer">
+                      <ChevronUp className="w-4 h-4" />
+                    </button>
+                    <button onClick={() => onMove(task.id, 'down')} disabled={waitingPosition.get(task.id) === queueOrder.length - 1} title={t('MOVE_DOWN')} aria-label={t('MOVE_DOWN')} className="p-1 rounded-md text-slate-500 hover:bg-slate-100 disabled:opacity-30 cursor-pointer">
+                      <ChevronDown className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
                 {isPausable(task) && (
                   task.status !== 'paused' ? (
                     <button

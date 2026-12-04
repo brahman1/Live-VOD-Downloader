@@ -78,3 +78,17 @@ test('cancelling a waiting download removes it without touching slots', () => {
   queue.release('a');
   assert.deepEqual(drain(queue), []);
 });
+
+test('waiting downloads can be reordered; active ones cannot', () => {
+  const queue = new DownloadQueue(1);
+  ['a', 'b', 'c', 'd'].forEach(id => queue.enqueue(id));
+  drain(queue); // a active
+  assert.equal(queue.move('a', 'up'), false);
+  assert.equal(queue.move('d', 'top'), true);
+  assert.deepEqual(queue.waitingIds, ['d', 'b', 'c']);
+  assert.equal(queue.move('d', 'up'), false, 'already first');
+  assert.equal(queue.move('b', 'down'), true);
+  assert.deepEqual(queue.waitingIds, ['d', 'c', 'b']);
+  queue.release('a');
+  assert.deepEqual(drain(queue), ['d']);
+});

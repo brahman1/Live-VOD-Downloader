@@ -10,6 +10,7 @@ const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
 const { toProgress, globalOptionsFromSettings, CONNECTIONS_PER_DOWNLOAD } = require('./aria2-engine');
 const { sanitizeFileName } = require('./url-router');
+const { categoryFor, folderNameFor } = require('./categories');
 
 const USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -27,6 +28,12 @@ class YtDlpManager {
     this.aria2 = aria2;
     this.gidToTask = new Map();
     this.shuttingDown = false;
+    // Outside the scheduled hours the queue is held: nothing new starts.
+    this.held = false;
+    this.completedSinceIdle = 0;
+    /** Hooks set by the main process (notifications, after-done action). */
+    this.onFinished = null;
+    this.onIdle = null;
     if (aria2) {
       aria2.on('status', (status) => this._onAria2Status(status));
       aria2.on('exit', (code) => this._onAria2Exit(code));
@@ -190,6 +197,57 @@ class YtDlpManager {
     if (status === 'completed') this.sendToWindow('download-complete', { id });
     if (status === 'cancelled') this.sendToWindow('download-error', { id, error: 'CANCELED' });
     if (status === 'failed') this.sendToWindow('download-error', { id, error: error || 'PROCESS_ERROR' });
+    if (this.onFinished) {
+      try { this.onFinished(id, status, error); } catch (_) { /* never break the queue */ }
+    }
+    if (status === 'completed') this.completedSinceIdle++;
+    this._processQueue();
+    this._checkIdle();
+  }
+
+  /** Fires onIdle once the queue has drained after at least one success. */
+  _checkIdle() {
+    if (this.completedSinceIdle === 0 || this.held) return;
+    if (this.queue.activeCount > 0 || this.queue.waitingIds.length > 0) return;
+    this.completedSinceIdle = 0;
+    if (this.onIdle) {
+      try { this.onIdle(); } catch (_) { /* ignore */ }
+    }
+  }
+
+  _emitQueueOrder() {
+    this.sendToWindow('queue-order', { waiting: this.queue.waitingIds, held: this.held });
+  }
+
+  /** Reorders a waiting download ('up' | 'down' | 'top' | 'bottom'). */
+  moveInQueue(id, direction) {
+    const moved = this.queue.move(id, direction);
+    if (moved) this._emitQueueOrder();
+    return moved;
+  }
+
+  /**
+   * Holds or releases the queue (scheduler). Holding pauses running files and
+   * videos but never lives, which would lose what they are broadcasting now.
+   */
+  setHeld(held) {
+    if (held === this.held) return;
+    this.held = held;
+    if (held) {
+      for (const task of this.tasks.values()) {
+        if (task.state === 'running' && !task.options?.isLive && !task.isPaused) {
+          task.pausedBySchedule = true;
+          this.pause(task.id);
+        }
+      }
+    } else {
+      for (const task of this.tasks.values()) {
+        if (task.pausedBySchedule) {
+          task.pausedBySchedule = false;
+          this.resume(task.id);
+        }
+      }
+    }
     this._processQueue();
   }
 
@@ -467,7 +525,7 @@ class YtDlpManager {
 
   _processQueue() {
     let id;
-    while ((id = this.queue.startNext()) !== null) {
+    while (!this.held && (id = this.queue.startNext()) !== null) {
       const task = this.tasks.get(id);
       if (!task || task.state !== 'queued') {
         this.queue.release(id);
@@ -489,6 +547,7 @@ class YtDlpManager {
         this._executeYtDlp(task.id, task.url, task.options);
       }
     }
+    this._emitQueueOrder();
   }
 
   // ---------------------------------------------------------------------------
@@ -600,6 +659,21 @@ class YtDlpManager {
        this.sendLog(id, err);
         return false;
     }
+
+    // Category (IDM-style) and, if enabled, a sub-folder per category. The
+    // base folder is kept so a re-download never nests "Video/Video".
+    const settings = this.getSettings();
+    const category = categoryFor({ engine: options.engine, format: options.format, fileName: options.fileName, url });
+    const baseFolder = options.baseFolder || options.outputFolder || app.getPath('downloads');
+    options = {
+      ...options,
+      category,
+      baseFolder,
+      outputFolder: settings.organizeByCategory
+        ? path.join(baseFolder, folderNameFor(category, settings.language))
+        : baseFolder,
+    };
+    this.sendToWindow('download-meta', { id, category, outputFolder: options.outputFolder });
 
     this.tasks.set(id, {
         id,
@@ -1082,6 +1156,7 @@ class YtDlpManager {
     task.resumeRequested = false;
     task.state = 'paused';
     if (this.taskStore) this.taskStore.update(id, { status: 'paused' });
+    this.sendToWindow('download-state', { id, status: 'paused', bySchedule: Boolean(task.pausedBySchedule) });
 
     if (task.gid && this.aria2) {
       // aria2 keeps the transfer paused in memory; resume() unpauses it.
@@ -1119,6 +1194,8 @@ class YtDlpManager {
     if (!task || !task.isPaused) return;
 
     this.sendLog(id, 'Reprise du téléchargement...');
+    // An explicit resume (user or scheduler) settles who paused it.
+    task.pausedBySchedule = false;
 
     if (this.processes.has(id)) {
       // The paused process is still shutting down; requeue once it has closed
@@ -1135,6 +1212,7 @@ class YtDlpManager {
     task.isPaused = false;
     task.state = 'queued';
     if (this.taskStore) this.taskStore.update(task.id, { status: 'pending', interrupted: undefined });
+    this.sendToWindow('download-state', { id: task.id, status: 'pending' });
     this.queue.enqueue(task.id);
     this.sendToWindow('download-progress', {
       id: task.id,

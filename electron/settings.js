@@ -1,11 +1,14 @@
 'use strict';
 
 const { clampConcurrency } = require('./download-queue');
+const { TIME } = require('./scheduler');
 
 const COOKIE_BROWSERS = ['chrome', 'firefox', 'edge', 'brave', 'opera', 'vivaldi', 'safari'];
 const LANGUAGES = ['en', 'fr'];
 const PROXY_SCHEMES = /^(https?|socks4a?|socks5h?):\/\/[^\s]+$/i;
 const MAX_SPEED_LIMIT_KBPS = 1_000_000;
+const AFTER_DONE_ACTIONS = ['none', 'sleep', 'shutdown'];
+const BOOLEAN_KEYS = ['organizeByCategory', 'clipboardMonitor', 'notifications', 'scheduleEnabled'];
 
 const DEFAULT_SETTINGS = Object.freeze({
   maxConcurrent: 3,
@@ -13,6 +16,18 @@ const DEFAULT_SETTINGS = Object.freeze({
   proxy: '',
   language: 'en',
   defaultCookieBrowser: 'chrome',
+  /** Save each download in a sub-folder per category (Video, Music, Programs...). */
+  organizeByCategory: false,
+  /** Offer to download links copied to the clipboard. */
+  clipboardMonitor: false,
+  /** Desktop notification when a download finishes or fails. */
+  notifications: true,
+  /** Only run the queue between scheduleStart and scheduleStop (daily, local time). */
+  scheduleEnabled: false,
+  scheduleStart: '02:00',
+  scheduleStop: '08:00',
+  /** What to do once every download has finished. */
+  afterDone: 'none',
 });
 
 /** Returns a complete, valid settings object. Invalid values fall back to the previous or default value. */
@@ -34,6 +49,12 @@ function normalizeSettings(input, base = DEFAULT_SETTINGS) {
 
   if (LANGUAGES.includes(src.language)) out.language = src.language;
   if (COOKIE_BROWSERS.includes(src.defaultCookieBrowser)) out.defaultCookieBrowser = src.defaultCookieBrowser;
+  for (const key of BOOLEAN_KEYS) {
+    if (typeof src[key] === 'boolean') out[key] = src[key];
+  }
+  if (TIME.test(src.scheduleStart || '')) out.scheduleStart = src.scheduleStart;
+  if (TIME.test(src.scheduleStop || '')) out.scheduleStop = src.scheduleStop;
+  if (AFTER_DONE_ACTIONS.includes(src.afterDone)) out.afterDone = src.afterDone;
 
   return out;
 }
