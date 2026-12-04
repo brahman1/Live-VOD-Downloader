@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Home, DownloadCloud, ListVideo, Settings as SettingsIcon, Bug, Rss, History } from 'lucide-react';
+import { DownloadCloud, ListVideo, Settings as SettingsIcon, Rss, History, Terminal } from 'lucide-react';
 import Dashboard from './components/Dashboard';
 import QueueManager from './components/QueueManager';
 import Settings from './components/Settings';
 import SupportModal from './components/SupportModal';
+import InterceptModal from './components/InterceptModal';
 import LicenseModal from './components/LicenseModal';
 import SocialHub from './components/SocialHub';
 import HistoryManager from './components/HistoryManager';
@@ -21,6 +22,7 @@ declare global {
       onDownloadComplete: (callback: (data: any) => void) => void;
       onLog: (callback: (data: {id: string|null, message: string}) => void) => void;
       cancelDownload: (id: string) => void;
+      stopLive: (id: string) => void;
       pauseDownload: (id: string) => void;
       resumeDownload: (id: string) => void;
       checkLive: (url: string) => Promise<boolean>;
@@ -28,6 +30,8 @@ declare global {
       selectFolder: () => Promise<string | null>;
       getDownloadsPath: () => Promise<string>;
       selectCookieFile: () => Promise<string | null>;
+      selectVideoFile: () => Promise<string | null>;
+      ffmpegCut: (options: { input: string; start: string; end: string; mode: 'fast' | 'accurate'; outputPath: string }) => Promise<{ success: boolean; dest?: string; error?: string }>;
       removeDownload: (id: string) => void;
       getLicenseStatus: () => Promise<{status: string, key: string, stats: any}>;
     }
@@ -38,7 +42,7 @@ function generateId() {
   return Math.random().toString(36).substring(2, 9);
 }
 
-export type Translator = (key: keyof typeof locales.en) => string;
+export type Translator = (key: string) => string;
 export type Language = 'en' | 'fr';
 
 export default function App() {
@@ -74,10 +78,10 @@ export default function App() {
     percent: 0,
     downloaded: false
   });
-  const [updaterLogs, setUpdaterLogs] = useState<string[]>([]);
   const [appVersion, setAppVersion] = useState<string>('1.2.0');
+  const [interceptedVideo, setInterceptedVideo] = useState<{url: string, pageUrl?: string, mode?: 'page' | 'direct', cookies: string, headers?: Record<string, string>, isLive: boolean} | null>(null);
 
-  const t: Translator = (key) => locales[language][key] || key;
+  const t: Translator = (key) => (locales[language] as Record<string, string>)[key] || key;
 
   useEffect(() => {
     const api = window.electronAPI as any;
@@ -145,10 +149,6 @@ export default function App() {
         setLogs(prev => [...prev.slice(-199), logData]);
       });
 
-      apiAny.onAppUpdateLog?.((msg: string) => {
-        setUpdaterLogs(prev => [...prev, msg]);
-      });
-
       apiAny.onAppUpdateAvailable?.((data: any) => {
         setAppUpdate(prev => ({
           ...prev,
@@ -158,6 +158,10 @@ export default function App() {
           releaseNotes: data.releaseNotes || '',
           downloadUrl: data.downloadUrl
         }));
+      });
+
+      apiAny.onExtensionIntercept?.((data: any) => {
+        setInterceptedVideo(data);
       });
 
       apiAny.onAppUpdateNotAvailable?.(() => {
@@ -214,6 +218,11 @@ export default function App() {
 
   const handleCancelDownload = (id: string) => {
     window.electronAPI?.cancelDownload(id);
+    setTasks(prev => prev.map(task => task.id === id ? { ...task, speed: t('SAVING'), eta: t('FINALIZING') } : task));
+  };
+
+  const handleStopLive = (id: string) => {
+    window.electronAPI?.stopLive(id);
     setTasks(prev => prev.map(task => task.id === id ? { ...task, speed: t('SAVING'), eta: t('FINALIZING') } : task));
   };
 
@@ -306,8 +315,14 @@ export default function App() {
             </button>
          </nav>
 
-         <div className="p-3 border-t border-slate-200 space-y-2 bg-slate-50/80 shrink-0">
-            {/* Bug Report button removed per user request */}
+          <div className="p-3 border-t border-slate-200 space-y-2 bg-slate-50/80 shrink-0">
+             <button
+               onClick={() => setShowSupportWindow(true)}
+               className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-xl text-xs transition-all border border-slate-200 shadow-sm cursor-pointer"
+             >
+               <span className="flex items-center gap-2"><Terminal className="w-4 h-4 text-slate-500" /> {language === 'fr' ? 'Voir les logs' : 'View logs'}</span>
+               {logs.length > 0 && <span className="min-w-5 h-5 px-1 rounded-full bg-slate-700 text-white flex items-center justify-center text-[10px]">{Math.min(logs.length, 199)}</span>}
+             </button>
 
             {licenseStatus === 'FREE' && (
               <button 
@@ -405,7 +420,6 @@ export default function App() {
             <Dashboard 
               onStartDownload={handleStartDownload} 
               t={t} 
-              onNavigateSitter={() => setActiveTab('socialhub')} 
               outputFolder={outputFolder}
               setOutputFolder={setOutputFolder}
               defaultFolder={defaultFolder}
@@ -419,6 +433,7 @@ export default function App() {
             <QueueManager 
               tasks={activeTasks} 
               onCancel={handleCancelDownload} 
+              onStopLive={handleStopLive}
               onPause={handlePause} 
               onResume={handleResume} 
               onRemove={handleRemove}
@@ -437,17 +452,42 @@ export default function App() {
           <div className={activeTab === 'socialhub' ? '' : 'hidden'}>
             <SocialHub onStartDownload={handleStartDownload} t={t} />
           </div>
-          {activeTab === 'settings' && <Settings language={language} setLanguage={setLanguage} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} updaterLogs={updaterLogs} appVersion={appVersion} />}
+          {activeTab === 'settings' && <Settings language={language} setLanguage={setLanguage} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} appVersion={appVersion} />}
         </div>
       </main>
 
       {showSupportWindow && <SupportModal logs={logs} onClose={() => setShowSupportWindow(false)} t={t} />}
+      <InterceptModal 
+        data={interceptedVideo}
+        onClose={() => setInterceptedVideo(null)}
+        onDownload={(data) => {
+          const newId = generateId();
+          const opts: DownloadOptions = {
+            format: data.isLive ? 'optimized' : 'video_only',
+            ghostMode: false,
+            language,
+            isLive: data.isLive,
+            relentlessMode: false,
+            outputFolder,
+            useCookies: false,
+            autoCut: false,
+            interceptMode: data.mode === 'direct' ? 'raw' : undefined,
+            rawUrl: data.mode === 'direct' ? data.url : undefined,
+            customCookies: data.cookies,
+            includeBrowserSession: Boolean(data.cookies),
+            rawHeaders: data.headers
+          };
+          const targetUrl = data.mode === 'direct' ? data.url : (data.pageUrl || data.url);
+          window.electronAPI.download(newId, targetUrl, opts);
+          setTasks(prev => [{ id: newId, url: targetUrl, options: opts, status: 'downloading', progress: 0, speed: '', eta: '', size: '', destination: '' }, ...prev]);
+          setActiveTab('queue');
+        }}
+      />
       {showLicenseModal && (
         <LicenseModal 
           onClose={() => setShowLicenseModal(false)} 
           onSuccess={(st) => { setLicenseStatus(st); setShowLicenseModal(false); }} 
           remainingDownloads={quota.remainingDownloads}
-          usedDownloads={quota.usedDownloads}
           t={t} 
         />
       )}

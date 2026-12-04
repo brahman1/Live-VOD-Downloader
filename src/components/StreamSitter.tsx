@@ -129,9 +129,10 @@ export default function StreamSitter({ onStartDownload, t }: StreamSitterProps) 
           cookieBrowser: 'none',
           cookieFilePath: '',
           ghostMode: false,
-          relentlessMode: false, // ← must be false: Sitter manages retries itself
+          relentlessMode: false,
           autoCut: false,
           outputFolder: '',
+          isLive: true,
         });
 
         setChannels(prev =>
@@ -204,6 +205,9 @@ export default function StreamSitter({ onStartDownload, t }: StreamSitterProps) 
   };
 
   const manualStopRecording = (ch: WatchedChannel) => {
+    if (ch.recordingTaskId && window.electronAPI?.stopLive) {
+      window.electronAPI.stopLive(ch.recordingTaskId);
+    }
     checkingRef.current.delete(ch.id);
     setChannels(prev =>
       prev.map(c => c.id === ch.id ? { ...c, status: 'waiting', recordingTaskId: undefined } : c)

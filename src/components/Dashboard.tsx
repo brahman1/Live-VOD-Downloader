@@ -1,12 +1,11 @@
 import { useState, useEffect } from 'react';
-import { Download, Link, Shuffle, Sparkles, Key, RefreshCw, Radio, FileVideo, ClipboardPaste, FolderOpen, Loader2, PlayCircle, ShieldCheck, Zap } from 'lucide-react';
+import { Download, Link, Shuffle, Sparkles, RefreshCw, Radio, FileVideo, ClipboardPaste, FolderOpen, Loader2, PlayCircle, ShieldCheck, Zap } from 'lucide-react';
 import { DownloadOptions } from '../types';
 import { Translator } from '../App';
 
 interface DashboardProps {
   onStartDownload: (url: string, options: DownloadOptions) => string;
   t: Translator;
-  onNavigateSitter: () => void;
   outputFolder: string;
   setOutputFolder: (folder: string) => void;
   defaultFolder: string;
@@ -26,7 +25,7 @@ interface VideoMetadata {
   error?: string;
 }
 
-export default function Dashboard({ onStartDownload, t, onNavigateSitter, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', remainingDownloads = 10, onOpenLicense }: DashboardProps) {
+export default function Dashboard({ onStartDownload, t, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', remainingDownloads = 10, onOpenLicense }: DashboardProps) {
   const [url, setUrl] = useState('');
   // We no longer have a manual 'live' vs 'video' tab. It's inferred.
   const [inferredType, setInferredType] = useState<'live' | 'video'>('video');
@@ -36,10 +35,10 @@ export default function Dashboard({ onStartDownload, t, onNavigateSitter, output
   const [resolution, setResolution] = useState<'1080' | '720' | '480' | '360'>(() => licenseStatus === 'FREE' ? '720' : '1080');
   const [cookieBrowser, setCookieBrowser] = useState<string>('none');
   const [cookieFilePath, setCookieFilePath] = useState<string>('');
-  const useCookies = cookieBrowser !== 'none';
+  const useCookies = cookieBrowser !== 'none' && (cookieBrowser !== 'file' || Boolean(cookieFilePath));
   const [ghostMode, setGhostMode] = useState(false);
   const [relentlessMode, setRelentlessMode] = useState(false);
-  const [autoCut, setAutoCut] = useState(false);
+  const autoCut = false;
   const [isChecking, setIsChecking] = useState(false);
   const [checkError, setCheckError] = useState<string>('');
 
@@ -59,10 +58,8 @@ export default function Dashboard({ onStartDownload, t, onNavigateSitter, output
   };
 
   const handleSelectCookieFile = async () => {
-    if (window.electronAPI?.selectCookieFile) {
-      const file = await window.electronAPI.selectCookieFile();
-      if (file) setCookieFilePath(file);
-    }
+    const file = await window.electronAPI?.selectCookieFile();
+    if (file) setCookieFilePath(file);
   };
 
   const handleSelectOutputFolder = async () => {
@@ -80,6 +77,7 @@ export default function Dashboard({ onStartDownload, t, onNavigateSitter, output
     setIsChecking(true);
     setCheckError('');
     setMetadata(null);
+    setRelentlessMode(false); // Reset entre chaque nouveau lien
     
     try {
       const data = await window.electronAPI.getVideoInfo(targetUrl, {
@@ -89,6 +87,10 @@ export default function Dashboard({ onStartDownload, t, onNavigateSitter, output
          setMetadata(data);
          const type = data.isLive ? 'live' : 'video';
          setInferredType(type);
+         // Auto-activer le mode acharné pour les vrais lives détectés
+         if (type === 'live') {
+            setRelentlessMode(true);
+         }
          if (type === 'video' && (format === 'eco' || format === 'master')) {
             setFormat('video_all');
          } else if (type === 'live' && (format === 'video_only' || format === 'video_all')) {
@@ -108,6 +110,7 @@ export default function Dashboard({ onStartDownload, t, onNavigateSitter, output
      setUrl(value);
      setMetadata(null);
      setCheckError('');
+     setRelentlessMode(false); // Reset quand l'utilisateur change le lien
   };
 
   const handlePasteAndCheck = async () => {
@@ -132,12 +135,23 @@ export default function Dashboard({ onStartDownload, t, onNavigateSitter, output
   };
 
   const handleDownload = () => {
-    if (!url || !metadata) return;
+    if (!url) return;
     if (licenseStatus === 'FREE' && remainingDownloads <= 0) {
        onOpenLicense?.();
        return;
     }
-    onStartDownload(url, { format, resolution, useCookies, cookieBrowser, cookieFilePath, ghostMode, relentlessMode, autoCut, outputFolder });
+    
+    let finalUseCookies = useCookies;
+    let finalCookieBrowser = cookieBrowser;
+    let finalCookieFilePath = cookieFilePath;
+    
+    if (!useCookies && metadata && (metadata as any).stealthCookiePath) {
+        finalUseCookies = true;
+        finalCookieBrowser = 'file';
+        finalCookieFilePath = (metadata as any).stealthCookiePath;
+    }
+    
+    onStartDownload(url, { format, resolution, useCookies: finalUseCookies, cookieBrowser: finalCookieBrowser, cookieFilePath: finalCookieFilePath, ghostMode, relentlessMode, autoCut, outputFolder, isLive: inferredType === 'live', rawUrl: (metadata as any).rawUrl, cookies: (metadata as any).cookies });
     setUrl('');
     setMetadata(null);
   };
@@ -186,7 +200,7 @@ export default function Dashboard({ onStartDownload, t, onNavigateSitter, output
 
             {checkError && (
               <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm font-bold">
-                 ⚠️ {checkError}
+                 🚨 {t(checkError) || checkError}
               </div>
             )}
 
@@ -216,16 +230,56 @@ export default function Dashboard({ onStartDownload, t, onNavigateSitter, output
                    
                    <div className="flex-1 min-w-0 pr-4">
                       <h3 className="font-bold text-slate-900 truncate mb-1">{metadata.title || 'Vidéo Inconnue'}</h3>
-                      <div className="flex flex-wrap gap-2 text-xs font-medium mt-3">
-                         <span className="bg-slate-100 px-2 py-1 rounded text-slate-600 border border-slate-200">
-                           {metadata.extractor}
-                         </span>
-                         {!metadata.isLive && (
-                           <span className="bg-blue-50 text-blue-700 px-2 py-1 rounded border border-blue-200">
-                             Poids estimé : {formatBytes(metadata.filesize)}
-                           </span>
-                         )}
+                      
+                      <div className="flex items-center flex-wrap gap-2 mt-2">
+                        <span className="bg-slate-100 px-2 py-1 rounded text-slate-600 border border-slate-200 text-xs font-bold uppercase tracking-wider">
+                          {metadata.extractor}
+                        </span>
+                        
+                        <div className="bg-slate-100 p-0.5 rounded-lg flex inline-flex border border-slate-200/60 shadow-inner">
+                           <button 
+                             onClick={() => {
+                               setInferredType('video');
+                               setRelentlessMode(false);
+                             }}
+                             className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${inferredType === 'video' ? 'bg-white text-slate-800 shadow-sm border border-slate-200/50' : 'text-slate-500 hover:text-slate-700'}`}
+                           >
+                             🎥 {t('VIDEO')}
+                           </button>
+                           <button 
+                             onClick={() => {
+                               setInferredType('live');
+                               if (metadata.extractor === 'facebook') setRelentlessMode(true);
+                             }}
+                             className={`px-3 py-1 rounded-md text-xs font-bold transition-all flex items-center gap-1 ${inferredType === 'live' ? 'bg-red-500 text-white shadow-md shadow-red-500/20' : 'text-slate-500 hover:text-slate-700'}`}
+                           >
+                             <div className={`w-1.5 h-1.5 rounded-full ${inferredType === 'live' ? 'bg-white animate-pulse' : 'bg-slate-400'}`} />
+                             {t('LIVE')}
+                           </button>
+                        </div>
+                        
+                        {inferredType !== 'live' && metadata.filesize && (
+                          <span className="bg-blue-50 text-blue-700 px-2 py-1 rounded border border-blue-200 text-xs font-medium ml-auto">
+                            ~{formatBytes(metadata.filesize)}
+                          </span>
+                        )}
                       </div>
+
+                      {/* Smart Tip for Facebook Lives */}
+                      {inferredType === 'live' && metadata.extractor === 'facebook' && (
+                        <div className="mt-3 text-[11px] font-bold text-pink-700 bg-pink-50 border border-pink-100 px-3 py-2 rounded-lg flex items-start gap-2 shadow-sm">
+                           <span className="text-pink-500 text-sm mt-0.5">💡</span>
+                           <p>Astuce : Pour les directs Facebook, la <b>Capture Continue</b> est pré-activée afin d'éviter les coupures de flux.</p>
+                        </div>
+                      )}
+
+                      {/* Cookie warning for platforms that need auth */}
+                      {!useCookies && ['youtube', 'tiktok', 'facebook'].includes((metadata.extractor || '').toLowerCase()) && (
+                        <div className="mt-3 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-100 px-3 py-2 rounded-lg flex items-start gap-2 shadow-sm">
+                           <span className="text-amber-500 text-sm mt-0.5">⚠️</span>
+                           <p>{t('COOKIE_WARNING') || `Recommandé : Activez l'Import de Cookies (Chrome/Firefox) pour éviter les blocages sur ${metadata.extractor}.`}</p>
+                        </div>
+                      )}
                    </div>
                 </div>
               </div>
@@ -323,6 +377,27 @@ export default function Dashboard({ onStartDownload, t, onNavigateSitter, output
                             <div className={`absolute top-0.5 left-0.5 bg-white w-3 h-3 rounded-full transition-transform shadow ${ghostMode ? 'translate-x-4' : ''}`}></div>
                           </div>
                         </label>
+
+                        <div className="pt-2 border-t border-purple-100">
+                          <label className="text-xs font-bold text-purple-900 block mb-1">Cookies (optionnel)</label>
+                          <div className="flex gap-2">
+                            <select
+                              value={cookieBrowser}
+                              onChange={event => setCookieBrowser(event.target.value)}
+                              className="flex-1 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-700"
+                            >
+                              <option value="none">Sans cookies</option>
+                              <option value="chrome">Chrome</option>
+                              <option value="firefox">Firefox</option>
+                              <option value="file">cookies.txt</option>
+                            </select>
+                            {cookieBrowser === 'file' && (
+                              <button onClick={handleSelectCookieFile} className="px-2 py-1.5 text-xs font-bold bg-white border border-slate-200 rounded-lg text-slate-700">
+                                {cookieFilePath ? 'Changer' : 'Choisir'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
                         
                         {inferredType === 'live' && (
                            <>

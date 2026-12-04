@@ -1,0 +1,8 @@
+.lvdl-extension-panel { position:fixed !important; top:20px !important; right:20px !important; z-index:2147483647 !important; width:290px !important; padding:12px !important; color:#f8fafc !important; background:#0f172a !important; border:1px solid rgba(148,163,184,.45) !important; border-radius:12px !important; box-shadow:0 16px 40px rgba(15,23,42,.45) !important; font:13px/1.35 system-ui,-apple-system,Segoe UI,sans-serif !important; }
+.lvdl-title { display:flex !important; align-items:center !important; gap:7px !important; font-weight:700 !important; margin-bottom:10px !important; }
+.lvdl-dot { width:8px !important; height:8px !important; border-radius:50% !important; background:#22c55e !important; }
+.lvdl-close { margin-left:auto !important; border:0 !important; background:transparent !important; color:#cbd5e1 !important; font-size:20px !important; cursor:pointer !important; }
+.lvdl-choice { width:100% !important; box-sizing:border-box !important; padding:8px !important; color:#0f172a !important; background:#fff !important; border:0 !important; border-radius:7px !important; }
+.lvdl-session { display:flex !important; align-items:center !important; gap:6px !important; margin:10px 0 !important; color:#cbd5e1 !important; font-size:11px !important; }
+.lvdl-actions { display:flex !important; }.lvdl-download { width:100% !important; padding:9px !important; color:#fff !important; background:linear-gradient(135deg,#0284c7,#4f46e5) !important; border:0 !important; border-radius:7px !important; font-weight:700 !important; cursor:pointer !important; }
+.lvdl-download:disabled { opacity:.6 !important; cursor:wait !important; }.lvdl-status { min-height:16px !important; margin-top:8px !important; color:#bae6fd !important; font-size:11px !important; }

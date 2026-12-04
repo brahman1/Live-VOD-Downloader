@@ -23,4 +23,14 @@ export interface DownloadOptions {
   autoCut: boolean;
   outputFolder?: string;
   language?: 'en' | 'fr';
+  isLive?: boolean;
+  captureFromStart?: boolean;
+  /** Explicitly enabled only by the browser extension's direct-stream action. */
+  interceptMode?: 'raw';
+  rawUrl?: string;
+  cookies?: string;
+  customCookies?: string;
+  /** Browser session passed only after an explicit extension consent. */
+  includeBrowserSession?: boolean;
+  rawHeaders?: Record<string, string>;
 }

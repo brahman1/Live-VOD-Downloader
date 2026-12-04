@@ -226,6 +226,7 @@ export default function SocialHub({ onStartDownload, t }: SocialHubProps) {
             relentlessMode: false, 
             autoCut: false,
             outputFolder: '',
+            isLive: true,
           });
         }
 
@@ -322,13 +323,14 @@ export default function SocialHub({ onStartDownload, t }: SocialHubProps) {
       relentlessMode: false, 
       autoCut: false,
       outputFolder: '',
+      isLive: true,
     });
     setChannels(prev => prev.map(c => c.id === ch.id ? { ...c, status: 'live', recordingTaskId: taskId } : c));
   };
 
   const manualStopRecording = (ch: WatchedChannel) => {
-    if (ch.recordingTaskId && window.electronAPI?.cancelDownload) {
-      window.electronAPI.cancelDownload(ch.recordingTaskId);
+    if (ch.recordingTaskId && window.electronAPI?.stopLive) {
+      window.electronAPI.stopLive(ch.recordingTaskId);
     }
     checkingRef.current.delete(ch.id);
     setChannels(prev => prev.map(c => c.id === ch.id ? { 

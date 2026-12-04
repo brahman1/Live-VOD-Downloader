@@ -11,3 +11,11 @@ test-dump.json
 build.log
 build_log.txt
 scratch/
+
+# Local downloads, binaries and test dumps
+*.mp4
+*.part
+*.ytdl
+*.exe.old
+test-fb-live*.json
+twitch_following.html

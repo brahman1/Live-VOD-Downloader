@@ -1,10 +1,11 @@
 const { app } = require('electron');
-const { spawn, exec } = require('child_process');
+const { spawn, exec, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const ffmpegPath = require('ffmpeg-static');
 const locales = require('../src/locales.json');
+const { liveArguments } = require('./platform-adapters');
 
 const USER_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -20,6 +21,9 @@ class YtDlpManager {
     this.processes = new Map();
     this.destinations = new Map();
     this.tasks = new Map();
+    this.queue = [];
+    this.activeDownloads = 0;
+    this.MAX_CONCURRENT = 3;
     this.language = 'en'; // default
     this.tempDir = path.join(os.tmpdir(), 'livevault-temp');
     if (!fs.existsSync(this.tempDir)) {
@@ -130,6 +134,256 @@ class YtDlpManager {
     return require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
   }
 
+  getFfprobeBin() {
+    const userBinDir = path.join(app.getPath('userData'), 'bin');
+    const ffprobeInUserBin = path.join(userBinDir, os.platform() === 'win32' ? 'ffprobe.exe' : 'ffprobe');
+    if (fs.existsSync(ffprobeInUserBin)) return ffprobeInUserBin;
+    return require('ffprobe-static').path.replace('app.asar', 'app.asar.unpacked');
+  }
+
+  _redactArgs(args) {
+    return args.map((arg, index) => {
+      const previous = args[index - 1];
+      if (previous === '--cookies') return '[cookies file]';
+      if (previous === '--add-header' && /^cookie\s*:/i.test(arg)) return 'Cookie: [redacted]';
+      return arg;
+    });
+  }
+
+  _releaseSlot(task) {
+    if (!task || !task.hasActiveSlot) return;
+    task.hasActiveSlot = false;
+    this.activeDownloads = Math.max(0, this.activeDownloads - 1);
+  }
+
+  _finishTask(id, status, error) {
+    const task = this.tasks.get(id);
+    if (!task || task.finished) return;
+    task.finished = true;
+    if (task.retryTimer) clearTimeout(task.retryTimer);
+    if (task.startupTimer) clearTimeout(task.startupTimer);
+    if (task.liveMonitor) clearInterval(task.liveMonitor);
+    this.processes.delete(id);
+    this._releaseSlot(task);
+    if (task.deleteRequested) this._deleteTaskFiles(id, task);
+    this.tasks.delete(id);
+    this.queue = this.queue.filter(queued => queued.id !== id);
+    if (status === 'completed') this.sendToWindow('download-complete', { id });
+    if (status === 'cancelled') this.sendToWindow('download-error', { id, error: 'CANCELED' });
+    if (status === 'failed') this.sendToWindow('download-error', { id, error: error || 'PROCESS_ERROR' });
+    this._processQueue();
+  }
+
+  _formatFileSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+    const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+    return `${(bytes / (1024 ** index)).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+  }
+
+  _startLiveMonitor(id, workDir) {
+    const task = this.tasks.get(id);
+    if (!task || task.liveMonitor) return;
+    task.liveStartedAt = Date.now();
+    task.liveLastSize = 0;
+    task.liveLastSampleAt = task.liveStartedAt;
+
+    const sample = () => {
+      const currentTask = this.tasks.get(id);
+      if (!currentTask || currentTask.finished || currentTask.isCancelled) return;
+      let file;
+      try {
+        file = fs.readdirSync(workDir, { withFileTypes: true })
+          .filter((entry) => entry.isFile() && /\.(part|ytdl)$/i.test(entry.name))
+          .map((entry) => {
+            const fullPath = path.join(workDir, entry.name);
+            return { fullPath, stat: fs.statSync(fullPath) };
+          })
+          .filter((candidate) => candidate.stat.mtimeMs >= currentTask.liveStartedAt)
+          .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs || b.stat.size - a.stat.size)[0];
+      } catch (_) { return; }
+      if (!file || file.stat.size <= currentTask.liveLastSize) return;
+
+      const now = Date.now();
+      const sizeDelta = file.stat.size - currentTask.liveLastSize;
+      const seconds = Math.max((now - currentTask.liveLastSampleAt) / 1000, 0.1);
+      currentTask.liveLastSize = file.stat.size;
+      currentTask.liveLastSampleAt = now;
+      currentTask.livePartPath = file.fullPath;
+      this._markStreamStarted(id);
+      const elapsedSeconds = Math.floor((now - currentTask.liveStartedAt) / 1000);
+      const elapsed = new Date(elapsedSeconds * 1000).toISOString().slice(11, 19);
+      this.sendToWindow('download-progress', {
+        id,
+        percent: 100,
+        speed: `${this._formatFileSize(sizeDelta / seconds)}/s (Live)`,
+        eta: `${elapsed} capturé`,
+        size: this._formatFileSize(file.stat.size)
+      });
+    };
+    task.liveMonitor = setInterval(sample, 2000);
+    sample();
+  }
+
+  _waitForStableFile(filePath, requiredStableSamples = 4) {
+    return new Promise((resolve) => {
+      let previousSize = -1;
+      let stableSamples = 0;
+      let attempts = 0;
+      const timer = setInterval(() => {
+        attempts++;
+        let size = -1;
+        try { size = fs.statSync(filePath).size; } catch (_) {}
+        if (size > 0 && size === previousSize) stableSamples++;
+        else stableSamples = 0;
+        previousSize = size;
+        if (stableSamples >= requiredStableSamples || attempts >= 15) {
+          clearInterval(timer);
+          resolve(stableSamples >= requiredStableSamples);
+        }
+      }, 1000);
+    });
+  }
+
+  async _finalizeLivePart(id, task, downloadsDir) {
+    if (task.finalizationStarted) return;
+    task.finalizationStarted = true;
+    const source = task.livePartPath;
+    if (!source || !fs.existsSync(source) || fs.statSync(source).size === 0) {
+      this.sendLog(id, 'Finalisation impossible : aucun fragment de live exploitable.');
+      this._finishTask(id, 'failed', 'LIVE_EMPTY');
+      return;
+    }
+
+    const stable = await this._waitForStableFile(source);
+    if (!stable) {
+      this.sendLog(id, 'Le fichier live continue d’être écrit ; finalisation annulée pour éviter un MP4 corrompu.');
+      this._finishTask(id, 'failed', 'LIVE_STILL_RECORDING');
+      return;
+    }
+
+    const sourceWithoutPart = source.replace(/\.part$/i, '');
+    const parsedDestination = path.parse(sourceWithoutPart);
+    const destination = path.join(
+      parsedDestination.dir,
+      `${parsedDestination.name}_stopped-${Date.now()}${parsedDestination.ext || '.mp4'}`
+    );
+    const ffmpegBin = this.getFfmpegBin();
+    this.sendLog(id, 'Arrêt du live : remuxage du fichier partiel vers MP4...');
+    this.sendToWindow('download-progress', { id, percent: 100, speed: 'Finalisation...', eta: 'Validation MP4', size: this._formatFileSize(fs.statSync(source).size) });
+
+    let proc;
+    try {
+      // A live .part is often MPEG-TS data despite its extension. FFmpeg detects
+      // the container from content and writes a separate MP4; the source is kept
+      // until validation succeeds.
+      proc = spawn(ffmpegBin, ['-y', '-i', source, '-c', 'copy', destination]);
+      this.processes.set(id, proc);
+    } catch (error) {
+      this.sendLog(id, `Finalisation FFmpeg impossible : ${error.message}`);
+      this._finishTask(id, 'failed', 'LIVE_FINALIZE_FAILED');
+      return;
+    }
+    proc.on('error', (error) => {
+      this.sendLog(id, `Erreur FFmpeg : ${error.message}`);
+      this._finishTask(id, 'failed', 'LIVE_FINALIZE_FAILED');
+    });
+    proc.on('close', async (code) => {
+      this.processes.delete(id);
+      if (code !== 0 || !await this._validateMediaFile(destination)) {
+        this.sendLog(id, 'Le live n’a pas pu être finalisé ; le fichier .part est conservé.');
+        this._finishTask(id, 'failed', 'LIVE_FINALIZE_FAILED');
+        return;
+      }
+      try { fs.unlinkSync(source); } catch (_) {}
+      this.destinations.set(id, destination);
+      this.sendToWindow('download-destination', { id, dest: destination });
+      this.sendLog(id, `Live finalisé : ${destination}`);
+      this._finishTask(id, 'completed');
+    });
+  }
+
+  _markStreamStarted(id) {
+    const task = this.tasks.get(id);
+    if (!task) return;
+    task.streamStarted = true;
+    if (task.startupTimer) {
+      clearTimeout(task.startupTimer);
+      task.startupTimer = null;
+    }
+  }
+
+  _publishYtDlpProgress(id, output) {
+    if (!output.includes('[download]')) return false;
+
+    this._markStreamStarted(id);
+    if (output.includes('[download] Destination:')) {
+      const dest = output.split('Destination:')[1].trim();
+      if (dest) {
+        this.destinations.set(id, dest);
+        this.sendToWindow('download-destination', { id, dest });
+      }
+      this.sendToWindow('download-progress', {
+        id,
+        percent: 0,
+        speed: this.language === 'fr' ? 'Flux détecté ; réception en cours...' : 'Stream detected; receiving...',
+        eta: '',
+        size: ''
+      });
+      this.sendLog(id, output.trim());
+      return true;
+    }
+
+    let percent = null, speed = '', eta = '', totalSize = '', downloadedSize = '';
+    const percentMatch = output.match(/([\d.]+)%/);
+    if (percentMatch) percent = parseFloat(percentMatch[1]);
+    const speedMatch = output.match(/at\s+([^\s]+)/);
+    if (speedMatch) speed = speedMatch[1];
+    const etaMatch = output.match(/ETA\s+([^\s]+)/);
+    if (etaMatch) eta = etaMatch[1];
+    const sizeOfMatch = output.match(/of\s+[~]?([^\s]+)/);
+    if (sizeOfMatch) totalSize = sizeOfMatch[1];
+    else {
+      const downloadedMatch = output.match(/\[download\]\s+([^\s]+)/);
+      if (downloadedMatch && downloadedMatch[1] && !downloadedMatch[1].includes('%')) downloadedSize = downloadedMatch[1];
+    }
+    const timeMatch = output.match(/\(([\d:]+)\)/);
+    if (timeMatch && !eta) eta = `${timeMatch[1]} écoulé`;
+
+    this.sendToWindow('download-progress', {
+      id,
+      percent: percent || 0,
+      speed: speed || (this.language === 'fr' ? 'Réception du flux...' : 'Receiving stream...'),
+      eta: eta || '',
+      size: totalSize || downloadedSize || ''
+    });
+    return true;
+  }
+
+  _deleteTaskFiles(id, task) {
+    const candidates = [this.destinations.get(id), ...(task?.parts || [])]
+      .filter(Boolean)
+      .flatMap(file => [file, `${file}.part`, `${file}.ytdl`]);
+    for (const file of new Set(candidates)) {
+      try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch (error) {
+        this.sendLog(id, `Suppression impossible : ${error.message}`);
+      }
+    }
+    this.destinations.delete(id);
+  }
+
+  _validateMediaFile(filePath) {
+    return new Promise((resolve) => {
+      if (!filePath || !fs.existsSync(filePath) || fs.statSync(filePath).size === 0) return resolve(false);
+      const ffprobeBin = this.getFfprobeBin();
+      const proc = spawn(ffprobeBin, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', filePath]);
+      let output = '';
+      proc.stdout.on('data', (data) => { output += data.toString(); });
+      proc.on('error', () => resolve(false));
+      proc.on('close', (code) => resolve(code === 0 && Number.parseFloat(output.trim()) >= 0));
+    });
+  }
+
   sendToWindow(channel, payload) {
     if (this.window && !this.window.isDestroyed() && this.window.webContents && !this.window.webContents.isDestroyed()) {
       this.window.webContents['send'](channel, payload);
@@ -163,6 +417,27 @@ class YtDlpManager {
     });
   }
 
+  _processQueue() {
+    while (this.activeDownloads < this.MAX_CONCURRENT && this.queue.length > 0) {
+      const queued = this.queue.shift();
+      const task = this.tasks.get(queued.id);
+      if (!task || task.state !== 'queued') continue;
+      task.state = 'running';
+      task.hasActiveSlot = true;
+      this.activeDownloads++;
+      const startMsg = this.language === 'fr' ? `Démarrage: ${task.url}` : `Starting: ${task.url}`;
+      this.sendLog(task.id, startMsg);
+      this.sendToWindow('download-progress', {
+        id: task.id,
+        percent: 0,
+        speed: this.language === 'fr' ? 'Connexion à la plateforme...' : 'Connecting to platform...',
+        eta: '',
+        size: ''
+      });
+      this._executeYtDlp(task.id, task.url, task.options);
+    }
+  }
+
   download(id, url, options) {
     if (options.language) this.language = options.language;
 
@@ -177,15 +452,18 @@ class YtDlpManager {
         this.sendLog(id, msg);
     }
 
-    if (this.processes.has(id)) {
+    if (this.tasks.has(id)) {
        const err = this.language === 'fr' 
          ? `Erreur: L'ID ${id} est déjà en cours de téléchargement.` 
          : `Error: ID ${id} is already being downloaded.`;
        this.sendLog(id, err);
-       return;
+        return false;
     }
 
     this.tasks.set(id, {
+        id,
+        state: 'queued',
+        hasActiveSlot: false,
         isCancelled: false,
         parts: [],
         url: url,
@@ -193,25 +471,11 @@ class YtDlpManager {
         isTikTokPhoto: isTikTokPhoto
     });
 
-    const isLive = options.isLive || false; // Try to get isLive from options, or infer later
-    const status = this.getLicenseStatus();
-    
-    // FREE Tier VOD Limit Check
-    if (status === 'FREE' && !isLive) {
-      const vodCount = this.store.get('vod_downloads', 0);
-      if (vodCount >= 10) {
-         this.sendLog(id, 'Erreur: Limite de 10 téléchargements VOD atteinte en version Gratuite.');
-         this.sendToWindow('download-error', { id, error: 'FREE_LIMIT_REACHED' });
-         this.tasks.delete(id);
-         return;
-      }
-      // increment immediately to prevent parallel bypass, decrement on fail?
-      this.store.set('vod_downloads', vodCount + 1);
-    }
-
-    const startMsg = this.language === 'fr' ? `Démarrage: ${url}` : `Starting: ${url}`;
-    this.sendLog(id, startMsg);
-    this._executeYtDlp(id, url, options);
+    this.queue.push({ id, url, options });
+    this.sendLog(id, this.language === 'fr' ? 'Mis en file d\'attente...' : 'Queued...');
+    this.sendToWindow('download-progress', { id, percent: 0, speed: 'En attente', eta: '', size: '' });
+    this._processQueue();
+    return true;
   }
 
   _executeYtDlp(id, url, options) {
@@ -234,16 +498,29 @@ class YtDlpManager {
         return;
     }
 
+    // Page URLs are the reliable default: yt-dlp's platform extractors know how to
+    // select and merge audio/video. A raw stream can only come from the explicit
+    // browser-extension action, never from automatic metadata probing.
+    const useRawStream = options.interceptMode === 'raw' && typeof options.rawUrl === 'string';
+    const targetUrl = useRawStream ? options.rawUrl : url;
+    
     let args = [
-      url,
+      targetUrl,
       '--ffmpeg-location', this.getFfmpegDir(),
       '--newline',
       '-c',
       '-P', `home:${workDir}`,
       '--no-playlist',
       '--restrict-filenames',
-      '-o', options.relentlessMode ? `%(title).70s [%(id)s]${suffix}-%(epoch)s.%(ext)s` : `%(title).70s [%(id)s]${suffix}.%(ext)s`
+      '--print', 'after_move:filepath',
+      // Multithreading natif (IDM-like)
+      ...(targetUrl.includes('youtube') || targetUrl.includes('youtu.be') || options.isLive ? [] : ['--concurrent-fragments', '16']),
+      '-o', options.relentlessMode ? `%(uploader,channel,title).40s_%(upload_date,epoch)s-%(epoch)s.%(ext)s` : `%(uploader,channel,title).40s_%(upload_date,epoch)s.%(ext)s`
     ];
+
+    if (targetUrl.includes('tiktok')) {
+       args.push('--add-header', 'Referer: https://www.tiktok.com/');
+    }
 
     if (options.ghostMode) {
       const agent = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
@@ -254,10 +531,34 @@ class YtDlpManager {
       this.sendLog(id, ghostMsg);
        // --sleep-requests to avoid being flagged as bot easily
       args.push('--sleep-requests', '1');
+    } else if (!url.includes('youtube.com') && !url.includes('youtu.be')) {
+      args.push('--user-agent', USER_AGENTS[0]);
     }
 
     if (currentTask && currentTask.isTikTokPhoto) {
       args.push('--write-all-thumbnails');
+    }
+
+    // Browser cookies are sensitive. They are used only for an explicit direct
+    // stream selection or when the user opts into sharing their session from the
+    // extension's download panel.
+    const useBrowserSession = useRawStream || options.includeBrowserSession === true;
+    if (useBrowserSession && options.customCookies) {
+      args.push('--add-header', `Cookie: ${options.customCookies}`);
+    }
+
+    if (useBrowserSession && options.rawHeaders) {
+      const allowedHeaders = new Set(['referer', 'origin', 'user-agent']);
+      for (const [name, value] of Object.entries(options.rawHeaders)) {
+        if (allowedHeaders.has(name.toLowerCase()) && typeof value === 'string' && value.trim()) {
+          args.push('--add-header', `${name}: ${value.trim()}`);
+        }
+      }
+      this.sendLog(id, 'En-têtes du flux direct appliqués.');
+    }
+
+    if (targetUrl.includes('youtube') || targetUrl.includes('youtu.be')) {
+      args.push('--extractor-args', 'youtube:player_client=android');
     }
 
     if (options.useCookies) {
@@ -277,14 +578,16 @@ class YtDlpManager {
       }
     }
 
-    if (options.autoCut) {
-      // Split stream into sections (very useful for huge files) or just ignore for now if not fully supported without ffmpeg slicing
-      // We will just fetch meta and chat
-      this.sendLog(id, 'Auto-Cut actif (Simulation).');
-      args.push('--write-description', '--write-thumbnail');
-    }
+      if (options.autoCut) {
+        // Split stream into sections (very useful for huge files) or just ignore for now if not fully supported without ffmpeg slicing
+        // We will just fetch meta and chat
+        this.sendLog(id, 'Auto-Cut actif (Simulation).');
+        args.push('--write-description', '--write-thumbnail');
+      }
 
-    const status = this.getLicenseStatus();
+       args.push(...liveArguments(url, options.isLive, options.captureFromStart === true));
+
+      const status = this.getLicenseStatus();
     if (status === 'FREE') {
       // Force 720p maximum and disable mp3/video_only which are PRO features
       if (options.format === 'audio' || options.format === 'video_only' || options.format === 'video_all') {
@@ -292,27 +595,29 @@ class YtDlpManager {
       }
     }
 
-    if (options.format === 'audio') {
-      args.push('-x', '--audio-format', 'mp3');
-    } else if (options.format === 'eco') {
-      args.push('-f', 'bestvideo[height<=480]+bestaudio/best[height<=480]/best');
-    } else if (options.format === 'master') {
-      args.push('-f', 'bestvideo+bestaudio/best');
-    } else if (options.format === 'video_all' || options.format === 'video_only') {
-      let res = options.resolution || '1080';
-      if (status === 'FREE' && parseInt(res) > 720) res = '720';
+    if (!useRawStream) {
+      if (options.format === 'audio') {
+        args.push('-x', '--audio-format', 'mp3');
+      } else if (options.format === 'eco') {
+        args.push('-f', 'bestvideo[height<=480]+bestaudio/best[height<=480]/best');
+      } else if (options.format === 'master') {
+        args.push('-f', 'bestvideo+bestaudio/best');
+      } else if (options.format === 'video_all' || options.format === 'video_only') {
+        let res = options.resolution || '1080';
+        if (status === 'FREE' && parseInt(res) > 720) res = '720';
 
-      args.push('--merge-output-format', 'mp4', '--remux-video', 'mp4');
-      
-      if (options.format === 'video_only') {
-         args.push('-f', `bestvideo[ext=mp4][height<=${res}]/bestvideo[height<=${res}]/best`);
+        args.push('--merge-output-format', 'mp4', '--remux-video', 'mp4');
+        
+        if (options.format === 'video_only') {
+           args.push('-f', `bestvideo[ext=mp4][height<=${res}]/bestvideo[height<=${res}]/best`);
+        } else {
+           args.push('-f', `bestvideo[ext=mp4][height<=${res}]+bestaudio[ext=m4a]/bestvideo[height<=${res}]+bestaudio/best`);
+        }
       } else {
-         args.push('-f', `bestvideo[ext=mp4][height<=${res}]+bestaudio[ext=m4a]/bestvideo[height<=${res}]+bestaudio/best`);
+        // default optimized
+        let maxRes = status === 'FREE' ? '720' : '1080';
+        args.push('-f', `bestvideo[height<=${maxRes}]+bestaudio/best[height<=${maxRes}]/best`);
       }
-    } else {
-      // default optimized
-      let maxRes = status === 'FREE' ? '720' : '1080';
-      args.push('-f', `bestvideo[height<=${maxRes}]+bestaudio/best[height<=${maxRes}]/best`);
     }
 
     const ytDlpPath = this.getYtDlpPath();
@@ -322,63 +627,29 @@ class YtDlpManager {
       try { fs.chmodSync(unpackedFfmpeg, '755'); } catch(e) {}
     }
 
-    this.sendLog(id, `Process: ${ytDlpPath} ${args.join(' ')}`);
+    this.sendLog(id, `Process: ${ytDlpPath} ${this._redactArgs(args).join(' ')}`);
 
     try {
       const proc = spawn(ytDlpPath, args);
       this.processes.set(id, proc);
+      if (options.isLive) this._startLiveMonitor(id, workDir);
       
       proc.on('error', (err) => {
         this.sendLog(id, `Erreur Processus: ${err.message}`);
-        this.processes.delete(id);
-        if (err.code === 'ENOENT') {
-          this.sendToWindow('download-error', { id, error: 'YT-DLP_MISSING' });
-        } else {
-          this.sendToWindow('download-error', { id, error: `SYSTEM_ERROR|${err.message}` });
-        }
+        this._finishTask(id, 'failed', err.code === 'ENOENT' ? 'YT-DLP_MISSING' : `SYSTEM_ERROR|${err.message}`);
       });
 
       proc.stdout.on('data', (data) => {
         const output = data.toString();
-        
-        if (output.includes('[download] Destination:')) {
-           const dest = output.split('Destination:')[1].trim();
-           this.destinations.set(id, dest);
-           this.sendToWindow('download-destination', { id, dest });
-           this.sendLog(id, output.trim());
-        } else if (output.includes('[download]') && !output.includes('Destination')) {
-           let percent = null, speed = '', eta = '', totalSize = '', downloadedSize = '';
-           
-           const percentMatch = output.match(/([\d\.]+)%/);
-           if (percentMatch) percent = parseFloat(percentMatch[1]);
-           
-           const speedMatch = output.match(/at\s+([^\s]+)/);
-           if (speedMatch) speed = speedMatch[1];
-           
-           const etaMatch = output.match(/ETA\s+([^\s]+)/);
-           if (etaMatch) eta = etaMatch[1];
-           
-           const sizeOfMatch = output.match(/of\s+[~]?([^\s]+)/);
-           if (sizeOfMatch) {
-               totalSize = sizeOfMatch[1];
-           } else {
-               const downloadedMatch = output.match(/\[download\]\s+([^\s]+)/);
-               if (downloadedMatch && downloadedMatch[1] && !downloadedMatch[1].includes('%')) {
-                   downloadedSize = downloadedMatch[1];
-               }
-           }
-           
-           const timeMatch = output.match(/\(([\d:]+)\)/);
-           if (timeMatch && !eta) eta = timeMatch[1] + ' écoulé';
-  
-           this.sendToWindow('download-progress', {
-              id,
-              percent: percent || 0,
-              speed: speed || '',
-              eta: eta || '',
-              size: totalSize || downloadedSize || ''
-           });
-        } else if (output.includes('[Merger]')) {
+
+        const movedPath = output.trim();
+        if (movedPath && !movedPath.includes('[download]') && fs.existsSync(movedPath)) {
+          this.destinations.set(id, movedPath);
+          this.sendToWindow('download-destination', { id, dest: movedPath });
+          return;
+        }
+        if (this._publishYtDlpProgress(id, output)) return;
+        if (output.includes('[Merger]')) {
            const destMatch = output.match(/into\s+"([^"]+)"/);
            if (destMatch && destMatch[1]) {
                this.destinations.set(id, destMatch[1].trim());
@@ -392,30 +663,17 @@ class YtDlpManager {
   
       proc.stderr.on('data', (data) => {
         const errOut = data.toString();
-        
-        // --- FFmpeg / HLS Spam Filters ---
-        if (
-          errOut.includes('Skip (\'#EXT-X-') || 
-          errOut.includes('[hls @') || 
-          errOut.includes('https @') || 
-          errOut.includes('Opening \'https://') ||
-          errOut.includes('Input #') || 
-          errOut.includes('Output #') || 
-          errOut.includes('Stream mapping:') || 
-          errOut.includes('Press [q] to stop') || 
-          errOut.includes('Metadata:') || 
-          errOut.includes('Stream #') ||
-          errOut.includes('Duration: N/A') ||
-          errOut.includes('Found duplicated MOOV Atom') ||
-          errOut.includes('Unable to extract metadata') ||
-          errOut.includes('No supported JavaScript runtime')
-        ) {
-          return; // Ignore raw ffmpeg verbosity
-        }
 
+        // yt-dlp writes normal download progress to stderr on Windows. Handle it
+        // before filtering FFmpeg chatter, otherwise a healthy HLS recording can
+        // look permanently stuck at 0% in the renderer.
+        if (this._publishYtDlpProgress(id, errOut)) return;
+        
         // --- Live Stream Native Progress (FFmpeg) ---
-        // Example: "size=    2560kB time=00:00:05.99 bitrate=3499.9kbits/s speed=3.03x"
+        // This must run before the HLS spam filter: Windows can batch HLS tags
+        // and a valid `size=... time=...` progress line in one stderr event.
         if (errOut.includes('size=') && errOut.includes('time=')) {
+           this._markStreamStarted(id);
            let speedStr = '', sizeStr = '', timeStr = '';
            
            const timeMatch = errOut.match(/time=([\d:\.]+)/);
@@ -444,14 +702,33 @@ class YtDlpManager {
                    if (hours > 0 || mins >= 30) {
                        this.sendLog(id, 'Avertissement: Limite de 30 minutes atteinte (Version Gratuite). Coupure.');
                        this.cancel(id);
-                       // Add a short delay to let process terminate, then report error.
                        setTimeout(() => {
                            this.sendToWindow('download-error', { id, error: 'FREE_LIMIT_LIVE_REACHED' });
                        }, 2000);
                    }
                }
            }
-           return; 
+           return;
+        }
+
+        // --- FFmpeg / HLS Spam Filters ---
+        if (
+          errOut.includes('Skip (\'#EXT-X-') || 
+          errOut.includes('[hls @') || 
+          errOut.includes('https @') || 
+          errOut.includes('Opening \'https://') ||
+          errOut.includes('Input #') || 
+          errOut.includes('Output #') || 
+          errOut.includes('Stream mapping:') || 
+          errOut.includes('Press [q] to stop') || 
+          errOut.includes('Metadata:') || 
+          errOut.includes('Stream #') ||
+          errOut.includes('Duration: N/A') ||
+          errOut.includes('Found duplicated MOOV Atom') ||
+          errOut.includes('Unable to extract metadata') ||
+          errOut.includes('No supported JavaScript runtime')
+        ) {
+          return; // Ignore raw ffmpeg verbosity
         }
 
         // Log if it's a real message
@@ -461,28 +738,53 @@ class YtDlpManager {
         
         // Smart Error Mapping
         if (errOut.includes('subscriber-only') || errOut.includes('You must be logged into an account that has access to this subscriber')) {
-          const task = this.tasks.get(id);
-          if (task) task.hasFatalError = true; // prevent any completion event from firing
+           const task = this.tasks.get(id);
+           if (task) { task.hasFatalError = true; task.fatalErrorCode = 'SUB_ONLY'; }
           this.sendToWindow('download-error', { id, error: 'SUB_ONLY' });
-        } else if (errOut.includes('HTTP Error 403') || errOut.includes('Forbidden') || errOut.includes('offline') || errOut.includes('Sign in to confirm your age')) {
+        } else if (errOut.includes('HTTP Error 403') || errOut.includes('Forbidden') || errOut.includes('Unexpected response') || errOut.includes('access denied')) {
+           const task = this.tasks.get(id);
+           if (task) { task.hasFatalError = true; task.fatalErrorCode = options.useCookies ? 'PLATFORM_BLOCKED' : 'NEEDS_COOKIES'; }
+          if (!options.useCookies) {
+             this.sendToWindow('download-error', { id, error: 'NEEDS_COOKIES' });
+          } else {
+             this.sendToWindow('download-error', { id, error: 'PLATFORM_BLOCKED' });
+          }
+        } else if (errOut.includes('offline') || errOut.includes('Sign in to confirm your age') || errOut.includes('not found') || errOut.includes('not currently live')) {
+           const task = this.tasks.get(id);
+           if (task) { task.hasFatalError = true; task.fatalErrorCode = 'RESTRICTED_OR_OFFLINE'; }
           this.sendToWindow('download-error', { id, error: 'RESTRICTED_OR_OFFLINE' });
-          if (errOut.includes('offline') || errOut.includes('not found')) {
+          if (errOut.includes('offline') || errOut.includes('not found') || errOut.includes('not currently live')) {
               this.sendToWindow('download-error', { id, error: 'OFFLINE' });
           }
         } else if (errOut.includes('HTTP Error 429')) {
+           const task = this.tasks.get(id);
+           if (task) { task.hasFatalError = true; task.fatalErrorCode = 'IP_BLOCKED'; }
           this.sendToWindow('download-error', { id, error: 'IP_BLOCKED' });
         } else if (errOut.includes('ffprobe or ffmpeg not found')) {
+           const task = this.tasks.get(id);
+           if (task) { task.hasFatalError = true; task.fatalErrorCode = 'FFMPEG_MISSING'; }
           this.sendToWindow('download-error', { id, error: 'FFMPEG_MISSING' });
         } else if (errOut.includes('No space left on device') || errOut.includes('Errno 28')) {
+           const task = this.tasks.get(id);
+           if (task) { task.hasFatalError = true; task.fatalErrorCode = 'DISK_FULL'; }
           this.sendToWindow('download-error', { id, error: 'DISK_FULL' });
         }
       });
   
-      proc.on('close', (code) => {
+      proc.on('close', async (code) => {
         // Delete processes reference early so it doesn't block restart
         this.processes.delete(id);
 
         const task = this.tasks.get(id);
+        if (!task || task.finished) return;
+        if (task.liveMonitor) {
+          clearInterval(task.liveMonitor);
+          task.liveMonitor = null;
+        }
+        if (task.startupTimer) {
+          clearTimeout(task.startupTimer);
+          task.startupTimer = null;
+        }
 
         // --- PAUSE: process was killed by user to pause the download ---
         // The .part file must stay on disk for yt-dlp's -c flag to resume later.
@@ -492,101 +794,58 @@ class YtDlpManager {
           return;
         }
 
-        // --- FATAL ERROR (e.g. SUB_ONLY): error was already sent via stderr, silently exit ---
-        if (task && task.hasFatalError) {
-          this.tasks.delete(id);
+        if (task && task.isFinalizingLive) {
+          this._finalizeLivePart(id, task, downloadsDir);
           return;
         }
 
-        // Auto-heal .part or .ytdl files if forcefully terminated (Encoding-safe)
-        const dest = this.destinations.get(id);
-        let finalDest = dest;
-        if (dest) {
-            const dir = path.dirname(dest);
-            const base = path.basename(dest);
-            let healed = false;
-            
-            try {
-                // L'encodage console Windows casse les accents (é -> ).
-                // On recherche plutôt l'ID unique ou le pattern epoch à la fin du fichier
-                const suffixMatch = base.match(/(\[[a-zA-Z0-9_-]+\](?:-[0-9]+)?\.[a-zA-Z0-9]+)$/);
-                
-                if (suffixMatch && fs.existsSync(dir)) {
-                    const uniqueSuffix = suffixMatch[1]; // e.g. "[ID].mp4" or "[ID]-123456.mp4"
-                    const files = fs.readdirSync(dir);
-                    
-                    for (const file of files) {
-                        if (file.endsWith(uniqueSuffix + '.part')) {
-                            finalDest = path.join(dir, file.replace('.part', ''));
-                            fs.renameSync(path.join(dir, file), finalDest);
-                            this.sendLog(id, `Fichier inachevé (.part) finalisé de force !`);
-                            healed = true;
-                        } else if (file.endsWith(uniqueSuffix + '.ytdl')) {
-                            finalDest = path.join(dir, file.replace('.ytdl', ''));
-                            fs.renameSync(path.join(dir, file), finalDest);
-                            this.sendLog(id, `Fichier inachevé (.ytdl) finalisé de force !`);
-                            healed = true;
-                        }
-                    }
-                }
-                
-                // Fallback si pas de suffixe ID unique trouvé
-                if (!healed) {
-                    const partFile = dest + '.part';
-                    const ytdlFile = dest + '.ytdl';
-                    if (fs.existsSync(partFile)) {
-                        fs.renameSync(partFile, dest);
-                        this.sendLog(id, `Fichier inachevé (.part) finalisé de force !`);
-                    } else if (fs.existsSync(ytdlFile)) {
-                        fs.renameSync(ytdlFile, dest);
-                        this.sendLog(id, `Fichier inachevé (.ytdl) finalisé de force !`);
-                    }
-                }
-            } catch (e) {
-                this.sendLog(id, `Impossible de renommer le fichier partiel : ${e.message}`);
-            }
-        }
-        
-        if (task && options.relentlessMode && finalDest && fs.existsSync(finalDest)) {
-             if (!task.parts.includes(finalDest)) {
-                 task.parts.push(finalDest);
-             }
+        // --- FATAL ERROR (e.g. SUB_ONLY): error was already sent via stderr, silently exit ---
+        if (task && task.hasFatalError) {
+          this._finishTask(id, 'failed', task.fatalErrorCode || 'PLATFORM_BLOCKED');
+          return;
         }
 
-        // On success or graceful cancellation (130/null means killed/interrupted properly)
+        // A partial file is resumable data, not a successful media file. Never rename
+        // .part/.ytdl files, and never report them as completed.
         if (task && task.isCancelled) {
-             if (options.relentlessMode && task.parts.length > 0) {
-                 this._mergeParts(id, task.parts, options);
-             } else {
-                 this.sendToWindow('download-complete', { id });
-             }
-             this.tasks.delete(id);
+             this._finishTask(id, 'cancelled');
              return;
         }
 
-        if (options.relentlessMode && task && !task.isCancelled && !task.isPaused) {
-             this.sendLog(id, `⚠️ Mode Acharné: Relance de la capture dans 5 secondes...`);
-             setTimeout(() => {
-                 if (this.tasks.has(id)) {
-                     const currentTask = this.tasks.get(id);
-                     if (!currentTask.isCancelled) {
-                         this._executeYtDlp(id, url, options);
-                     }
-                 }
-             }, 5000);
-             return;
-        }
-
-        if (code === 0 || code === 130 || code === 1 || code === null) {
-          if (task && task.isTikTokPhoto && finalDest && fs.existsSync(finalDest)) {
-              this._convertTikTokPhotoToVideo(id, finalDest, downloadsDir);
-              return; // wait for ffmpeg to finish before sending complete
+        if (code !== 0) {
+          // Transient network failures on a live should not turn into a fake
+          // completed file. Retry a bounded number of times while keeping the
+          // existing queue slot; explicit platform/offline errors above remain
+          // terminal and are never retried.
+          if (options.isLive && options.relentlessMode && (task.retryCount || 0) < 5) {
+            task.retryCount = (task.retryCount || 0) + 1;
+            task.state = 'retrying';
+            this.sendLog(id, `Live interrompu ; nouvelle tentative ${task.retryCount}/5 dans 5 secondes.`);
+            task.retryTimer = setTimeout(() => {
+              const currentTask = this.tasks.get(id);
+              if (currentTask && !currentTask.isCancelled && !currentTask.hasFatalError) {
+                currentTask.state = 'running';
+                this._executeYtDlp(id, currentTask.url, currentTask.options);
+              }
+            }, 5000);
+            return;
           }
-          this.sendToWindow('download-complete', { id });
-        } else {
-          this.sendToWindow('download-error', { id, error: `CRASH|${code}` });
+          this._finishTask(id, 'failed', `CRASH|${code === null ? 'SIGNALLED' : code}`);
+          return;
         }
-        this.tasks.delete(id);
+
+        const finalDest = this.destinations.get(id);
+        if (task.isTikTokPhoto && finalDest && fs.existsSync(finalDest)) {
+            this._convertTikTokPhotoToVideo(id, finalDest, downloadsDir);
+            return; // wait for ffmpeg to finish before sending complete
+        }
+
+        if (!await this._validateMediaFile(finalDest)) {
+          this.sendLog(id, 'La sortie ne passe pas la vérification FFprobe ; le fichier partiel est conservé pour reprise.');
+          this._finishTask(id, 'failed', 'INVALID_MEDIA_OUTPUT');
+          return;
+        }
+        this._finishTask(id, 'completed');
       });
 
     } catch (e) {
@@ -596,29 +855,57 @@ class YtDlpManager {
 
   cancel(id) {
     const task = this.tasks.get(id);
-    if (task) {
-        task.isCancelled = true;
-    }
+    if (!task) return;
+    task.isCancelled = true;
 
     const proc = this.processes.get(id);
     if (!proc) {
-        if (task && task.parts.length > 0) {
-            this._mergeParts(id, task.parts, task.options);
-            this.tasks.delete(id);
-        } else if (task) {
-            this.sendToWindow('download-complete', { id });
-            this.tasks.delete(id);
-        }
+        // A queued task has never occupied a slot. Cancelling it must not alter
+        // the concurrency counter or pretend that a file was completed.
+        this._finishTask(id, 'cancelled');
         return;
     }
 
-    this.sendLog(id, 'Annulation et finalisation du fichier...');
+    task.state = 'cancelling';
+    this.sendLog(id, 'Annulation ; le fichier partiel sera conservé pour reprise.');
 
     if (os.platform() === 'win32') {
        exec(`taskkill /pid ${proc.pid} /T /F`);
     } else {
        proc.kill('SIGINT');
     }
+  }
+
+  stopLive(id) {
+    const task = this.tasks.get(id);
+    if (!task || !task.options?.isLive) return this.cancel(id);
+    const proc = this.processes.get(id);
+    if (!proc) {
+      this._finalizeLivePart(id, task, task.options.outputFolder || app.getPath('downloads'));
+      return;
+    }
+    task.isFinalizingLive = true;
+    task.state = 'finalizing';
+    this.sendLog(id, 'Arrêt demandé : le live sera finalisé en MP4.');
+    if (os.platform() === 'win32') exec(`taskkill /pid ${proc.pid} /T /F`);
+    else proc.kill('SIGINT');
+  }
+
+  shutdown() {
+    // Electron can exit while yt-dlp still owns an FFmpeg child. Kill the whole
+    // process tree synchronously so Windows releases .part files before the app
+    // has terminated. Partial data is intentionally left in place for recovery.
+    for (const [id, proc] of this.processes) {
+      const task = this.tasks.get(id);
+      if (task?.liveMonitor) clearInterval(task.liveMonitor);
+      if (task?.retryTimer) clearTimeout(task.retryTimer);
+      if (os.platform() === 'win32' && proc?.pid) {
+        try { spawnSync('taskkill.exe', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }); } catch (_) {}
+      } else {
+        try { proc?.kill('SIGTERM'); } catch (_) {}
+      }
+    }
+    this.processes.clear();
   }
 
   pause(id) {
@@ -630,6 +917,7 @@ class YtDlpManager {
 
     // Mark as paused BEFORE killing so the close handler doesn't trigger completion
     task.isPaused = true;
+    task.state = 'paused';
 
     // Kill the process immediately — the .part file stays on disk
     // yt-dlp's -c (continue) flag will pick up from the .part file on resume
@@ -648,6 +936,7 @@ class YtDlpManager {
 
     this.sendLog(id, 'Reprise du téléchargement...');
     task.isPaused = false;
+    task.state = 'running';
 
     // Restart yt-dlp with same args — the -c flag resumes from the .part file automatically
     this._executeYtDlp(id, task.url, task.options);
@@ -676,7 +965,7 @@ class YtDlpManager {
       // Wait, we can strip the -[epoch] part.
       // Example part: "Title [150818]-170422.mp4"
       const basename = path.basename(parts[0]);
-      const baseMatch = basename.match(/(.*\[[a-zA-Z0-9_-]+\])-[0-9]+\.[a-zA-Z0-9]+$/);
+      const baseMatch = basename.match(/(.*(?:\[[a-zA-Z0-9_-]+\]|_[0-9]+))-[0-9]+\.[a-zA-Z0-9]+$/);
       let finalName = `live_merged_${id}${ext}`;
       if (baseMatch) {
           finalName = `${baseMatch[1]}${ext}`;
@@ -800,9 +1089,8 @@ class YtDlpManager {
           if (finalMp4) {
               this._convertTikTokPhotoToVideo(id, finalMp4, downloadsDir);
           } else {
-              this.sendLog(id, `[TikTok] Erreur: Audio MP4 introuvable.`);
-              this.sendToWindow('download-error', { id, error: 'AUDIO_MISSING' });
-              this.tasks.delete(id);
+               this.sendLog(id, `[TikTok] Erreur: Audio MP4 introuvable.`);
+               this._finishTask(id, 'failed', 'AUDIO_MISSING');
           }
 
       } catch (err) {
@@ -812,13 +1100,11 @@ class YtDlpManager {
                  this.sendLog(id, '[TikTok] Processus arrêté (pause).');
                  return;
               }
-              this.sendToWindow('download-complete', { id });
-              this.tasks.delete(id);
+               this._finishTask(id, 'cancelled');
               return;
           }
-          this.sendLog(id, `[TikTok] Erreur: ${err.message}`);
-          this.sendToWindow('download-error', { id, error: `SYSTEM_ERROR|${err.message}` });
-          this.tasks.delete(id);
+           this.sendLog(id, `[TikTok] Erreur: ${err.message}`);
+           this._finishTask(id, 'failed', `SYSTEM_ERROR|${err.message}`);
       }
   }
 
@@ -846,7 +1132,7 @@ class YtDlpManager {
               const task = this.tasks.get(id);
               if (task && (task.isCancelled || task.isPaused)) {
                   reject(new Error('CANCELLED'));
-              } else if (code === 0 || code === null) {
+               } else if (code === 0) {
                   resolve();
               } else {
                   reject(new Error(`Exit Code ${code}`));
@@ -893,8 +1179,9 @@ class YtDlpManager {
               this.destinations.set(id, fallbackDest);
               this.sendToWindow('download-destination', { id, fallbackDest });
           } catch(e) {}
-          this.sendToWindow('download-complete', { id });
-          this.tasks.delete(id);
+           this._validateMediaFile(fallbackDest).then(valid => {
+             this._finishTask(id, valid ? 'completed' : 'failed', valid ? undefined : 'INVALID_MEDIA_OUTPUT');
+           });
           return;
       }
 
@@ -929,16 +1216,17 @@ class YtDlpManager {
           
           proc.stderr.on('data', () => {});
 
-          proc.on('error', (err) => {
-              this.sendLog(id, `Erreur FFmpeg (Photo): ${err.message}`);
-              this.sendToWindow('download-error', { id, error: 'PROCESS_ERROR' });
-          });
+           proc.on('error', (err) => {
+               this.sendLog(id, `Erreur FFmpeg (Photo): ${err.message}`);
+               this._finishTask(id, 'failed', 'PROCESS_ERROR');
+           });
           
-          proc.on('close', (code) => {
-              if (code === 0 && fs.existsSync(finalDest)) {
-                  this.sendLog(id, `Vidéo TikTok générée avec succès !`);
-                  this.destinations.set(id, finalDest);
-                  this.sendToWindow('download-destination', { id, dest: finalDest });
+           proc.on('close', async (code) => {
+               if (!this.tasks.has(id)) return;
+               if (code === 0 && fs.existsSync(finalDest)) {
+                   this.sendLog(id, `Vidéo TikTok générée avec succès !`);
+                   this.destinations.set(id, finalDest);
+                   this.sendToWindow('download-destination', { id, dest: finalDest });
               } else {
                   this.sendLog(id, `Erreur FFmpeg (Code ${code}).`);
                   try {
@@ -950,30 +1238,151 @@ class YtDlpManager {
               
               try { fs.rmSync(dir, { recursive: true, force: true }); } catch(e){}
               
-              this.sendToWindow('download-complete', { id });
-              this.tasks.delete(id);
-          });
+               const valid = code === 0 && await this._validateMediaFile(this.destinations.get(id));
+               this._finishTask(id, valid ? 'completed' : 'failed', valid ? undefined : 'INVALID_MEDIA_OUTPUT');
+           });
       } catch(e) {
-          this.sendLog(id, `Crash FFmpeg Spawn: ${e.message}`);
-          this.sendToWindow('download-complete', { id });
-          this.tasks.delete(id);
+           this.sendLog(id, `Crash FFmpeg Spawn: ${e.message}`);
+           this._finishTask(id, 'failed', 'PROCESS_ERROR');
       }
   }
 
-  getVideoMetadata(url, options = {}) {
+  async getStealthCookies(targetUrl) {
+      // Kept as a compatibility stub for older callers. Silent cookie capture
+      // is intentionally disabled: authentication must be explicitly chosen by
+      // the user through a browser profile or a cookies.txt file.
+      return null;
+
+      const { BrowserWindow, session } = require('electron');
+      
       return new Promise((resolve) => {
+          const win = new BrowserWindow({ 
+              show: false,
+              width: 800,
+              height: 600,
+              webPreferences: { 
+                 nodeIntegration: false, 
+                 contextIsolation: true,
+                 partition: 'persist:stealth'
+              } 
+          });
+          
+          win.webContents.setAudioMuted(true);
+          win.loadURL(targetUrl).catch(()=>{});
+          
+          setTimeout(async () => {
+              try {
+                  const cookies = await session.fromPartition('persist:stealth').cookies.get({ url: targetUrl });
+                  win.close();
+                  
+                  if (!cookies || cookies.length === 0) {
+                      resolve(null);
+                      return;
+                  }
+                  
+                  let netscapeCookies = "# Netscape HTTP Cookie File\n";
+                  for (const c of cookies) {
+                      const domain = c.domain.startsWith('.') ? c.domain : `.${c.domain}`;
+                      const flag = domain.startsWith('.') ? "TRUE" : "FALSE";
+                      const cookiePath = c.path;
+                      const secure = c.secure ? "TRUE" : "FALSE";
+                      const expiration = c.expirationDate ? Math.floor(c.expirationDate) : 0;
+                      netscapeCookies += `${domain}\t${flag}\t${cookiePath}\t${secure}\t${expiration}\t${c.name}\t${c.value}\n`;
+                  }
+                  
+                  const outPath = path.join(this.tempDir, `stealth_${Date.now()}.txt`);
+                  fs.writeFileSync(outPath, netscapeCookies);
+                  resolve(outPath);
+              } catch (e) {
+                  if (!win.isDestroyed()) win.close();
+                  resolve(null);
+              }
+          }, 3500);
+      });
+  }
+
+  async extractUniversalLiveUrl(targetUrl) {
+      // Raw stream extraction is only available after an explicit browser
+      // extension action; metadata probing must remain page-URL based.
+      return { success: false, error: 'RAW_INTERCEPTION_REQUIRES_CONFIRMATION' };
+
+      const { BrowserWindow, session } = require('electron');
+      
+      return new Promise((resolve) => {
+          const win = new BrowserWindow({ 
+              show: false,
+              width: 1280,
+              height: 720,
+              webPreferences: { 
+                 nodeIntegration: false, 
+                 contextIsolation: true,
+                 partition: 'persist:stealth'
+              } 
+          });
+          
+          win.webContents.setAudioMuted(true);
+          win.webContents.setUserAgent(USER_AGENTS[0]);
+
+          let foundUrl = null;
+          const stealthSession = session.fromPartition('persist:stealth');
+          
+          // Universal filter for any m3u8
+          const filter = { urls: ['*://*/*.m3u8*'] };
+          
+          stealthSession.webRequest.onBeforeRequest(filter, (details, callback) => {
+              const url = details.url.toLowerCase();
+              // Ignore known ad networks and tracking
+              if (url.includes('google') || url.includes('amazon') || url.includes('adsystem') || url.includes('pubmatic') || url.includes('doubleclick')) {
+                  return callback({});
+              }
+              
+              if (!foundUrl) {
+                  foundUrl = details.url;
+              }
+              callback({});
+          });
+
+          win.loadURL(targetUrl).catch(()=>{});
+
+          let checks = 0;
+          const interval = setInterval(async () => {
+              checks++;
+              if (foundUrl) {
+                  clearInterval(interval);
+                  let title = 'Live Stream';
+                  try {
+                      title = await win.webContents.executeJavaScript('document.title');
+                      title = title.replace(' | TikTok', '').replace(' - Twitch', '').trim();
+                  } catch(e){}
+                  
+                  stealthSession.webRequest.onBeforeRequest(null);
+                  if (!win.isDestroyed()) win.close();
+                  resolve({ success: true, rawUrl: foundUrl, title });
+              } else if (checks >= 25) { // wait up to 12.5 seconds
+                  clearInterval(interval);
+                  stealthSession.webRequest.onBeforeRequest(null);
+                  if (!win.isDestroyed()) win.close();
+                  resolve({ success: false, error: 'OFFLINE' });
+              }
+          }, 500);
+      });
+  }
+
+  getVideoMetadata(url, options = {}) {
+      return new Promise(async (resolve) => {
           let cleanUrl = url;
-          if (cleanUrl.includes('tiktok.com') && cleanUrl.includes('/photo/')) {
-              cleanUrl = cleanUrl.replace(/\/photo\//, '/video/');
-          }
+
           const ytDlpPath = this.getYtDlpPath();
           const args = [
               cleanUrl,
               '--ffmpeg-location', this.getFfmpegDir(),
               '--dump-json',
-              '--no-playlist',
-              '--user-agent', USER_AGENTS[0]
+              '--no-playlist'
           ];
+          
+          if (!cleanUrl.includes('youtube.com') && !cleanUrl.includes('youtu.be')) {
+              args.push('--user-agent', USER_AGENTS[0]);
+          }
           
           if (options.useCookies) {
               if (options.cookieBrowser === 'file' && options.cookieFilePath) {
@@ -985,10 +1394,15 @@ class YtDlpManager {
 
           const proc = spawn(ytDlpPath, args);
           let output = '';
+          let errOutput = '';
           
           proc.stdout.on('data', d => { output += d.toString(); });
+          proc.stderr.on('data', d => { errOutput += d.toString(); });
           
-          proc.on('close', (code) => {
+          const timer = setTimeout(() => { try { proc.kill(); } catch{} resolve({success:false, error:'Timeout'}); }, 25000);
+
+          proc.on('close', async (code) => {
+              clearTimeout(timer);
               if (code === 0) {
                   try {
                       // Dump JSON output can be multiple lines if there are multiple formats, or contain yt-dlp warning prints before the json.
@@ -1023,16 +1437,20 @@ class YtDlpManager {
                           resolve({ success: false, error: 'JSON Parse Error' });
                       }
                   }
-              } else {
-                  resolve({ success: false, error: 'Failed to fetch metadata' });
+               } else {
+                   if (errOutput.includes('not currently live') || errOutput.includes('offline') || errOutput.includes('not found')) {
+                      resolve({ success: false, error: 'OFFLINE: ' + errOutput.trim() });
+                  } else {
+                      // Dump everything to UI for debugging
+                      resolve({ success: false, error: 'DEBUG LOG: ' + errOutput.trim() });
+                  }
               }
           });
 
           proc.on('error', (err) => {
+              clearTimeout(timer);
               resolve({ success: false, error: err.message });
           });
-
-          setTimeout(() => { try { proc.kill(); } catch{} resolve({success:false, error:'Timeout'}); }, 25000);
       });
   }
 
@@ -1089,46 +1507,15 @@ class YtDlpManager {
       : 'Permanently deleting download and files...';
     this.sendLog(id, removeMsg);
     
-    // 1. Get destination if it exists
-    const dest = this.destinations.get(id);
     const task = this.tasks.get(id);
-    const parts = task ? task.parts : [];
-
-    // 2. Stop the process
-    this.cancel(id);
-
-    // 3. Delete files
-    const deleteFile = (f) => {
-      try {
-        if (f && fs.existsSync(f)) {
-          fs.unlinkSync(f);
-          const delMsg = this.language === 'fr' 
-            ? `Fichier supprimé : ${path.basename(f)}` 
-            : `File deleted: ${path.basename(f)}`;
-          this.sendLog(id, delMsg);
-        }
-      } catch (e) {
-        const errMsg = this.language === 'fr' 
-          ? `Erreur lors de la suppression : ${e.message}` 
-          : `Error during deletion: ${e.message}`;
-        this.sendLog(id, errMsg);
-      }
-    };
-
-    if (dest) {
-      deleteFile(dest);
-      deleteFile(dest + '.part');
-      deleteFile(dest + '.ytdl');
+    if (task) {
+      task.deleteRequested = true;
+      this.cancel(id);
+      return;
     }
 
-    // Delete relentless mode parts
-    if (parts && parts.length > 0) {
-      parts.forEach(p => deleteFile(p));
-    }
-
-    // 4. Cleanup maps
-    this.destinations.delete(id);
-    this.tasks.delete(id);
+    // Completed/history tasks have no process. Deleting them cannot affect queue state.
+    this._deleteTaskFiles(id, null);
   }
 }
 

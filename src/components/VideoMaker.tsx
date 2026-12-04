@@ -30,18 +30,10 @@ export default function VideoMaker({ t, defaultFolder }: VideoMakerProps) {
     setErr('');
 
     try {
-      // Build output path next to input or in defaultFolder
-      const pathModule = window.require ? window.require('path') : null;
-      let outputPath = '';
-      if (pathModule) {
-        const parsed = pathModule.parse(inputPath);
-        outputPath = pathModule.join(defaultFolder, `${parsed.name}_cut_${Date.now()}.mp4`);
-      } else {
-        // Fallback for simple string manip
-        const parts = inputPath.split(/[/\\]/);
-        const name = parts.pop() || 'video';
-        outputPath = `${defaultFolder}\\${name.split('.')[0]}_cut_${Date.now()}.mp4`;
-      }
+      const parts = inputPath.split(/[/\\]/);
+      const name = parts.pop() || 'video';
+      const baseFolder = defaultFolder || parts.join('\\');
+      const outputPath = `${baseFolder}\\${name.split('.')[0]}_cut_${Date.now()}.mp4`;
 
       const options = {
         input: inputPath,

@@ -7,10 +7,9 @@ interface Props {
   onClose: () => void;
   onSuccess: (status: string) => void;
   remainingDownloads?: number;
-  usedDownloads?: number;
 }
 
-export default function LicenseModal({ t, onClose, onSuccess, remainingDownloads = 10, usedDownloads = 0 }: Props) {
+export default function LicenseModal({ t, onClose, onSuccess, remainingDownloads = 10 }: Props) {
   const [key, setKey] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');

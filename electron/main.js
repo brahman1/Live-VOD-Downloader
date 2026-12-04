@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const crypto = require('crypto');
 const YtDlpManager = require('./yt-dlp-manager');
 
 class SimpleStore {
@@ -70,13 +71,17 @@ const LEMON_API = 'https://api.lemonsqueezy.com/v1/licenses/validate';
 const BUY_URL_PRO = 'https://livestreamsownloadmanager.lemonsqueezy.com/checkout/buy/67d072dd-18ac-456c-827f-0c1f9e7c7c17';
 const BUY_URL_ELITE = 'https://livestreamsownloadmanager.lemonsqueezy.com/checkout/buy/bfb97181-45cb-458f-b80a-9e050dd30a3a';
 
-const MASTER_KEYS = [
-  'ELITE-TEST-OVERRIDE-KEY-2026'
-];
+// Never ship a bypass key inside the packaged application. Development-only
+// overrides are injected by the local environment and are absent in releases.
+const MASTER_KEYS = (process.env.LIVEVOD_MASTER_KEYS || '')
+  .split(',')
+  .map(key => key.trim())
+  .filter(Boolean);
 
 let mainWindow;
 let currentLicenseStatus = 'FREE'; 
 let licenseDetails = null;
+let dlManager = null;
 
 async function validateLicense(key, isManualActivation = false) {
   if (!key || typeof key !== 'string') return { valid: false, status: 'FREE' };
@@ -110,6 +115,7 @@ async function validateLicense(key, isManualActivation = false) {
       } else if (variant.includes('pro')) {
         status = 'PRO';
       }
+      store.set('license_tier', status);
       return { valid: true, status, data };
     } else {
       store.delete('license_key');
@@ -121,7 +127,8 @@ async function validateLicense(key, isManualActivation = false) {
     const savedKey = store.get('license_key');
     const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
     if (savedKey && savedKey === cleanKey && lastValid && (Date.now() - lastValid) < SEVEN_DAYS) {
-      return { valid: true, status: 'PRO', offline: true };
+      const savedTier = store.get('license_tier', 'PRO');
+      return { valid: true, status: savedTier, offline: true };
     }
     store.delete('license_key');
     return { valid: false, status: 'FREE', error: 'Erreur réseau ou délai de grâce expiré.' };
@@ -198,7 +205,7 @@ ipcMain.handle('fetch-twitch-follows', async (event, cookieFilePath) => {
 
     // Method B: Regex fallback if tabs were normalized to spaces
     if (!authToken) {
-      const match = raw.match(/auth-token[\t\s]+([a-z0-9]+)/i);
+      const match = raw.match(/auth-token[\t\s]+([a-zA-Z0-9_\-]+)/i);
       if (match) authToken = match[1];
     }
 
@@ -449,8 +456,10 @@ app.whenReady().then(async () => {
         }
         return;
       }
-      quotaManager.increment();
-      const newUsed = quotaManager.getUsedCount();
+    }
+    const accepted = dlManager && dlManager.download(id, url, options);
+    if (accepted && currentLicenseStatus === 'FREE') {
+      const newUsed = quotaManager.increment();
       if (mainWindow) {
         mainWindow.webContents.send('quota-updated', {
           usedDownloads: newUsed,
@@ -458,11 +467,14 @@ app.whenReady().then(async () => {
         });
       }
     }
-    if (dlManager) dlManager.download(id, url, options);
   });
 
   ipcMain.on('cancel-download', (event, id) => {
     if (dlManager) dlManager.cancel(id);
+  });
+
+  ipcMain.on('stop-live', (event, id) => {
+    if (dlManager) dlManager.stopLive(id);
   });
 
   ipcMain.on('pause-download', (event, id) => {
@@ -491,14 +503,21 @@ app.whenReady().then(async () => {
         '--quiet'
       ]);
       let output = '';
+      let isResolved = false;
+      const finish = (res) => {
+        if (isResolved) return;
+        isResolved = true;
+        clearTimeout(timer);
+        resolve(res);
+      };
       proc.stdout.on('data', d => { output += d.toString(); });
       proc.on('close', () => {
         const isLive = output.trim() === 'True';
-        resolve(isLive);
+        finish(isLive);
       });
-      proc.on('error', () => resolve(false));
+      proc.on('error', () => finish(false));
       // Timeout after 30 seconds
-      setTimeout(() => { try { proc.kill(); } catch {} resolve(false); }, 30000);
+      const timer = setTimeout(() => { try { proc.kill(); } catch {} finish(false); }, 30000);
     });
   });
 
@@ -533,22 +552,81 @@ app.whenReady().then(async () => {
     return store.get('output_folder', '');
   });
 
+  // --- DVR & WATCHLIST SYSTEM ---
+  ipcMain.handle('get-watchlist', () => {
+    return store.get('watchlist', []);
+  });
+
+  ipcMain.on('add-to-watchlist', (event, item) => {
+    const list = store.get('watchlist', []);
+    if (!list.some(i => i.url === item.url)) {
+      list.push(item);
+      store.set('watchlist', list);
+    }
+  });
+
+  ipcMain.on('remove-from-watchlist', (event, url) => {
+    let list = store.get('watchlist', []);
+    list = list.filter(i => i.url !== url);
+    store.set('watchlist', list);
+  });
+
+  // Background Scheduler for DVR
+  setInterval(async () => {
+    const list = store.get('watchlist', []);
+    for (const item of list) {
+      // Don't check if already downloading
+      if (dlManager && dlManager.tasks && dlManager.tasks.has(item.id)) continue;
+      
+      try {
+        const ytDlpPath = dlManager.getYtDlpPath();
+        const { spawn } = require('child_process');
+        const proc = spawn(ytDlpPath, [
+          item.url,
+          '--simulate',
+          '--no-playlist',
+          '--print', 'is_live',
+          '--quiet'
+        ]);
+        
+        let output = '';
+        proc.stdout.on('data', d => { output += d.toString(); });
+        
+        proc.on('close', () => {
+          const isLive = output.trim() === 'True';
+          if (isLive) {
+            console.log(`[DVR] ${item.url} is LIVE! Auto-starting download...`);
+            // Start download with relentless mode automatically
+            const options = { ...item.options, isLive: true, relentlessMode: true };
+            if (dlManager) dlManager.download(item.id, item.url, options);
+          }
+        });
+        
+        setTimeout(() => { try { proc.kill(); } catch {} }, 30000);
+      } catch (e) {
+        console.error('[DVR] Error checking live status:', e);
+      }
+    }
+  }, 3 * 60 * 1000); // Check every 3 minutes
+
+
   ipcMain.on('save-output-folder', (event, folder) => {
     store.set('output_folder', folder);
   });
 
 const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
 
-  const os = require('os');
   const https = require('https');
-  const { spawn } = require('child_process');
 
   let updateFilePath = null;
 
   ipcMain.handle('start-app-update', async () => {
-    if (!latestAppUpdate || !latestAppUpdate.downloadUrl) {
+    if (!latestAppUpdate || !latestAppUpdate.downloadUrl || !latestAppUpdate.checksumUrl) {
+       if (mainWindow && !mainWindow.isDestroyed()) {
+         mainWindow.webContents.send('app-update-error', 'Mise à jour non vérifiable : somme SHA-256 absente.');
+       }
        require('electron').shell.openExternal(WEBSITE_URL);
-       return { success: true };
+       return { success: false };
     }
     
     if (!latestAppUpdate.isDirectDownload) {
@@ -557,6 +635,16 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
     }
 
     const downloadUrl = latestAppUpdate.downloadUrl;
+    let expectedChecksum;
+    try {
+      const checksumResponse = await fetch(latestAppUpdate.checksumUrl);
+      const checksumText = await checksumResponse.text();
+      expectedChecksum = (checksumText.match(/\b[a-fA-F0-9]{64}\b/) || [])[0]?.toLowerCase();
+      if (!checksumResponse.ok || !expectedChecksum) throw new Error('SHA-256 missing or invalid');
+    } catch (error) {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app-update-error', error.message);
+      return { success: false };
+    }
     const fileName = path.basename(new URL(downloadUrl).pathname) || 'update_file';
     updateFilePath = path.join(os.tmpdir(), fileName);
 
@@ -565,6 +653,7 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
     }
 
     const fileStream = fs.createWriteStream(updateFilePath);
+    const hash = crypto.createHash('sha256');
     
     const downloadFile = (url) => {
       https.get(url, (response) => {
@@ -584,6 +673,7 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
         let downloadedBytes = 0;
 
         response.on('data', (chunk) => {
+          hash.update(chunk);
           downloadedBytes += chunk.length;
           const percent = totalBytes ? (downloadedBytes / totalBytes) * 100 : 0;
           if (mainWindow && !mainWindow.isDestroyed()) {
@@ -597,6 +687,14 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
           fileStream.close();
         });
         fileStream.on('close', () => {
+          const actualChecksum = hash.digest('hex').toLowerCase();
+          if (actualChecksum !== expectedChecksum) {
+            fs.unlink(updateFilePath, () => {});
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('app-update-error', 'Échec de vérification SHA-256 de la mise à jour.');
+            }
+            return;
+          }
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send('app-update-progress', { percent: 100 });
             mainWindow.webContents.send('app-update-downloaded', { version: latestAppUpdate.version });
@@ -616,7 +714,9 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
 
   ipcMain.handle('open-external-url', async (_event, url) => {
     const target = url || WEBSITE_URL;
-    require('electron').shell.openExternal(target);
+    if (target.startsWith('http://') || target.startsWith('https://')) {
+      require('electron').shell.openExternal(target);
+    }
     return { success: true };
   });
 
@@ -625,7 +725,7 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
       const ext = path.extname(updateFilePath).toLowerCase();
       try {
         if (os.platform() === 'win32' && ext === '.exe') {
-          const child = spawn(updateFilePath, [], {
+          const child = spawn(`"${updateFilePath}"`, [], {
              detached: true,
              stdio: 'ignore',
              shell: true
@@ -655,10 +755,98 @@ const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
   });
 
   createWindow();
+
+  // --- LOCAL IDM BRIDGE SERVER ---
+  const http = require('http');
+  const MAX_BRIDGE_BODY_BYTES = 64 * 1024;
+  const isExtensionOrigin = (origin) => typeof origin === 'string' && origin.startsWith('chrome-extension://');
+  const server = http.createServer((req, res) => {
+    const origin = req.headers.origin;
+    if (!isExtensionOrigin(origin)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, error: 'Extension origin required' }));
+      return;
+    }
+
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(200);
+      res.end();
+      return;
+    }
+
+    if (req.method === 'POST' && req.url === '/intercept') {
+      const declaredLength = Number.parseInt(req.headers['content-length'] || '0', 10);
+      if (declaredLength > MAX_BRIDGE_BODY_BYTES) {
+        res.writeHead(413);
+        res.end();
+        return;
+      }
+      let body = '';
+      let bodySize = 0;
+      req.on('data', chunk => {
+        bodySize += chunk.length;
+        if (bodySize > MAX_BRIDGE_BODY_BYTES) {
+          req.destroy();
+          return;
+        }
+        body += chunk.toString();
+      });
+      req.on('end', () => {
+        try {
+          const data = JSON.parse(body);
+          const parsedUrl = new URL(data.url);
+          if (!['http:', 'https:'].includes(parsedUrl.protocol)) throw new Error('Invalid stream URL');
+          const mode = data.mode === 'direct' ? 'direct' : 'page';
+          const pageUrl = typeof data.pageUrl === 'string' ? new URL(data.pageUrl) : parsedUrl;
+          if (!['http:', 'https:'].includes(pageUrl.protocol)) throw new Error('Invalid page URL');
+          const headers = data.headers && typeof data.headers === 'object' ? data.headers : {};
+          const sanitized = {
+            url: parsedUrl.toString(),
+            pageUrl: pageUrl.toString(),
+            mode,
+            isLive: data.isLive === true,
+            cookies: typeof data.cookies === 'string' ? data.cookies.slice(0, 32768) : '',
+            headers: Object.fromEntries(
+              Object.entries(headers)
+                .filter(([key, value]) => ['referer', 'origin', 'user-agent'].includes(key.toLowerCase()) && typeof value === 'string')
+                .map(([key, value]) => [key, value.slice(0, 4096)])
+            )
+          };
+          console.log(`[Extension Bridge] Received ${mode} download request from browser extension.`);
+          if (mainWindow && !mainWindow.isDestroyed()) {
+             mainWindow.webContents.send('extension-intercept', sanitized);
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true }));
+        } catch (e) {
+          res.writeHead(400);
+          res.end(JSON.stringify({ success: false, error: 'Invalid JSON' }));
+        }
+      });
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+
+  server.listen(9090, '127.0.0.1', () => {
+    console.log('IDM Bridge Server running on http://127.0.0.1:9090');
+  });
+
   
   dlManager = new YtDlpManager(mainWindow, store, () => currentLicenseStatus);
   dlManager.checkForUpdates();
   setupAutoUpdater(mainWindow);
+
+  app.once('before-quit', () => {
+    if (dlManager) dlManager.shutdown();
+    server.close();
+  });
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -744,6 +932,9 @@ async function checkGitHubReleases(win, manual = false) {
           }
         }
 
+        const checksumAsset = bestAsset && data.assets.find(asset =>
+          asset.name.toLowerCase() === `${bestAsset.name}.sha256`.toLowerCase()
+        );
         const downloadUrl = bestAsset ? bestAsset.browser_download_url : WEBSITE_URL;
         sendLog(win, `Asset sélectionné: ${bestAsset ? bestAsset.name : 'Aucun asset compatible trouvé, fallback site web'}`);
         
@@ -751,7 +942,8 @@ async function checkGitHubReleases(win, manual = false) {
           version: latestVersion,
           releaseNotes: data.body || 'Une nouvelle mise à jour est disponible !',
           downloadUrl: downloadUrl,
-          isDirectDownload: bestAsset != null
+          checksumUrl: checksumAsset?.browser_download_url,
+          isDirectDownload: bestAsset != null && checksumAsset != null
         };
 
         if (win && !win.isDestroyed()) {

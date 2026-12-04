@@ -1,6 +1,9 @@
 const https = require('https');
 
-const token = "f4ixz0c7gj9dnche31elkn2lhr5vmk";
+const token = process.env.TWITCH_OAUTH_TOKEN;
+if (!token) {
+  throw new Error('Set TWITCH_OAUTH_TOKEN before running this diagnostic script.');
+}
 const data = JSON.stringify({
   query: `query {
     currentUser {

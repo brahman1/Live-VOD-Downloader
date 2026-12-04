@@ -5,6 +5,7 @@ import { Translator } from '../App';
 interface QueueManagerProps {
   tasks: DownloadTask[];
   onCancel: (id: string) => void;
+  onStopLive: (id: string) => void;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
   onRemove: (id: string) => void;
@@ -14,7 +15,7 @@ interface QueueManagerProps {
 const isVideoDownload = (task: DownloadTask) =>
   task.options.format === 'video_all' || task.options.format === 'video_only';
 
-export default function QueueManager({ tasks, onCancel, onPause, onResume, onRemove, t }: QueueManagerProps) {
+export default function QueueManager({ tasks, onCancel, onStopLive, onPause, onResume, onRemove, t }: QueueManagerProps) {
 
   const getHumanError = (errorMsg: string) => {
     if (errorMsg.includes('SUB_ONLY')) return { icon: <Lock/>, text: t('SUB_ONLY'), color: 'text-purple-400' };
@@ -23,6 +24,9 @@ export default function QueueManager({ tasks, onCancel, onPause, onResume, onRem
     if (errorMsg.includes('DISK_FULL')) return { icon: <HardDrive/>, text: t('DISK_FULL'), color: 'text-red-500' };
     if (errorMsg.includes('OFFLINE')) return { icon: <WifiOff/>, text: t('OFFLINE'), color: 'text-slate-400' };
     if (errorMsg.includes('FFMPEG_MISSING')) return { icon: <AlertCircle/>, text: t('FFMPEG_MISSING'), color: 'text-red-400' };
+    if (errorMsg.includes('LIVE_START_TIMEOUT')) return { icon: <WifiOff/>, text: 'Le live n’a envoyé aucun fragment après 60 secondes.', color: 'text-orange-500' };
+    if (errorMsg.includes('NEEDS_COOKIES')) return { icon: <ShieldAlert/>, text: t('ERR_NEEDS_COOKIES'), color: 'text-amber-500' };
+    if (errorMsg.includes('PLATFORM_BLOCKED')) return { icon: <Lock/>, text: t('ERR_PLATFORM_BLOCKED'), color: 'text-red-400' };
     if (errorMsg.includes('Annulé') || errorMsg.includes('CANCELED')) return { icon: <XCircle/>, text: t('CANCELED'), color: 'text-slate-400' };
     return { icon: <AlertCircle />, text: t('SYSTEM_ERROR'), color: 'text-red-400' };
   };
@@ -93,12 +97,12 @@ export default function QueueManager({ tasks, onCancel, onPause, onResume, onRem
                   )
                 )}
                 <button
-                  onClick={() => onCancel(task.id)}
+                  onClick={() => task.options.isLive ? onStopLive(task.id) : onCancel(task.id)}
                   className="flex items-center gap-1.5 py-1.5 px-3 bg-red-500/10 text-red-400 hover:bg-red-500/20 hover:text-red-300 rounded-lg transition-all duration-300 cursor-pointer group text-xs border border-transparent hover:border-red-500/30 shadow-sm hover:shadow-[0_5px_15px_rgba(239,68,68,0.4)] hover:-translate-y-0.5"
-                  title={t('CANCEL_BTN')}
+                  title={task.options.isLive ? 'Stop & save' : t('CANCEL_BTN')}
                 >
                   <XCircle className="w-3.5 h-3.5 group-hover:scale-110 transition-transform" />
-                  <span className="font-medium">{t('CANCEL_BTN')}</span>
+                  <span className="font-medium">{task.options.isLive ? 'Stop & save' : t('CANCEL_BTN')}</span>
                 </button>
               </>
             )}
@@ -156,7 +160,9 @@ export default function QueueManager({ tasks, onCancel, onPause, onResume, onRem
           {task.status === 'downloading' && (
             <div className="space-y-2">
               <div className="flex justify-between text-xs font-bold text-cyan-600">
-                <span className="animate-pulse">{t('RECORDING')}</span>
+                <span className="animate-pulse">
+                  {task.progress === 0 && /Connexion|Connecting|Flux détecté|Stream detected/.test(task.speed || '') ? task.speed : t('RECORDING')}
+                </span>
                 <span>{task.progress}%</span>
               </div>
               <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden border border-slate-200 shadow-inner">

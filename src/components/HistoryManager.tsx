@@ -1,5 +1,5 @@
 import { DownloadTask } from '../types';
-import { ShieldAlert, WifiOff, FileVideo, AlertTriangle, Lock, Trash2, FolderOpen, History, CheckCircle2, XOctagon } from 'lucide-react';
+import { ShieldAlert, WifiOff, AlertTriangle, Lock, Trash2, FolderOpen, History, CheckCircle2, XOctagon } from 'lucide-react';
 import { Translator } from '../App';
 
 interface HistoryManagerProps {

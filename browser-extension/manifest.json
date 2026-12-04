@@ -1,0 +1,24 @@
+﻿{
+  "manifest_version": 3,
+  "name": "Live & VOD IDM Interceptor",
+  "version": "2.1",
+  "description": "Bandeau de détection vidéo avec choix explicite du moteur et du flux.",
+  "permissions": [
+    "webRequest",
+    "cookies",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "css": ["content.css"]
+    }
+  ]
+}
