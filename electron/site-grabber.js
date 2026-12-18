@@ -1,6 +1,7 @@
 'use strict';
 
 const { classifyByUrl } = require('./url-router');
+const { USER_AGENTS } = require('./user-agents');
 
 const MAX_LINKS = 500;
 const MAX_PAGE_BYTES = 5 * 1024 * 1024;
@@ -63,7 +64,8 @@ async function fetchPage(url, { fetchFn, timeoutMs }) {
     const response = await fetchFn(url, {
       redirect: 'follow',
       signal: controller.signal,
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36' },
+      // A current browser version: an outdated one is a bot signal some sites answer with 403.
+      headers: { 'User-Agent': USER_AGENTS[0] },
     });
     const type = response.headers.get('content-type') || '';
     if (!response.ok || !/text\/html|application\/xhtml/i.test(type)) return null;
