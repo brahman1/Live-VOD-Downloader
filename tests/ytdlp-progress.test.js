@@ -26,3 +26,8 @@ test('--print keeps --progress, or yt-dlp goes quiet and tasks stay at 0%', () =
   const source = fs.readFileSync(path.join(__dirname, '..', 'electron', 'yt-dlp-manager.js'), 'utf8');
   assert.match(source, /'--print', 'after_move:filepath',[\s\S]{0,200}'--progress'/);
 });
+
+test('YouTube keeps yt-dlp\'s own player clients (forcing android leaves only images)', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'electron', 'yt-dlp-manager.js'), 'utf8');
+  assert.doesNotMatch(source, /'--extractor-args',\s*'youtube:player_client=/);
+});

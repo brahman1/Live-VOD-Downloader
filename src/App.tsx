@@ -704,7 +704,8 @@ export default function App() {
         onDownload={(data) => {
           const newId = generateId();
           const opts: DownloadOptions = {
-            format: data.isLive ? 'optimized' : 'video_only',
+            // Video with its sound (video_only would drop the audio track).
+            format: data.isLive ? 'optimized' : 'video_all',
             ghostMode: false,
             language,
             isLive: data.isLive,

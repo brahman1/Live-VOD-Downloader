@@ -615,9 +615,8 @@ class YtDlpManager {
       this.sendLog(id, 'En-têtes du flux direct appliqués.');
     }
 
-    if (targetUrl.includes('youtube') || targetUrl.includes('youtu.be')) {
-      args.push('--extractor-args', 'youtube:player_client=android');
-    }
+    // YouTube: no forced player client. yt-dlp picks the ones that still serve formats;
+    // forcing "android" now leaves only images ("Requested format is not available").
 
     if (options.useCookies) {
       if (options.cookieBrowser === 'file' && options.cookieFilePath) {
