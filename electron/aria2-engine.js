@@ -182,6 +182,9 @@ class Aria2Engine extends EventEmitter {
       '--continue=true',
       '--auto-file-renaming=true',
       '--allow-overwrite=false',
+      // A torrent (or checksummed file) already on disk is verified and completed instead of
+      // failing with "file exists, but a control file does not".
+      '--check-integrity=true',
       `--max-connection-per-server=${CONNECTIONS_PER_DOWNLOAD}`,
       `--split=${CONNECTIONS_PER_DOWNLOAD}`,
       '--min-split-size=1M',

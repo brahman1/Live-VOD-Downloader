@@ -42,9 +42,12 @@ class Aria2Tasks {
       const known = this.destinations.get(id);
       const dir = known ? path.dirname(known) : (options.outputFolder || app.getPath('downloads'));
       const out = known ? path.basename(known) : (options.fileName ? sanitizeFileName(options.fileName) : undefined);
-      const headers = [`User-Agent: ${USER_AGENTS[0]}`];
-      const referer = options.rawHeaders && Object.entries(options.rawHeaders)
-        .find(([name]) => name.toLowerCase() === 'referer');
+      // The browser's own user agent when the extension sent one, so the site sees the same client.
+      const header = (wanted) => options.rawHeaders && Object.entries(options.rawHeaders)
+        .find(([name, value]) => name.toLowerCase() === wanted && typeof value === 'string' && value.trim());
+      const browserAgent = header('user-agent');
+      const headers = [`User-Agent: ${browserAgent ? browserAgent[1].replace(/[\r\n]/g, '').trim() : USER_AGENTS[0]}`];
+      const referer = header('referer');
       if (referer && typeof referer[1] === 'string') headers.push(`Referer: ${referer[1].replace(/[\r\n]/g, '').trim()}`);
       // Cookies forwarded by the extension (user opt-in), for downloads behind a login.
       if (options.includeBrowserSession === true && typeof options.customCookies === 'string' && options.customCookies) {
