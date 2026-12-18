@@ -1184,12 +1184,11 @@ class YtDlpManager {
            this.sendToWindow('download-complete', { id });
       });
   }
-  remove(id) {
-    const removeMsg = this.language === 'fr' 
-      ? 'Suppression définitive du téléchargement et des fichiers...' 
-      : 'Permanently deleting download and files...';
-    this.sendLog(id, removeMsg);
-
+  /**
+   * Removes a download from the list. Unfinished downloads take their partial files with them;
+   * a finished download keeps its file unless deleteFiles is asked for explicitly.
+   */
+  remove(id, { deleteFiles = false } = {}) {
     // Forget the record first so the cancellation events below are not persisted.
     const record = this.taskStore ? this.taskStore.get(id) : null;
     if (this.taskStore) this.taskStore.remove(id);
@@ -1202,6 +1201,11 @@ class YtDlpManager {
     }
 
     // Completed/history tasks have no process. Deleting them cannot affect queue state.
+    if (record?.status === 'completed' && deleteFiles !== true) {
+      this.sendLog(id, this.language === 'fr' ? 'Retiré de l’historique ; le fichier est conservé.' : 'Removed from history; the file is kept.');
+      return;
+    }
+    this.sendLog(id, this.language === 'fr' ? 'Suppression du téléchargement et de ses fichiers...' : 'Deleting the download and its files...');
     // After a restart the destination is only known from the stored record.
     if (record?.destination && !this.destinations.has(id)) this.destinations.set(id, record.destination);
     this._deleteTaskFiles(id, null);

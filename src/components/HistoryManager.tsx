@@ -207,8 +207,8 @@ export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, 
             <button
                 onClick={() => onRemove(task.id)}
                 className="p-2 text-slate-400 hover:bg-red-50 hover:text-red-600 rounded-lg transition-all duration-300 group"
-                title={t('REMOVE_BTN')}
-                aria-label={t('REMOVE_BTN')}
+                title={t('HISTORY_REMOVE_KEEP_FILE')}
+                aria-label={t('HISTORY_REMOVE_KEEP_FILE')}
               >
                 <Trash2 className="w-4 h-4" />
             </button>

@@ -448,7 +448,8 @@
     "ACCOUNT_SIGN_OUT": "Sign out",
     "PREVIEW_ERR_SESSION_EXPIRED": "The site refused the login",
     "PREVIEW_HINT_SESSION_EXPIRED": "The cookies used are no longer valid (session expired or signed out). Sign in again in the browser, or use another one.",
-    "PREVIEW_HINT_ACCOUNT_EXPIRED": "The {site} session of the app has expired or was signed out. Sign in again."
+    "PREVIEW_HINT_ACCOUNT_EXPIRED": "The {site} session of the app has expired or was signed out. Sign in again.",
+    "HISTORY_REMOVE_KEEP_FILE": "Remove from history (the file is kept)"
   },
   "fr": {
     "URL_PLACEHOLDER": "Collez votre lien ici...",
@@ -899,6 +900,7 @@
     "ACCOUNT_SIGN_OUT": "Se déconnecter",
     "PREVIEW_ERR_SESSION_EXPIRED": "Le site a refusé la connexion",
     "PREVIEW_HINT_SESSION_EXPIRED": "Les cookies utilisés ne sont plus valides (session expirée ou déconnectée). Reconnectez-vous dans le navigateur, ou utilisez-en un autre.",
-    "PREVIEW_HINT_ACCOUNT_EXPIRED": "La session {site} de l'app a expiré ou a été déconnectée. Reconnectez-vous."
+    "PREVIEW_HINT_ACCOUNT_EXPIRED": "La session {site} de l'app a expiré ou a été déconnectée. Reconnectez-vous.",
+    "HISTORY_REMOVE_KEEP_FILE": "Retirer de l'historique (le fichier est conservé)"
   }
 }
