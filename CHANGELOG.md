@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.2
 
 ### New
 - **Pick the files of a torrent before it starts**: a torrent or magnet with several files opens a list (filter by name, "only videos / subtitles…", total size). Nothing is downloaded before you choose, and bits of the files left out are removed at the end.
@@ -15,7 +15,7 @@
 
 ---
 
-## Non publié (français)
+## 1.5.2 (français)
 
 ### Nouveau
 - **Choisir les fichiers d'un torrent avant qu'il démarre** : un torrent ou un magnet avec plusieurs fichiers ouvre une liste (filtre par nom, « seulement les vidéos / sous-titres… », taille totale). Rien n'est téléchargé avant votre choix, et les morceaux des fichiers écartés sont retirés à la fin.
