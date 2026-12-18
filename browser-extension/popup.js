@@ -27,6 +27,10 @@ function render(state) {
     $('captureDownloads').checked = state.settings.captureDownloads;
     $('sendCookies').checked = state.settings.sendCookies;
     $('minCaptureMB').value = state.settings.minCaptureMB;
+    $('videoButton').checked = state.settings.videoButton !== false;
+    const hidden = (state.settings.hiddenSites || []).length;
+    $('showSitesBtn').hidden = hidden === 0;
+    $('showSitesBtn').textContent = `Réafficher le bouton sur ${hidden} site${hidden > 1 ? 's' : ''} masqué${hidden > 1 ? 's' : ''}`;
   }
 }
 
@@ -54,11 +58,16 @@ async function saveSettings() {
       captureDownloads: $('captureDownloads').checked,
       sendCookies: $('sendCookies').checked,
       minCaptureMB: Number($('minCaptureMB').value),
+      videoButton: $('videoButton').checked,
     },
   });
   showError(result.success ? '' : result.error);
 }
-['captureDownloads', 'sendCookies', 'minCaptureMB'].forEach(id => $(id).addEventListener('change', saveSettings));
+['captureDownloads', 'sendCookies', 'minCaptureMB', 'videoButton'].forEach(id => $(id).addEventListener('change', saveSettings));
+$('showSitesBtn').addEventListener('click', async () => {
+  await send({ action: 'save_settings', settings: { hiddenSites: [] } });
+  refresh();
+});
 
 $('unpairBtn').addEventListener('click', async () => {
   await send({ action: 'unpair' });

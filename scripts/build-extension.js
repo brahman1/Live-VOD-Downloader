@@ -8,7 +8,7 @@ const path = require('path');
 
 const SRC = path.join(__dirname, '..', 'browser-extension');
 const OUT = path.join(__dirname, '..', 'dist-extension');
-const FILES = ['background.js', 'content.js', 'content.css', 'popup.html', 'popup.js'];
+const FILES = ['background.js', 'content.js', 'popup.html', 'popup.js'];
 const FIREFOX_ID = 'live-vod-downloader@livevault.app';
 
 function firefoxManifest(manifest) {

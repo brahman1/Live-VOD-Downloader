@@ -3,7 +3,7 @@
 // authenticated with a token obtained by pairing with a code shown in the app.
 
 const PORTS = [9090, 9091, 9092, 9093, 9094, 9095, 9096, 9097, 9098, 9099];
-const DEFAULT_SETTINGS = { captureDownloads: true, sendCookies: false, minCaptureMB: 10 };
+const DEFAULT_SETTINGS = { captureDownloads: true, sendCookies: false, minCaptureMB: 10, videoButton: true, hiddenSites: [] };
 // Browser downloads with these extensions go to the app (IDM-style capture).
 const CAPTURE_EXT = /\.(zip|rar|7z|gz|tgz|bz2|xz|zst|tar|cab|exe|msi|msix|dmg|pkg|deb|rpm|apk|appimage|iso|img|mp4|mkv|webm|avi|mov|wmv|flv|m4v|mp3|m4a|flac|wav|ogg|opus|aac|pdf|epub)$/i;
 
@@ -312,10 +312,23 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       const next = { ...settings };
       if (typeof request.settings?.captureDownloads === 'boolean') next.captureDownloads = request.settings.captureDownloads;
       if (typeof request.settings?.sendCookies === 'boolean') next.sendCookies = request.settings.sendCookies;
+      if (typeof request.settings?.videoButton === 'boolean') next.videoButton = request.settings.videoButton;
+      // Only clearing the list comes from the popup; sites are added one by one with hide_site.
+      if (Array.isArray(request.settings?.hiddenSites) && request.settings.hiddenSites.length === 0) next.hiddenSites = [];
       const mb = Number(request.settings?.minCaptureMB);
       if (Number.isFinite(mb) && mb >= 0 && mb <= 100_000) next.minCaptureMB = mb;
       await chrome.storage.local.set({ settings: next });
       return { settings: next };
+    })());
+  }
+  if (request.action === 'hide_site') {
+    return reply((async () => {
+      const hostname = String(request.hostname || '').toLowerCase();
+      if (!/^[a-z0-9.-]{1,253}$/.test(hostname)) throw new Error('Invalid site');
+      const { settings } = await getStored();
+      const hiddenSites = [...new Set([...(settings.hiddenSites || []), hostname])].slice(-500);
+      await chrome.storage.local.set({ settings: { ...settings, hiddenSites } });
+      return {};
     })());
   }
   if (request.action === 'unpair') return reply(chrome.storage.local.remove('token').then(() => ({})));

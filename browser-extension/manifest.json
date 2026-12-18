@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Live & VOD Downloader",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Envoie vidéos, lives et fichiers à Live & VOD Downloader : capture des téléchargements, menu clic droit, tout télécharger sur une page.",
   "permissions": [
     "webRequest",
@@ -23,9 +23,12 @@
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"],
-      "css": ["content.css"]
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ]
     }
   ]
 }
