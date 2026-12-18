@@ -201,18 +201,34 @@ function urlFileName(url) {
   try { return decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); } catch { return ''; }
 }
 
+/** CDNs put the real name in a signed URL's query: ...&response-content-disposition=attachment; filename=x.exe */
+function dispositionFileName(url) {
+  try {
+    for (const value of new URL(url).searchParams.values()) {
+      const match = /filename\*?=(?:UTF-8'')?"?([^";&]+)/i.exec(value);
+      if (match) return fileNameOf(decodeURIComponent(match[1].trim()));
+    }
+  } catch { /* not a URL */ }
+  return '';
+}
+
 chrome.downloads.onCreated.addListener(async (item) => {
   const { settings } = await getStored();
   if (!settings.captureDownloads) return;
-  const url = item.finalUrl || item.url;
+  // The link the page used: it does not expire, unlike the signed address many sites
+  // redirect to (GitHub, CDNs), and the app follows the redirect itself.
+  const url = /^(https?|ftp):/i.test(item.url) ? item.url : item.finalUrl || '';
   // blob:/data: downloads only exist inside the browser: leave them alone.
   if (!/^(https?|ftp):/i.test(url) || item.byExtensionId === chrome.runtime.id) return;
   if (item.state && item.state !== 'in_progress') return;
 
-  const fileName = fileNameOf(item.filename) || urlFileName(url);
+  // Chrome only knows the final file name later: look at every place it can show up.
+  const names = [fileNameOf(item.filename), urlFileName(item.url), urlFileName(item.finalUrl),
+    dispositionFileName(item.finalUrl), dispositionFileName(item.url)].filter(Boolean);
+  const fileName = names.find(name => CAPTURE_EXT.test(name)) || names[0] || '';
   const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize > 0 ? item.fileSize : null;
   const bigEnough = size !== null && size >= settings.minCaptureMB * 1024 * 1024;
-  if (!CAPTURE_EXT.test(fileName) && !CAPTURE_EXT.test(urlFileName(url)) && !bigEnough) return;
+  if (!CAPTURE_EXT.test(fileName) && !bigEnough) return;
 
   const cookies = settings.sendCookies ? await getCookies(url) : '';
   const sent = await sendLinks({
@@ -225,9 +241,12 @@ chrome.downloads.onCreated.addListener(async (item) => {
   // Only take the download away from the browser once the app has it.
   if (sent) {
     try {
-      await chrome.downloads.cancel(item.id);
+      const [current] = await chrome.downloads.search({ id: item.id });
+      // A small file may already be complete: the app downloads it, so no second copy.
+      if (current && current.state === 'complete') await chrome.downloads.removeFile(item.id);
+      else await chrome.downloads.cancel(item.id);
       await chrome.downloads.erase({ id: item.id });
-    } catch { /* already finished or removed */ }
+    } catch { /* already removed */ }
   }
 });
 
