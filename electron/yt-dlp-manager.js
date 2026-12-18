@@ -236,12 +236,15 @@ class YtDlpManager {
   async _finalizeLivePart(id, task, downloadsDir) {
     if (task.finalizationStarted) return;
     task.finalizationStarted = true;
-    const source = task.livePartPath;
-    if (!source || !fs.existsSync(source) || fs.statSync(source).size === 0) {
+    this._rememberLivePart(task);
+    const sources = this._liveParts(task);
+    if (!sources.length) {
       this.sendLog(id, 'Finalisation impossible : aucun fragment de live exploitable.');
       this._finishTask(id, 'failed', 'LIVE_EMPTY');
       return;
     }
+    // Only the last part can still be written to; earlier ones ended with their attempt.
+    const source = sources[sources.length - 1];
 
     const stable = await this._waitForStableFile(source);
     if (!stable) {
@@ -250,12 +253,26 @@ class YtDlpManager {
       return;
     }
 
-    const sourceWithoutPart = source.replace(/\.part$/i, '');
+    const sourceWithoutPart = sources[0].replace(/\.part$/i, '');
     const parsedDestination = path.parse(sourceWithoutPart);
     const destination = path.join(
       parsedDestination.dir,
       `${parsedDestination.name}_stopped-${Date.now()}${parsedDestination.ext || '.mp4'}`
     );
+    if (sources.length > 1) {
+      this.sendToWindow('download-progress', { id, percent: 100, speed: 'Finalisation...', eta: 'Assemblage', size: '' });
+      const joined = await this._joinLiveParts(id, sources, destination);
+      if (!joined) {
+        this._finishTask(id, 'failed', 'LIVE_FINALIZE_FAILED');
+        return;
+      }
+      this.destinations.set(id, destination);
+      this.sendToWindow('download-destination', { id, dest: destination });
+      this.sendLog(id, `Live finalisé (${sources.length} morceaux assemblés) : ${destination}`);
+      this._finishTask(id, 'completed');
+      return;
+    }
+
     const ffmpegBin = this.getFfmpegBin();
     this.sendLog(id, 'Arrêt du live : remuxage du fichier partiel vers MP4...');
     this.sendToWindow('download-progress', { id, percent: 100, speed: 'Finalisation...', eta: 'Validation MP4', size: this._formatFileSize(fs.statSync(source).size) });
@@ -886,6 +903,8 @@ class YtDlpManager {
           if (options.isLive && options.relentlessMode && (task.retryCount || 0) < 5) {
             task.retryCount = (task.retryCount || 0) + 1;
             task.state = 'retrying';
+            // The next attempt writes a new file: keep this one to join them at the end.
+            this._rememberLivePart(task);
             this.sendLog(id, `Live interrompu ; nouvelle tentative ${task.retryCount}/5 dans 5 secondes.`);
             task.retryTimer = setTimeout(() => {
               const currentTask = this.tasks.get(id);
@@ -910,6 +929,16 @@ class YtDlpManager {
           this.sendLog(id, 'La sortie ne passe pas la vérification FFprobe ; le fichier partiel est conservé pour reprise.');
           this._finishTask(id, 'failed', 'INVALID_MEDIA_OUTPUT');
           return;
+        }
+        // The live ended normally after one or more drops: one file, not several.
+        const earlier = options.isLive ? this._liveParts(task).filter(part => part !== finalDest) : [];
+        if (earlier.length) {
+          const parsed = path.parse(finalDest);
+          const joinedDest = path.join(parsed.dir, `${parsed.name}_full${parsed.ext || '.mp4'}`);
+          if (await this._joinLiveParts(id, [...earlier, finalDest], joinedDest)) {
+            this.destinations.set(id, joinedDest);
+            this.sendToWindow('download-destination', { id, dest: joinedDest });
+          }
         }
         this._finishTask(id, 'completed');
       });
@@ -1115,75 +1144,73 @@ class YtDlpManager {
 
 
 
-  _mergeParts(id, parts, options) {
-      if (parts.length === 1) {
-          this.sendLog(id, `Mode Acharné: Assemblage ignoré (un seul morceau capturé).`);
-          this.sendToWindow('download-complete', { id });
-          return;
-      }
+  /** Remembers the file of the current live attempt, before a new attempt starts another. */
+  _rememberLivePart(task) {
+    const part = task.livePartPath;
+    if (!task.parts) task.parts = [];
+    if (part && !task.parts.includes(part)) task.parts.push(part);
+  }
 
-      this.sendLog(id, `Mode Acharné: Assemblage de ${parts.length} morceaux en cours...`);
-      this.sendToWindow('download-progress', {
-           id, percent: 100, speed: 'Assemblage...', eta: 'Finalisation', size: ''
-      });
+  /** The recorded parts of a live that still exist and hold data, oldest first. */
+  _liveParts(task) {
+    const parts = [...(task.parts || []), task.livePartPath].filter(Boolean);
+    return [...new Set(parts)].filter((part) => {
+      try { return fs.statSync(part).size > 0; } catch (_) { return false; }
+    });
+  }
 
-      const downloadsDir = options.outputFolder || app.getPath('downloads');
-      const concatFile = path.join(this.tempDir, `concat_${id}.txt`);
-      
-      // Get base extension from first part
-      const ext = path.extname(parts[0]);
-      // Construct final filename: "My Video [ID].mp4"
-      // Wait, we can strip the -[epoch] part.
-      // Example part: "Title [150818]-170422.mp4"
-      const basename = path.basename(parts[0]);
-      const baseMatch = basename.match(/(.*(?:\[[a-zA-Z0-9_-]+\]|_[0-9]+))-[0-9]+\.[a-zA-Z0-9]+$/);
-      let finalName = `live_merged_${id}${ext}`;
-      if (baseMatch) {
-          finalName = `${baseMatch[1]}${ext}`;
-      }
-      const finalDest = path.join(downloadsDir, finalName);
-
-      const fileList = parts.map(p => `file '${p.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n');
-      fs.writeFileSync(concatFile, fileList);
-
-      const ffmpegBin = this.getFfmpegBin();
-      
-      if (os.platform() !== 'win32') {
-        try { fs.chmodSync(ffmpegBin, '755'); } catch(e) {}
-      }
-      
-      const args = ['-f', 'concat', '-safe', '0', '-i', concatFile, '-c', 'copy', finalDest, '-y'];
-
+  _runFfmpeg(id, args) {
+    return new Promise((resolve) => {
       let proc;
       try {
-          proc = spawn(ffmpegBin, args);
-      } catch (e) {
-          this.sendLog(id, `Erreur Spawn FFmpeg: ${e.message}`);
-          return;
+        proc = spawn(this.getFfmpegBin(), args, { windowsHide: true });
+      } catch (error) {
+        this.sendLog(id, `FFmpeg impossible : ${error.message}`);
+        resolve(false);
+        return;
       }
-
-      proc.stderr.on('data', (d) => {
-          console.log(`[FFMPEG_MERGE] ${d.toString().trim()}`);
-      });
-
-      proc.on('error', (err) => {
-          this.sendLog(id, `CRASH FFmpeg: ${err.message}`);
-      });
-      
+      this.processes.set(id, proc);
+      proc.on('error', (error) => { this.sendLog(id, `Erreur FFmpeg : ${error.message}`); });
       proc.on('close', (code) => {
-           try { fs.unlinkSync(concatFile); } catch(e){}
-           if (code === 0) {
-               this.sendLog(id, `Assemblage réussi ! Nettoyage des morceaux...`);
-               for (const part of parts) {
-                   try { fs.unlinkSync(part); } catch (e) {}
-               }
-               this.sendToWindow('download-destination', { id, dest: finalDest });
-           } else {
-               this.sendLog(id, `Erreur lors de l'assemblage (Code ${code}). Les morceaux originaux sont conservés.`);
-           }
-           this.sendToWindow('download-complete', { id });
+        if (this.processes.get(id) === proc) this.processes.delete(id);
+        resolve(code === 0);
       });
+    });
   }
+
+  /**
+   * Joins the parts of a live interrupted by drops into one MP4. Each part is remuxed
+   * first (a live .part is often MPEG-TS), then they are concatenated without
+   * re-encoding. The parts are deleted only once the joined file passes FFprobe.
+   */
+  async _joinLiveParts(id, sources, destination) {
+    this.sendLog(id, `Assemblage de ${sources.length} morceaux du live...`);
+    const segments = [];
+    const cleanup = () => { for (const segment of segments) { try { fs.unlinkSync(segment); } catch (_) {} } };
+    for (const [index, source] of sources.entries()) {
+      const segment = `${source.replace(/\.part$/i, '')}.join${index}.mp4`;
+      segments.push(segment);
+      if (!await this._runFfmpeg(id, ['-y', '-i', source, '-c', 'copy', segment])) {
+        this.sendLog(id, `Morceau ${index + 1} illisible ; les fichiers d'origine sont conservés.`);
+        cleanup();
+        return false;
+      }
+    }
+    fs.mkdirSync(this.tempDir, { recursive: true });
+    const list = path.join(this.tempDir, `concat_${id}.txt`);
+    fs.writeFileSync(list, segments.map(file => `file '${file.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
+    const ok = await this._runFfmpeg(id, ['-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', destination]);
+    try { fs.unlinkSync(list); } catch (_) {}
+    cleanup();
+    if (!ok || !await this._validateMediaFile(destination)) {
+      try { fs.unlinkSync(destination); } catch (_) {}
+      this.sendLog(id, "L'assemblage a échoué ; les morceaux d'origine sont conservés.");
+      return false;
+    }
+    for (const source of sources) { try { fs.unlinkSync(source); } catch (_) {} }
+    return true;
+  }
+
   /**
    * Removes a download from the list. Unfinished downloads take their partial files with them;
    * a finished download keeps its file unless deleteFiles is asked for explicitly.

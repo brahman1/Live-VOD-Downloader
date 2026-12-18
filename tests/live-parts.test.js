@@ -1,0 +1,84 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const ffmpeg = require('ffmpeg-static');
+const ffprobe = require('ffprobe-static').path;
+const Manager = require('../electron/yt-dlp-manager');
+
+const proto = (Manager.YtDlpManager || Manager).prototype;
+
+function fakeManager(dir) {
+  const logs = [];
+  return {
+    logs,
+    tempDir: path.join(dir, 'tmp'),
+    processes: new Map(),
+    sendLog: (_id, message) => logs.push(message),
+    getFfmpegBin: () => ffmpeg,
+    getFfprobeBin: () => ffprobe,
+    _runFfmpeg: proto._runFfmpeg,
+    _validateMediaFile: proto._validateMediaFile,
+    _joinLiveParts: proto._joinLiveParts,
+    _liveParts: proto._liveParts,
+    _rememberLivePart: proto._rememberLivePart,
+  };
+}
+
+/** A few seconds of MPEG-TS, like a live .part written by yt-dlp. */
+function tsPart(file, seconds, frequency) {
+  const result = spawnSync(ffmpeg, ['-y', '-f', 'lavfi', '-i', `testsrc=size=160x120:rate=25:duration=${seconds}`,
+    '-f', 'lavfi', '-i', `sine=frequency=${frequency}:duration=${seconds}`, '-c:v', 'libx264', '-preset', 'ultrafast',
+    '-c:a', 'aac', '-f', 'mpegts', file], { windowsHide: true });
+  assert.equal(result.status, 0, String(result.stderr).slice(-300));
+}
+
+function duration(file) {
+  return Number(spawnSync(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { encoding: 'utf8' }).stdout);
+}
+
+test('the parts of a live cut by drops are kept, then joined into one file', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-parts-'));
+  try {
+    const first = path.join(dir, 'channel_20261218-100.mp4.part');
+    const second = path.join(dir, 'channel_20261218-200.mp4.part');
+    tsPart(first, 3, 440);
+    tsPart(second, 4, 880);
+
+    const manager = fakeManager(dir);
+    const task = { livePartPath: first };
+    manager._rememberLivePart(task); // drop: the next attempt writes another file
+    task.livePartPath = second;
+    manager._rememberLivePart(task);
+    assert.deepEqual(manager._liveParts(task), [first, second]);
+
+    const destination = path.join(dir, 'channel_stopped.mp4');
+    assert.equal(await manager._joinLiveParts('t', manager._liveParts(task), destination), true, manager.logs.join('\n'));
+    assert.ok(Math.abs(duration(destination) - 7) < 0.6, `joined duration ${duration(destination)}`);
+    assert.equal(fs.existsSync(first) || fs.existsSync(second), false, 'parts removed once joined');
+    assert.deepEqual(fs.readdirSync(dir).filter(f => f.includes('.join')), [], 'no temporary segment left');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a part that cannot be read keeps every original file', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-parts-'));
+  try {
+    const good = path.join(dir, 'a.mp4.part');
+    const broken = path.join(dir, 'b.mp4.part');
+    tsPart(good, 2, 440);
+    fs.writeFileSync(broken, 'not a video');
+    const manager = fakeManager(dir);
+    const destination = path.join(dir, 'out.mp4');
+    assert.equal(await manager._joinLiveParts('t', [good, broken], destination), false);
+    assert.equal(fs.existsSync(good) && fs.existsSync(broken), true);
+    assert.equal(fs.existsSync(destination), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
