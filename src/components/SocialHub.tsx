@@ -146,17 +146,21 @@ export default function SocialHub({ onStartDownload, t }: SocialHubProps) {
           enabled: false, // Imported channels start disabled so user can pick which ones to sit!
         }));
 
+      // Twitch only lets apps read the first 100 follows: say so instead of a silent cut.
+      const limited = result.total > result.channels.length
+        ? ` ${t('IMPORT_TWITCH_LIMITED').replace('{n}', String(result.channels.length)).replace('{total}', String(result.total))}`
+        : '';
       if (newChannels.length === 0) {
-        setImportResult({ success: true, message: t('IMPORT_TWITCH_ALL_EXIST').replace('{total}', String(result.total)) });
+        setImportResult({ success: true, message: t('IMPORT_TWITCH_ALL_EXIST').replace('{total}', String(result.channels.length)) + limited });
       } else {
         setChannels(prev => [...prev, ...newChannels]);
-        setImportResult({ success: true, message: t('IMPORT_TWITCH_SUCCESS').replace('{count}', String(newChannels.length)).replace('{total}', String(result.total)) });
+        setImportResult({ success: true, message: t('IMPORT_TWITCH_SUCCESS').replace('{count}', String(newChannels.length)).replace('{total}', String(result.total)) + limited });
         // Check newly added channels to detect who is live without auto-downloading disabled channels
         setTimeout(() => {
           newChannels.forEach(ch => checkChannel(ch));
         }, 500);
       }
-      setTimeout(() => setImportResult(null), 6000);
+      setTimeout(() => setImportResult(null), limited ? 12000 : 6000);
     } catch (err: any) {
       setImportResult({ success: false, message: t('IMPORT_TWITCH_ERROR').replace('{error}', err.message || 'Unknown') });
       setTimeout(() => setImportResult(null), 6000);

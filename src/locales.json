@@ -468,7 +468,8 @@
     "TORRENT_ERR_NO_FILE_SELECTED": "Pick at least one file.",
     "TORRENT_ERR_NO_CHOICE_PENDING": "This download no longer waits for a choice.",
     "TORRENT_ERR_ARIA2": "The torrent engine refused the choice. Try again.",
-    "TORRENT_ERR_UNKNOWN": "The choice could not be applied."
+    "TORRENT_ERR_UNKNOWN": "The choice could not be applied.",
+    "IMPORT_TWITCH_LIMITED": "Twitch only lets apps read your first {n} follows ({total} in all): add the others by hand."
   },
   "fr": {
     "URL_PLACEHOLDER": "Collez votre lien ici...",
@@ -939,6 +940,7 @@
     "TORRENT_ERR_NO_FILE_SELECTED": "Choisissez au moins un fichier.",
     "TORRENT_ERR_NO_CHOICE_PENDING": "Ce téléchargement n'attend plus de choix.",
     "TORRENT_ERR_ARIA2": "Le moteur torrent a refusé le choix. Réessayez.",
-    "TORRENT_ERR_UNKNOWN": "Le choix n'a pas pu être appliqué."
+    "TORRENT_ERR_UNKNOWN": "Le choix n'a pas pu être appliqué.",
+    "IMPORT_TWITCH_LIMITED": "Twitch ne laisse les applications lire que vos {n} premiers suivis ({total} au total) : ajoutez les autres à la main."
   }
 }

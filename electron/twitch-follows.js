@@ -9,6 +9,7 @@ const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
 const FOLLOWS_QUERY = (withStream) => `query ${withStream ? 'FollowingLive_User' : 'FollowedChannels'} {
   currentUser {
     follows(first: 100) {
+      totalCount
       edges {
         node {
           id
@@ -31,6 +32,15 @@ function readAuthToken(raw) {
   }
   const match = String(raw).match(/auth-token[\t ]+([a-zA-Z0-9_-]+)/i);
   return match ? match[1] : '';
+}
+
+/** How many channels the account follows in all (Twitch serves only the first 100). */
+function totalFromResponses(responses) {
+  let total = 0;
+  for (const response of Array.isArray(responses) ? responses : []) {
+    total = Math.max(total, Number(response?.data?.currentUser?.follows?.totalCount) || 0);
+  }
+  return total;
 }
 
 /** Merges the GQL batch answers into one channel list (live flag when known). */
@@ -70,12 +80,14 @@ async function fetchTwitchFollows(cookieFilePath, { fetchFn = globalThis.fetch }
         { operationName: 'FollowedChannels', query: FOLLOWS_QUERY(false) },
       ]),
     });
-    const channels = channelsFromResponses(await res.json());
+    const responses = await res.json();
+    const channels = channelsFromResponses(responses);
     if (channels.length === 0) return { success: false, errorCode: 'TOKEN_EXPIRED', error: 'Token expired or invalid' };
-    return { success: true, channels, total: channels.length };
+    // Past 100, Twitch asks for an integrity token only its own site can produce: say how many were left out.
+    return { success: true, channels, total: Math.max(totalFromResponses(responses), channels.length) };
   } catch (error) {
     return { success: false, error: `Error: ${error.message || error}` };
   }
 }
 
-module.exports = { fetchTwitchFollows, readAuthToken, channelsFromResponses };
+module.exports = { fetchTwitchFollows, readAuthToken, channelsFromResponses, totalFromResponses };
