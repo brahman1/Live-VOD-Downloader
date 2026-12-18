@@ -5,6 +5,10 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { USER_AGENTS } = require('./user-agents');
+const { classifyYtDlpError } = require('./ytdlp-errors');
+
+// Browsers yt-dlp can read cookies from; anything else from the interface is ignored.
+const PREVIEW_COOKIE_BROWSERS = ['chrome', 'firefox', 'edge', 'brave', 'opera', 'vivaldi', 'chromium', 'safari'];
 
 /**
  * YtDlpManager methods that inspect or edit media without queueing a download:
@@ -30,11 +34,14 @@ class MediaTools {
               args.push('--user-agent', USER_AGENTS[0]);
           }
           
+          let usedCookies = false;
           if (options.useCookies) {
-              if (options.cookieBrowser === 'file' && options.cookieFilePath) {
+              if (options.cookieBrowser === 'file' && typeof options.cookieFilePath === 'string' && options.cookieFilePath) {
                   args.push('--cookies', options.cookieFilePath);
-              } else if (options.cookieBrowser && options.cookieBrowser !== 'none') {
+                  usedCookies = true;
+              } else if (PREVIEW_COOKIE_BROWSERS.includes(options.cookieBrowser)) {
                   args.push('--cookies-from-browser', options.cookieBrowser);
+                  usedCookies = true;
               }
           }
 
@@ -45,7 +52,7 @@ class MediaTools {
           proc.stdout.on('data', d => { output += d.toString(); });
           proc.stderr.on('data', d => { errOutput += d.toString(); });
           
-          const timer = setTimeout(() => { try { proc.kill(); } catch{} resolve({success:false, error:'Timeout'}); }, 25000);
+          const timer = setTimeout(() => { try { proc.kill(); } catch{} resolve({ success: false, errorCode: 'TIMEOUT', error: '' }); }, 25000);
 
           proc.on('close', async (code) => {
               clearTimeout(timer);
@@ -84,12 +91,10 @@ class MediaTools {
                       }
                   }
                } else {
-                   if (errOutput.includes('not currently live') || errOutput.includes('offline') || errOutput.includes('not found')) {
-                      resolve({ success: false, error: 'OFFLINE: ' + errOutput.trim() });
-                  } else {
-                      // Dump everything to UI for debugging
-                      resolve({ success: false, error: 'DEBUG LOG: ' + errOutput.trim() });
-                  }
+                  // A short code the interface explains, plus yt-dlp's own line for "details".
+                  const { code, detail } = classifyYtDlpError(errOutput);
+                  this.sendLog(null, `Preview failed (${code}): ${detail}`);
+                  resolve({ success: false, errorCode: code, error: detail, usedCookies });
               }
           });
 

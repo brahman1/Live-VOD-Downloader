@@ -29,7 +29,25 @@ interface VideoMetadata {
   duration?: string;
   extractor?: string;
   error?: string;
+  errorCode?: string;
+  usedCookies?: boolean;
 }
+
+/** Why the link check failed: a code from electron/ytdlp-errors.js and yt-dlp's own line. */
+interface CheckFailure {
+  code: string;
+  detail: string;
+  usedCookies: boolean;
+}
+
+// Errors a browser session can solve: the error box then offers to retry with cookies.
+const COOKIE_FIXABLE = ['NEEDS_LOGIN', 'BOT_CHECK', 'COOKIES_UNREADABLE'];
+const RETRY_BROWSERS: { id: string; label: string }[] = [
+  { id: 'firefox', label: 'Firefox' },
+  { id: 'chrome', label: 'Chrome' },
+  { id: 'edge', label: 'Edge' },
+  { id: 'brave', label: 'Brave' },
+];
 
 export default function Dashboard({ onStartDownload, t, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', remainingDownloads = 10, onOpenLicense, incomingUrl, onGrabbedLinks }: DashboardProps) {
   const [url, setUrl] = useState('');
@@ -50,7 +68,7 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
   const [relentlessMode, setRelentlessMode] = useState(false);
   const autoCut = false;
   const [isChecking, setIsChecking] = useState(false);
-  const [checkError, setCheckError] = useState<string>('');
+  const [checkError, setCheckError] = useState<CheckFailure | null>(null);
 
   useEffect(() => {
     if (licenseStatus === 'FREE' && resolution === '1080') {
@@ -72,6 +90,20 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
     if (file) setCookieFilePath(file);
   };
 
+  // From the error box: keep the chosen cookies for the download and check the link again.
+  const retryWithCookies = async (browser: string) => {
+    if (browser === 'file') {
+      const file = await window.electronAPI?.selectCookieFile();
+      if (!file) return;
+      setCookieBrowser('file');
+      setCookieFilePath(file);
+      handleURLComplete(url, { browser: 'file', filePath: file });
+      return;
+    }
+    setCookieBrowser(browser);
+    handleURLComplete(url, { browser });
+  };
+
   const handleSelectOutputFolder = async () => {
     if (window.electronAPI?.selectFolder) {
       const folder = await window.electronAPI.selectFolder();
@@ -82,10 +114,14 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
     }
   };
 
-  const handleURLComplete = async (targetUrl: string) => {
+  // cookies: retry with a browser (or cookies.txt) chosen from the error box, before state updates land.
+  const handleURLComplete = async (targetUrl: string, cookies?: { browser: string; filePath?: string }) => {
     if (!targetUrl || !window.electronAPI?.getVideoInfo) return;
+    const browser = cookies ? cookies.browser : cookieBrowser;
+    const filePath = cookies ? (cookies.filePath || '') : cookieFilePath;
+    const withCookies = browser !== 'none' && (browser !== 'file' || Boolean(filePath));
     setIsChecking(true);
-    setCheckError('');
+    setCheckError(null);
     setMetadata(null);
     setFileProbe(null);
     setRelentlessMode(false); // Reset entre chaque nouveau lien
@@ -98,8 +134,8 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
         setIsChecking(false);
         return;
       }
-      const data = await window.electronAPI.getVideoInfo(targetUrl, {
-          useCookies, cookieBrowser, cookieFilePath
+      const data: VideoMetadata = await window.electronAPI.getVideoInfo(targetUrl, {
+          useCookies: withCookies, cookieBrowser: browser, cookieFilePath: filePath
       });
       if (data.success) {
          setMetadata(data);
@@ -115,10 +151,10 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
             setFormat('optimized');
          }
       } else {
-         setCheckError(data.error || t('ERR_READ_LINK'));
+         setCheckError({ code: data.errorCode || 'UNKNOWN', detail: data.error || '', usedCookies: Boolean(data.usedCookies) });
       }
     } catch(e: any) {
-      setCheckError(e.message);
+      setCheckError({ code: 'UNKNOWN', detail: e?.message || '', usedCookies: withCookies });
     }
     setIsChecking(false);
   };
@@ -135,7 +171,7 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
      setUrl(value);
      setMetadata(null);
      setFileProbe(null);
-     setCheckError('');
+     setCheckError(null);
      setRelentlessMode(false); // Reset quand l'utilisateur change le lien
   };
 
@@ -272,8 +308,45 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
             )}
 
             {checkError && (
-              <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm font-bold">
-                 🚨 {t(checkError) || checkError}
+              <div role="alert" className="p-4 bg-red-50 border border-red-200 text-red-800 rounded-xl text-sm space-y-3">
+                <div>
+                  <p className="font-bold">{t(`PREVIEW_ERR_${checkError.code}`)}</p>
+                  <p className="text-red-700 mt-1">
+                    {checkError.code === 'NEEDS_LOGIN' && checkError.usedCookies
+                      ? t('PREVIEW_HINT_LOGIN_WITH_COOKIES')
+                      : t(`PREVIEW_HINT_${checkError.code}`)}
+                  </p>
+                </div>
+                {COOKIE_FIXABLE.includes(checkError.code) && url && (
+                  <div>
+                    <p className="text-xs font-bold text-red-900 mb-2">{t('PREVIEW_RETRY_WITH_COOKIES')}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {RETRY_BROWSERS.map(browser => (
+                        <button
+                          key={browser.id}
+                          onClick={() => retryWithCookies(browser.id)}
+                          disabled={isChecking}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors disabled:opacity-50 ${cookieBrowser === browser.id ? 'bg-red-700 text-white border-red-700' : 'bg-white text-red-800 border-red-200 hover:bg-red-100'}`}
+                        >
+                          {browser.label}
+                        </button>
+                      ))}
+                      <button
+                        onClick={() => retryWithCookies('file')}
+                        disabled={isChecking}
+                        className="px-3 py-1.5 rounded-lg text-xs font-bold border bg-white text-red-800 border-red-200 hover:bg-red-100 disabled:opacity-50"
+                      >
+                        {t('PREVIEW_COOKIES_FILE')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {checkError.detail && (
+                  <details className="text-xs text-red-700/80">
+                    <summary className="cursor-pointer font-semibold">{t('PREVIEW_DETAILS')}</summary>
+                    <p className="mt-1 break-words font-mono">{checkError.detail}</p>
+                  </details>
+                )}
               </div>
             )}
 
@@ -513,21 +586,23 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
                         </label>
 
                         <div className="pt-2 border-t border-purple-100">
-                          <label className="text-xs font-bold text-purple-900 block mb-1">Cookies (optionnel)</label>
+                          <label className="text-xs font-bold text-purple-900 block mb-1">{t('COOKIES_OPTIONAL')}</label>
                           <div className="flex gap-2">
                             <select
                               value={cookieBrowser}
                               onChange={event => setCookieBrowser(event.target.value)}
                               className="flex-1 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-700"
                             >
-                              <option value="none">Sans cookies</option>
-                              <option value="chrome">Chrome</option>
+                              <option value="none">{t('COOKIES_NONE')}</option>
                               <option value="firefox">Firefox</option>
+                              <option value="chrome">Chrome</option>
+                              <option value="edge">Edge</option>
+                              <option value="brave">Brave</option>
                               <option value="file">cookies.txt</option>
                             </select>
                             {cookieBrowser === 'file' && (
                               <button onClick={handleSelectCookieFile} className="px-2 py-1.5 text-xs font-bold bg-white border border-slate-200 rounded-lg text-slate-700">
-                                {cookieFilePath ? 'Changer' : 'Choisir'}
+                                {cookieFilePath ? t('COOKIES_FILE_CHANGE') : t('COOKIES_FILE_CHOOSE')}
                               </button>
                             )}
                           </div>
