@@ -329,7 +329,8 @@ class YtDlpManager {
     if (speedMatch) speed = speedMatch[1];
     const etaMatch = output.match(/ETA\s+([^\s]+)/);
     if (etaMatch) eta = etaMatch[1];
-    const sizeOfMatch = output.match(/of\s+[~]?([^\s]+)/);
+    // "of  614.43KiB", or "of ~   1.21GiB" (estimate) for fragmented streams.
+    const sizeOfMatch = output.match(/of\s+~?\s*([^\s]+)/);
     if (sizeOfMatch) totalSize = sizeOfMatch[1];
     else {
       const downloadedMatch = output.match(/\[download\]\s+([^\s]+)/);
@@ -568,6 +569,8 @@ class YtDlpManager {
       '--no-playlist',
       '--restrict-filenames',
       '--print', 'after_move:filepath',
+      // --print implies --quiet: without this, yt-dlp prints no progress and the task stays at 0%.
+      '--progress',
       // Multithreading natif (IDM-like)
       ...(targetUrl.includes('youtube') || targetUrl.includes('youtu.be') || options.isLive ? [] : ['--concurrent-fragments', '16']),
       '-o', options.relentlessMode ? `%(uploader,channel,title).40s_%(upload_date,epoch)s-%(epoch)s.%(ext)s` : `%(uploader,channel,title).40s_%(upload_date,epoch)s.%(ext)s`
