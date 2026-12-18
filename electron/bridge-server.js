@@ -174,7 +174,8 @@ class BridgeServer {
     if (req.method === 'OPTIONS') return send(204);
 
     const path = (req.url || '').split('?')[0];
-    if (req.method === 'GET' && path === '/ping') {
+    // Chrome sends no Origin header on an extension's GET, so the extension pings with POST.
+    if ((req.method === 'GET' || req.method === 'POST') && path === '/ping') {
       return send(200, { app: APP_ID, version: this.version, paired: this._authorized(req) });
     }
     if (req.method !== 'POST' || !['/pair', '/intercept', '/links'].includes(path)) return send(404, { success: false });

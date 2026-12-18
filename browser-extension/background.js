@@ -23,7 +23,9 @@ async function ping(port, token) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 800);
   try {
+    // POST: Chrome leaves the Origin header out of an extension's GET, and the app requires it.
     const response = await fetch(`http://127.0.0.1:${port}/ping`, {
+      method: 'POST',
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       signal: controller.signal,
     });
