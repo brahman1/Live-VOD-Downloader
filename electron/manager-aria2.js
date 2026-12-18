@@ -1,8 +1,9 @@
 'use strict';
 
 const { app } = require('electron');
+const fs = require('fs');
 const path = require('path');
-const { toProgress } = require('./aria2-engine');
+const { toProgress, formatBytes } = require('./aria2-engine');
 const { globalOptionsFromSettings } = require('./aria2-engine');
 const { CONNECTIONS_PER_DOWNLOAD } = require('./aria2-engine');
 const { sanitizeFileName } = require('./url-router');
@@ -30,6 +31,11 @@ class Aria2Tasks {
     try {
       await this.aria2.start(globalOptionsFromSettings(this.getSettings()));
 
+      // Still waiting for the user's choice of files: ask again rather than download everything.
+      if (task.awaitingFiles && this.aria2.has(task.awaitingFiles.gid)) {
+        this._sendFileChoice(id);
+        return;
+      }
       // Paused earlier in this session: aria2 still holds the download.
       if (task.gid && this.aria2.has(task.gid)) {
         await this.aria2.unpause(task.gid);
@@ -56,8 +62,10 @@ class Aria2Tasks {
 
       const connections = Number(options.connections) > 0 ? Number(options.connections) : CONNECTIONS_PER_DOWNLOAD;
       const checksum = options.checksum ? aria2Checksum(options.checksum) : null;
+      // A local .torrent is added paused, so the user can pick its files first.
+      const addedPaused = Boolean(options.torrentFile && /\.torrent$/i.test(options.torrentFile));
       const gid = options.torrentFile
-        ? await this.aria2.addTorrent(options.torrentFile, { dir })
+        ? await this.aria2.addTorrent(options.torrentFile, { dir, pause: addedPaused })
         : isTorrent
           ? await this.aria2.add(task.url, { dir })
           : await this.aria2.add(task.url, { dir, out, headers, connections, checksum });
@@ -69,8 +77,12 @@ class Aria2Tasks {
       if (task.isCancelled || task.finished) {
         this.gidToTask.delete(gid);
         await this.aria2.remove(gid);
-      } else if (task.isPaused) {
+      } else if (task.isPaused && !addedPaused) {
         await this.aria2.pause(gid);
+      }
+      // A local .torrent was added paused: its files are known already.
+      if (addedPaused && !task.isCancelled && !task.finished) {
+        await this._offerFileChoice(id, gid);
       }
     } catch (error) {
       this.sendLog(id, `aria2 : ${error.message}`);
@@ -101,18 +113,99 @@ class Aria2Tasks {
         this.aria2.track(next);
       }
       task.gid = status.followedBy[0];
-      this.sendLog(id, 'aria2 : métadonnées reçues, téléchargement des fichiers.');
+      this.sendLog(id, 'aria2 : métadonnées reçues.');
+      // Added paused (--pause-metadata): a metalink's extra files start right away,
+      // the torrent itself waits for the user's choice when it has several files.
+      for (const next of status.followedBy.slice(1)) this.aria2.unpause(next).catch(() => {});
+      this._offerFileChoice(id, task.gid).catch((error) => this.sendLog(id, `aria2 : ${error.message}`));
     } else if (status.status === 'complete') {
       this.gidToTask.delete(status.gid);
       task.gid = null;
       this.sendToWindow('download-progress', { id, percent: 100, speed: '', eta: '', size: progress.size });
       this.sendToWindow('download-segments', { id, segments: progress.segments, connections: 0 });
+      const leftovers = task.leftoverFiles || [];
+      task.leftoverFiles = null;
+      for (const file of leftovers) {
+        try { fs.rmSync(file, { force: true }); } catch (error) { this.sendLog(id, `aria2 : ${path.basename(file)} non retiré (${error.code || error.message}).`); }
+      }
+      if (leftovers.length) this.sendLog(id, `aria2 : ${leftovers.length} fichier(s) non choisi(s) retiré(s).`);
       this._finishTask(id, 'completed');
     } else if (status.status === 'error') {
       this.gidToTask.delete(status.gid);
       task.gid = null;
       this._finishTask(id, 'failed', `ARIA2|${status.errorCode || ''}|${status.errorMessage || ''}`);
     }
+  }
+
+  /**
+   * Lists the files of a paused torrent. One file: it starts. Several: the window asks
+   * which ones to keep (selectTorrentFiles), and the download waits until then.
+   */
+  async _offerFileChoice(id, gid) {
+    const task = this.tasks.get(id);
+    if (!task || task.finished || task.isCancelled) return;
+    let files;
+    try {
+      files = await this.aria2.getFiles(gid);
+    } catch (error) {
+      this.sendLog(id, `aria2 : liste des fichiers indisponible (${error.message}), tout est téléchargé.`);
+      await this.aria2.unpause(gid).catch(() => {});
+      return;
+    }
+    if (files.length <= 1) {
+      if (!task.isPaused) await this.aria2.unpause(gid).catch(() => {});
+      return;
+    }
+    const status = await this.aria2.tellStatus(gid, ['dir', 'bittorrent']).catch(() => ({}));
+    const name = (status.bittorrent && status.bittorrent.info && status.bittorrent.info.name) || task.options.title || '';
+    task.awaitingFiles = {
+      gid, name, dir: status.dir || '',
+      files: files.map(file => ({ index: file.index, path: displayPath(file.path, status.dir, name), length: file.length, fullPath: file.path })),
+    };
+    this._sendFileChoice(id);
+  }
+
+  _sendFileChoice(id) {
+    const task = this.tasks.get(id);
+    const pending = task && task.awaitingFiles;
+    if (!pending) return;
+    const total = pending.files.reduce((sum, file) => sum + file.length, 0);
+    this.sendToWindow('torrent-files', { id, name: pending.name, files: publicFiles(pending.files) });
+    this.sendToWindow('download-progress', {
+      id, percent: 0, eta: '', size: formatBytes(total),
+      speed: this.language === 'fr' ? 'En attente de votre choix de fichiers' : 'Waiting for your choice of files',
+    });
+    this.sendLog(id, `aria2 : ${pending.files.length} fichiers, en attente du choix.`);
+  }
+
+  /** Torrents waiting for a choice of files, for a window opened after the event. */
+  pendingFileChoices() {
+    const choices = [];
+    for (const [id, task] of this.tasks) {
+      if (task.awaitingFiles && !task.finished) choices.push({ id, name: task.awaitingFiles.name, files: publicFiles(task.awaitingFiles.files) });
+    }
+    return choices;
+  }
+
+  /** Applies the user's choice (aria2 1-based indexes) and starts the download. */
+  async selectTorrentFiles(id, indexes) {
+    const task = this.tasks.get(id);
+    const pending = task && task.awaitingFiles;
+    if (!pending || task.finished) return { success: false, error: 'NO_CHOICE_PENDING' };
+    const valid = new Set(pending.files.map(file => file.index));
+    const chosen = [...new Set((Array.isArray(indexes) ? indexes : []).map(Number))].filter(index => valid.has(index)).sort((a, b) => a - b);
+    if (!chosen.length) return { success: false, error: 'NO_FILE_SELECTED' };
+    await this.aria2.selectFiles(pending.gid, chosen);
+    task.awaitingFiles = null;
+    // Pieces are shared across file boundaries, so aria2 also writes bits of the files left out.
+    // Those that did not exist before are removed once the torrent is complete.
+    const picked = new Set(chosen);
+    task.leftoverFiles = pending.files
+      .filter(file => !picked.has(file.index) && insideDir(file.fullPath, pending.dir) && !fs.existsSync(file.fullPath))
+      .map(file => file.fullPath);
+    if (!task.isPaused) await this.aria2.unpause(pending.gid);
+    this.sendLog(id, `aria2 : ${chosen.length}/${pending.files.length} fichiers choisis.`);
+    return { success: true };
   }
 
   _onAria2Exit(code) {
@@ -128,4 +221,25 @@ class Aria2Tasks {
   }
 }
 
+/** A torrent file's path as shown to the user: relative to the torrent's folder. */
+function displayPath(filePath, dir, name) {
+  let shown = String(filePath || '');
+  if (dir && shown.startsWith(dir)) shown = shown.slice(dir.length);
+  shown = shown.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (name && shown.startsWith(`${name}/`)) shown = shown.slice(name.length + 1);
+  return shown;
+}
+
+/** The file list sent to the window: no absolute paths. */
+function publicFiles(files) {
+  return files.map(({ index, path: shown, length }) => ({ index, path: shown, length }));
+}
+
+function insideDir(filePath, dir) {
+  if (!filePath || !dir) return false;
+  const relative = path.relative(path.resolve(dir), path.resolve(filePath));
+  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
+Aria2Tasks.displayPath = displayPath;
 module.exports = Aria2Tasks;

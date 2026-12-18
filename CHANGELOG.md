@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **Pick the files of a torrent before it starts**: a torrent or magnet with several files opens a list (filter by name, "only videos / subtitles…", total size). Nothing is downloaded before you choose, and bits of the files left out are removed at the end.
+- **A small download button on videos** (browser extension), instead of the large panel.
+
+### Fixed
+- YouTube downloads failing with "Requested format is not available", and videos sent by the extension saved without sound.
+- The browser extension did not find the app in recent Chrome versions.
+- Some sites (w3.org…) refused file downloads: the app announced itself as an outdated browser.
+- A torrent whose files were already in the folder failed instead of being checked and completed.
+- The trash button of the history deleted the downloaded file. It now only removes the line.
+
+---
+
+## Non publié (français)
+
+### Nouveau
+- **Choisir les fichiers d'un torrent avant qu'il démarre** : un torrent ou un magnet avec plusieurs fichiers ouvre une liste (filtre par nom, « seulement les vidéos / sous-titres… », taille totale). Rien n'est téléchargé avant votre choix, et les morceaux des fichiers écartés sont retirés à la fin.
+- **Un petit bouton de téléchargement sur les vidéos** (extension navigateur), à la place du grand panneau.
+
+### Corrigé
+- Les téléchargements YouTube qui échouaient avec « Requested format is not available », et les vidéos envoyées par l'extension enregistrées sans le son.
+- L'extension ne trouvait pas l'app dans les versions récentes de Chrome.
+- Certains sites (w3.org…) refusaient les téléchargements de fichiers : l'app se présentait comme un navigateur périmé.
+- Un torrent dont les fichiers étaient déjà dans le dossier échouait au lieu d'être vérifié et terminé.
+- Le bouton corbeille de l'historique supprimait le fichier téléchargé. Il retire maintenant seulement la ligne.
+
+---
+
 ## 1.5.1
 
 ### Fixed

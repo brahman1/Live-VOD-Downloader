@@ -5,6 +5,7 @@ import QueueManager from './components/QueueManager';
 import Settings from './components/Settings';
 import SupportModal from './components/SupportModal';
 import InterceptModal from './components/InterceptModal';
+import TorrentFilesModal, { TorrentFileChoice } from './components/TorrentFilesModal';
 import LicenseModal from './components/LicenseModal';
 import SocialHub from './components/SocialHub';
 import HistoryManager from './components/HistoryManager';
@@ -31,6 +32,9 @@ declare global {
       getTasks: () => Promise<StoredTask[]>;
       probeUrl: (url: string) => Promise<UrlProbe>;
       onDownloadSegments: (callback: (data: { id: string; segments: number[]; connections: number }) => void) => Unsubscribe;
+      onTorrentFiles: (callback: (data: TorrentFileChoice) => void) => Unsubscribe;
+      getFileChoices: () => Promise<TorrentFileChoice[]>;
+      selectTorrentFiles: (id: string, indexes: number[]) => Promise<{ success: boolean; error?: string }>;
       clearHistory: () => Promise<StoredTask[]>;
       getSettings: () => Promise<AppSettings>;
       setSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
@@ -131,6 +135,8 @@ export default function App() {
     downloaded: false
   });
   const [appVersion, setAppVersion] = useState<string>('1.2.0');
+  // Torrents with several files, waiting for the user to pick which ones to download.
+  const [fileChoices, setFileChoices] = useState<TorrentFileChoice[]>([]);
   const [interceptedVideo, setInterceptedVideo] = useState<{url: string, pageUrl?: string, mode?: 'page' | 'direct', cookies: string, headers?: Record<string, string>, isLive: boolean} | null>(null);
 
   const [browserLinks, setBrowserLinks] = useState<BrowserLinks | null>(null);
@@ -217,6 +223,7 @@ export default function App() {
 
       unsubscribers.push(window.electronAPI.onDownloadError(({id, error}) => {
          if (id) {
+           setFileChoices(prev => prev.filter(item => item.id !== id));
            setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'error', errorMsg: error } : task));
            // If error is about quota exhausted, pop up license modal
            if (error === 'FREE_QUOTA_EXHAUSTED') {
@@ -252,11 +259,17 @@ export default function App() {
         setClipboardOffer(offer);
       }));
 
+      window.electronAPI.getFileChoices?.().then((choices) => { if (choices?.length) setFileChoices(choices); }).catch(() => {});
+      unsubscribers.push(window.electronAPI.onTorrentFiles?.((choice) => {
+        setFileChoices(prev => [...prev.filter(item => item.id !== choice.id), choice]);
+      }));
+
       unsubscribers.push(window.electronAPI.onDownloadSegments?.(({ id, segments, connections }) => {
          setTasks(prev => prev.map(task => task.id === id ? { ...task, segments, connections } : task));
       }));
 
       unsubscribers.push(window.electronAPI.onDownloadComplete(({id}) => {
+         setFileChoices(prev => prev.filter(item => item.id !== id));
          setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'completed', progress: 100 } : task));
       }));
 
@@ -697,6 +710,19 @@ export default function App() {
       </main>
 
       {showSupportWindow && <SupportModal logs={logs} onClose={() => setShowSupportWindow(false)} t={t} />}
+      <TorrentFilesModal
+        t={t}
+        choice={fileChoices[0] || null}
+        onConfirm={async (id, indexes) => {
+          const result = await window.electronAPI.selectTorrentFiles(id, indexes);
+          if (result.success) setFileChoices(prev => prev.filter(item => item.id !== id));
+          return result;
+        }}
+        onCancelDownload={(id) => {
+          setFileChoices(prev => prev.filter(item => item.id !== id));
+          handleRemove(id);
+        }}
+      />
       <InterceptModal
         t={t}
         data={interceptedVideo}

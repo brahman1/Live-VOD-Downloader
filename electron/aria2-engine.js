@@ -82,7 +82,7 @@ function bitfieldToBuckets(hex, numPieces, buckets = 48) {
 }
 
 /** Maps an aria2 status object to the progress fields the app already uses. */
-function downloadOptions({ dir, out, headers = [], connections = CONNECTIONS_PER_DOWNLOAD, checksum } = {}) {
+function downloadOptions({ dir, out, headers = [], connections = CONNECTIONS_PER_DOWNLOAD, checksum, pause } = {}) {
   const options = {
     split: String(connections),
     'max-connection-per-server': String(connections),
@@ -92,6 +92,8 @@ function downloadOptions({ dir, out, headers = [], connections = CONNECTIONS_PER
   if (headers.length) options.header = headers;
   // aria2 verifies the file after download and fails with code 32 on mismatch.
   if (checksum) options.checksum = checksum;
+  // Added paused: a local .torrent waits for the user's choice of files.
+  if (pause) options.pause = 'true';
   return options;
 }
 
@@ -204,6 +206,8 @@ class Aria2Engine extends EventEmitter {
       '--follow-metalink=mem',
       '--seed-time=0',
       '--bt-save-metadata=false',
+      // The files a torrent (or metalink) lists are added paused, so the user can pick them.
+      '--pause-metadata=true',
     ];
     if (this.dataDir) {
       args.push(`--dht-file-path=${path.join(this.dataDir, 'aria2-dht.dat')}`);
@@ -292,6 +296,26 @@ class Aria2Engine extends EventEmitter {
     const gids = Array.isArray(result) ? result : [result];
     for (const gid of gids) this.tracked.add(gid);
     return gids[0];
+  }
+
+  /** The files of a download: [{ index, path, length, selected }]. */
+  async getFiles(gid) {
+    const files = await this.call('aria2.getFiles', gid);
+    return files.map(file => ({
+      index: Number(file.index),
+      path: file.path || (file.uris && file.uris[0] && file.uris[0].uri) || '',
+      length: Number(file.length) || 0,
+      selected: file.selected === 'true',
+    }));
+  }
+
+  /** Downloads only these files (1-based aria2 indexes) of a torrent. */
+  selectFiles(gid, indexes) {
+    return this.call('aria2.changeOption', gid, { 'select-file': indexes.join(',') });
+  }
+
+  async tellStatus(gid, keys) {
+    return this.call('aria2.tellStatus', gid, keys);
   }
 
   /** Follows a download aria2 started by itself (torrent after its metadata). */

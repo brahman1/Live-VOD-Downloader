@@ -1,0 +1,74 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const Aria2Tasks = require('../electron/manager-aria2');
+
+const proto = Aria2Tasks.prototype;
+
+function fakeManager(files, { paused = false } = {}) {
+  const calls = [];
+  const sent = [];
+  const task = { options: {}, isPaused: paused, finished: false, isCancelled: false };
+  const manager = {
+    language: 'fr',
+    tasks: new Map([['t1', task]]),
+    sendLog() {},
+    sendToWindow: (channel, data) => sent.push([channel, data]),
+    aria2: {
+      getFiles: async () => files,
+      tellStatus: async () => ({ dir: 'D:\\dl', bittorrent: { info: { name: 'Pack' } } }),
+      unpause: async (gid) => calls.push(['unpause', gid]),
+      selectFiles: async (gid, indexes) => calls.push(['select', gid, indexes]),
+    },
+  };
+  for (const name of ['_offerFileChoice', '_sendFileChoice', 'pendingFileChoices', 'selectTorrentFiles']) manager[name] = proto[name];
+  return { manager, task, calls, sent };
+}
+
+const files = [
+  { index: 1, path: 'D:\\dl\\Pack\\movie.mkv', length: 700 },
+  { index: 2, path: 'D:\\dl\\Pack\\subs\\en.srt', length: 3 },
+  { index: 3, path: 'D:\\dl\\Pack\\sample.mkv', length: 50 },
+];
+
+test('a torrent with one file starts right away', async () => {
+  const { manager, calls, sent } = fakeManager([files[0]]);
+  await manager._offerFileChoice('t1', 'g1');
+  assert.deepEqual(calls, [['unpause', 'g1']]);
+  assert.equal(sent.length, 0);
+});
+
+test('a torrent with several files waits for the choice, then downloads only it', async () => {
+  const { manager, task, calls, sent } = fakeManager(files);
+  await manager._offerFileChoice('t1', 'g1');
+  assert.deepEqual(calls, [], 'nothing downloads before the choice');
+  const [channel, choice] = sent.find(([name]) => name === 'torrent-files');
+  assert.equal(channel, 'torrent-files');
+  assert.equal(choice.name, 'Pack');
+  assert.deepEqual(choice.files.map(file => file.path), ['movie.mkv', 'subs/en.srt', 'sample.mkv']);
+  assert.equal(choice.files[0].fullPath, undefined, 'no absolute paths sent to the window');
+  assert.equal(manager.pendingFileChoices().length, 1, 'a window opened later still gets it');
+
+  assert.deepEqual(await manager.selectTorrentFiles('t1', []), { success: false, error: 'NO_FILE_SELECTED' });
+  assert.deepEqual(await manager.selectTorrentFiles('t1', [99]), { success: false, error: 'NO_FILE_SELECTED' }, 'unknown indexes are ignored');
+  assert.deepEqual(await manager.selectTorrentFiles('t1', [2, '1', 1]), { success: true });
+  assert.deepEqual(calls, [['select', 'g1', [1, 2]], ['unpause', 'g1']]);
+  assert.equal(task.awaitingFiles, null);
+  assert.deepEqual(task.leftoverFiles, ['D:\\dl\\Pack\\sample.mkv'], 'the file left out is removed at the end');
+  assert.deepEqual(await manager.selectTorrentFiles('t1', [1]), { success: false, error: 'NO_CHOICE_PENDING' });
+});
+
+test('a torrent paused by the user stays paused after the choice', async () => {
+  const { manager, calls } = fakeManager(files, { paused: true });
+  await manager._offerFileChoice('t1', 'g1');
+  await manager.selectTorrentFiles('t1', [1]);
+  assert.deepEqual(calls, [['select', 'g1', [1]]]);
+});
+
+test('aria2 adds the files of a torrent paused', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../electron/aria2-engine.js'), 'utf8');
+  assert.match(source, /'--pause-metadata=true'/);
+});

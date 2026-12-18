@@ -136,6 +136,17 @@ ipcMain.handle('get-downloads-path', () => app.getPath('downloads'));
 
 ipcMain.handle('get-tasks', () => taskStore.all());
 
+// Torrents with several files wait for the user's choice before downloading.
+ipcMain.handle('get-file-choices', () => (dlManager ? dlManager.pendingFileChoices() : []));
+ipcMain.handle('select-torrent-files', async (_event, id, indexes) => {
+  if (!dlManager || typeof id !== 'string' || !Array.isArray(indexes) || indexes.length > 100000) return { success: false, error: 'NO_CHOICE_PENDING' };
+  try {
+    return await dlManager.selectTorrentFiles(id, indexes);
+  } catch (error) {
+    return { success: false, error: 'ARIA2' };
+  }
+});
+
 // Decides whether a link is a plain file (aria2, multi-connection) or a page
 // that yt-dlp must extract. No network probe when a proxy is set, so the
 // probe never goes around it.
