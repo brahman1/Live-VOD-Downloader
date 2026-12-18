@@ -123,6 +123,20 @@ export interface BridgeStatus {
   paired: boolean;
 }
 
+/** An account signed in from the app (electron/site-login.js). */
+export interface AccountStatus {
+  site: 'twitch' | 'youtube';
+  label: string;
+  signedIn: boolean;
+  /** Account name when the site exposes it (Twitch). */
+  account: string | null;
+}
+
+export interface SignInResult {
+  accounts: AccountStatus[];
+  error?: 'UNKNOWN_SITE' | 'ALREADY_OPEN';
+}
+
 export interface SiteRule {
   domain: string;
   folder: string;

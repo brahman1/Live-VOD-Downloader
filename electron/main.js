@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const YtDlpManager = require('./yt-dlp-manager');
@@ -16,6 +16,7 @@ const { AppUpdater } = require('./app-updater');
 const { setupDvr, isLiveNow } = require('./dvr');
 const { fetchTwitchFollows } = require('./twitch-follows');
 const binaries = require('./binaries');
+const { SiteLogin, SITES, browserUserAgent } = require('./site-login');
 
 // Force the same consistent userData path across all environments
 const appDataPath = path.join(app.getPath('appData'), 'LiveAndVODDownloader');
@@ -44,6 +45,53 @@ const license = new License({
   masterKeys: (process.env.LIVEVOD_MASTER_KEYS || '').split(',').map(key => key.trim()).filter(Boolean),
 });
 const updater = new AppUpdater({ getWindow: () => mainWindow });
+
+// Accounts signed in from the app (Twitch, YouTube): each has its own session, apart from the app's.
+const configuredSessions = new Set();
+function accountSession(site) {
+  const ses = session.fromPartition(`persist:account-${site}`);
+  if (!configuredSessions.has(site)) {
+    configuredSessions.add(site);
+    ses.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+    ses.setUserAgent(browserUserAgent(app.userAgentFallback));
+  }
+  return ses;
+}
+
+function createSignInWindow(site, ses) {
+  const win = new BrowserWindow({
+    width: 500,
+    height: 760,
+    parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+    title: SITES[site].label,
+    autoHideMenuBar: true,
+    backgroundColor: '#ffffff',
+    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, spellcheck: false },
+  });
+  // Sign-in pages stay in this window and on https.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//i.test(url)) win.loadURL(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!/^https:\/\//i.test(url)) event.preventDefault();
+  });
+  return win;
+}
+
+const siteLogin = new SiteLogin({ userDataDir: appDataPath, getSession: accountSession, createWindow: createSignInWindow });
+
+/**
+ * yt-dlp uses the account signed in from the app for that site, unless the user
+ * picked a browser or a cookies.txt for this download. Files (aria2) never do.
+ */
+function withAccountCookies(url, options) {
+  if (!options || typeof options !== 'object' || options.engine === 'aria2') return options;
+  if (options.useCookies && options.cookieBrowser && options.cookieBrowser !== 'none') return options;
+  const account = siteLogin.cookieFileFor(url);
+  if (!account) return options;
+  return { ...options, useCookies: true, cookieBrowser: 'file', cookieFilePath: account.file, account: account.site };
+}
 
 function sendToRenderer(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
@@ -205,7 +253,8 @@ app.whenReady().then(async () => {
   license.registerIpc(ipcMain, (url) => shell.openExternal(url));
 
   // Every download start goes through here, so the free quota also covers DVR recordings.
-  function startDownload(id, url, options) {
+  function startDownload(id, url, rawOptions) {
+    const options = withAccountCookies(url, rawOptions);
     if (license.freeQuotaExhausted()) {
       sendToRenderer('download-error', { id, error: 'FREE_QUOTA_EXHAUSTED' });
       return false;
@@ -250,8 +299,9 @@ app.whenReady().then(async () => {
     return isLiveNow(dlManager.getYtDlpPath(), url, liveCheckArgs());
   });
 
-  ipcMain.handle('get-video-info', async (event, url, options) => {
-    if (dlManager) return dlManager.getVideoMetadata(url, options);
+  ipcMain.handle('get-video-info', async (event, url, rawOptions) => {
+    const options = withAccountCookies(url, rawOptions || {});
+    if (dlManager) return { ...(await dlManager.getVideoMetadata(url, options)), account: options.account || null };
     return { success: false, error: 'Manager not ready' };
   });
 
@@ -299,6 +349,7 @@ app.whenReady().then(async () => {
   });
 
   updater.registerIpc(ipcMain);
+  siteLogin.registerIpc(ipcMain);
 
   createWindow();
 

@@ -8,6 +8,8 @@ const RULES = [
   ['COOKIES_UNREADABLE', /could not (copy|find).{0,40}cookie|failed to decrypt|cookie database|dpapi|app-bound|unsupported browser|cookies from browser/i],
   ['BOT_CHECK', /confirm you('|’)?re not a bot/i],
   ['NEEDS_LOGIN', /subscriber-only|must be logged in|members[- ]only|join this channel|sign in to confirm your age|age[- ]restricted|inappropriate for some users|login required|requires? (authentication|login)|this video is private|private video|use --cookies|account credentials/i],
+  // The site refused the cookies given: the session ended or was revoked.
+  ['SESSION_EXPIRED', /http error 401|unauthorized/i],
   ['GEO_BLOCKED', /available in your country|geo[- ]?restrict|available from your location/i],
   ['DRM', /\bdrm\b/i],
   ['RATE_LIMITED', /http error 429|too many requests/i],
@@ -31,6 +33,6 @@ function classifyYtDlpError(stderr) {
 }
 
 /** Codes that a browser session can solve, so the interface offers to use cookies. */
-const COOKIE_FIXABLE = new Set(['NEEDS_LOGIN', 'BOT_CHECK', 'COOKIES_UNREADABLE']);
+const COOKIE_FIXABLE = new Set(['NEEDS_LOGIN', 'SESSION_EXPIRED', 'BOT_CHECK', 'COOKIES_UNREADABLE']);
 
 module.exports = { classifyYtDlpError, errorDetail, COOKIE_FIXABLE };

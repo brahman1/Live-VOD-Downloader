@@ -433,7 +433,22 @@
     "COOKIES_OPTIONAL": "Cookies (optional)",
     "COOKIES_NONE": "No cookies",
     "COOKIES_FILE_CHANGE": "Change",
-    "COOKIES_FILE_CHOOSE": "Choose"
+    "COOKIES_FILE_CHOOSE": "Choose",
+    "SIGN_IN_TO": "Sign in to {site}",
+    "SIGN_IN_RECOMMENDED": "Recommended: works whatever your browser. The window closes by itself once you are signed in.",
+    "SIGN_IN_WAITING": "Waiting for you to sign in in the window…",
+    "PREVIEW_OR_RETRY_WITH_COOKIES": "Or try again with the cookies of:",
+    "PREVIEW_HINT_ACCOUNT_NO_ACCESS": "The {site} account signed in to the app has no access to this content. For a sub-only VOD, it must be subscribed to the channel. You can change account in Settings › Accounts.",
+    "ACCOUNTS_TITLE": "Accounts",
+    "ACCOUNTS_DESC": "Sign in once to download sub-only VODs, members-only and age-restricted videos. Used automatically for links of that site.",
+    "ACCOUNTS_PRIVACY": "You sign in on the site's own page: the app never sees your password. Only the session cookies are kept, on this PC.",
+    "ACCOUNT_SIGNED_IN": "Signed in",
+    "ACCOUNT_SIGNED_IN_AS": "Signed in as {account}",
+    "ACCOUNT_SIGNED_OUT": "Not signed in",
+    "ACCOUNT_SIGN_OUT": "Sign out",
+    "PREVIEW_ERR_SESSION_EXPIRED": "The site refused the login",
+    "PREVIEW_HINT_SESSION_EXPIRED": "The cookies used are no longer valid (session expired or signed out). Sign in again in the browser, or use another one.",
+    "PREVIEW_HINT_ACCOUNT_EXPIRED": "The {site} session of the app has expired or was signed out. Sign in again."
   },
   "fr": {
     "URL_PLACEHOLDER": "Collez votre lien ici...",
@@ -869,6 +884,21 @@
     "COOKIES_OPTIONAL": "Cookies (optionnel)",
     "COOKIES_NONE": "Sans cookies",
     "COOKIES_FILE_CHANGE": "Changer",
-    "COOKIES_FILE_CHOOSE": "Choisir"
+    "COOKIES_FILE_CHOOSE": "Choisir",
+    "SIGN_IN_TO": "Se connecter à {site}",
+    "SIGN_IN_RECOMMENDED": "Recommandé : fonctionne quel que soit votre navigateur. La fenêtre se ferme toute seule une fois connecté.",
+    "SIGN_IN_WAITING": "En attente de votre connexion dans la fenêtre…",
+    "PREVIEW_OR_RETRY_WITH_COOKIES": "Ou réessayer avec les cookies de :",
+    "PREVIEW_HINT_ACCOUNT_NO_ACCESS": "Le compte {site} connecté à l'app n'a pas accès à ce contenu. Pour une VOD réservée aux abonnés, il doit être abonné à la chaîne. Vous pouvez changer de compte dans Paramètres › Comptes.",
+    "ACCOUNTS_TITLE": "Comptes",
+    "ACCOUNTS_DESC": "Connectez-vous une fois pour télécharger les VOD réservées aux abonnés, les vidéos pour membres et celles soumises à une limite d'âge. Utilisé automatiquement pour les liens de ce site.",
+    "ACCOUNTS_PRIVACY": "Vous vous connectez sur la page du site lui-même : l'app ne voit jamais votre mot de passe. Seuls les cookies de session sont gardés, sur ce PC.",
+    "ACCOUNT_SIGNED_IN": "Connecté",
+    "ACCOUNT_SIGNED_IN_AS": "Connecté : {account}",
+    "ACCOUNT_SIGNED_OUT": "Non connecté",
+    "ACCOUNT_SIGN_OUT": "Se déconnecter",
+    "PREVIEW_ERR_SESSION_EXPIRED": "Le site a refusé la connexion",
+    "PREVIEW_HINT_SESSION_EXPIRED": "Les cookies utilisés ne sont plus valides (session expirée ou déconnectée). Reconnectez-vous dans le navigateur, ou utilisez-en un autre.",
+    "PREVIEW_HINT_ACCOUNT_EXPIRED": "La session {site} de l'app a expiré ou a été déconnectée. Reconnectez-vous."
   }
 }

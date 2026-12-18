@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Download, Link, Shuffle, Sparkles, RefreshCw, Radio, FileVideo, ClipboardPaste, FolderOpen, Loader2, PlayCircle, ShieldCheck, Zap, FileDown, Magnet, Fingerprint } from 'lucide-react';
-import { DownloadOptions, UrlProbe, BrowserLinks } from '../types';
+import { DownloadOptions, UrlProbe, BrowserLinks, AccountStatus } from '../types';
 import { Translator } from '../App';
 import BatchAdd from './BatchAdd';
 import SiteGrabber from './SiteGrabber';
@@ -31,6 +31,8 @@ interface VideoMetadata {
   error?: string;
   errorCode?: string;
   usedCookies?: boolean;
+  /** Site whose account (signed in from the app) was used, if any. */
+  account?: AccountStatus['site'] | null;
 }
 
 /** Why the link check failed: a code from electron/ytdlp-errors.js and yt-dlp's own line. */
@@ -38,10 +40,25 @@ interface CheckFailure {
   code: string;
   detail: string;
   usedCookies: boolean;
+  account: AccountStatus['site'] | null;
 }
 
+// Sites the app can sign in to itself (electron/site-login.js).
+const SIGN_IN_SITES: { site: AccountStatus['site']; label: string; hosts: string[] }[] = [
+  { site: 'twitch', label: 'Twitch', hosts: ['twitch.tv'] },
+  { site: 'youtube', label: 'YouTube', hosts: ['youtube.com', 'youtu.be'] },
+];
+const signInSiteFor = (link: string) => {
+  try {
+    const host = new URL(link).hostname.toLowerCase();
+    return SIGN_IN_SITES.find(entry => entry.hosts.some(h => host === h || host.endsWith(`.${h}`))) || null;
+  } catch {
+    return null;
+  }
+};
+
 // Errors a browser session can solve: the error box then offers to retry with cookies.
-const COOKIE_FIXABLE = ['NEEDS_LOGIN', 'BOT_CHECK', 'COOKIES_UNREADABLE'];
+const COOKIE_FIXABLE = ['NEEDS_LOGIN', 'SESSION_EXPIRED', 'BOT_CHECK', 'COOKIES_UNREADABLE'];
 const RETRY_BROWSERS: { id: string; label: string }[] = [
   { id: 'firefox', label: 'Firefox' },
   { id: 'chrome', label: 'Chrome' },
@@ -88,6 +105,23 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
   const handleSelectCookieFile = async () => {
     const file = await window.electronAPI?.selectCookieFile();
     if (file) setCookieFilePath(file);
+  };
+
+  // From the error box: sign in on the site inside the app, then check the link again with that account.
+  const [signingIn, setSigningIn] = useState(false);
+  const signInAndRetry = async (site: AccountStatus['site']) => {
+    if (!window.electronAPI?.signInAccount) return;
+    setSigningIn(true);
+    try {
+      const result = await window.electronAPI.signInAccount(site);
+      if (result.accounts.find(entry => entry.site === site)?.signedIn) {
+        // No browser chosen any more: the app's account is used for this site.
+        setCookieBrowser('none');
+        handleURLComplete(url, { browser: 'none' });
+      }
+    } finally {
+      setSigningIn(false);
+    }
   };
 
   // From the error box: keep the chosen cookies for the download and check the link again.
@@ -151,10 +185,10 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
             setFormat('optimized');
          }
       } else {
-         setCheckError({ code: data.errorCode || 'UNKNOWN', detail: data.error || '', usedCookies: Boolean(data.usedCookies) });
+         setCheckError({ code: data.errorCode || 'UNKNOWN', detail: data.error || '', usedCookies: Boolean(data.usedCookies), account: data.account || null });
       }
     } catch(e: any) {
-      setCheckError({ code: 'UNKNOWN', detail: e?.message || '', usedCookies: withCookies });
+      setCheckError({ code: 'UNKNOWN', detail: e?.message || '', usedCookies: withCookies, account: null });
     }
     setIsChecking(false);
   };
@@ -312,14 +346,31 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
                 <div>
                   <p className="font-bold">{t(`PREVIEW_ERR_${checkError.code}`)}</p>
                   <p className="text-red-700 mt-1">
-                    {checkError.code === 'NEEDS_LOGIN' && checkError.usedCookies
+                    {checkError.account && checkError.code === 'SESSION_EXPIRED'
+                      ? t('PREVIEW_HINT_ACCOUNT_EXPIRED').replace('{site}', signInSiteFor(url)?.label || checkError.account)
+                      : checkError.account
+                      ? t('PREVIEW_HINT_ACCOUNT_NO_ACCESS').replace('{site}', signInSiteFor(url)?.label || checkError.account)
+                      : checkError.code === 'NEEDS_LOGIN' && checkError.usedCookies
                       ? t('PREVIEW_HINT_LOGIN_WITH_COOKIES')
                       : t(`PREVIEW_HINT_${checkError.code}`)}
                   </p>
                 </div>
+                {COOKIE_FIXABLE.includes(checkError.code) && url && (!checkError.account || checkError.code === 'SESSION_EXPIRED') && signInSiteFor(url) && (
+                  <div className="bg-white/70 border border-red-200 rounded-lg p-3 flex flex-wrap items-center gap-3">
+                    <button
+                      onClick={() => signInAndRetry(signInSiteFor(url)!.site)}
+                      disabled={isChecking || signingIn}
+                      className="px-4 py-2 rounded-lg text-sm font-black bg-violet-600 hover:bg-violet-700 text-white disabled:opacity-50 flex items-center gap-2"
+                    >
+                      {signingIn && <Loader2 className="w-4 h-4 animate-spin" />}
+                      {t('SIGN_IN_TO').replace('{site}', signInSiteFor(url)!.label)}
+                    </button>
+                    <span className="text-xs text-red-900/80 flex-1 min-w-[180px]">{signingIn ? t('SIGN_IN_WAITING') : t('SIGN_IN_RECOMMENDED')}</span>
+                  </div>
+                )}
                 {COOKIE_FIXABLE.includes(checkError.code) && url && (
                   <div>
-                    <p className="text-xs font-bold text-red-900 mb-2">{t('PREVIEW_RETRY_WITH_COOKIES')}</p>
+                    <p className="text-xs font-bold text-red-900 mb-2">{signInSiteFor(url) && (!checkError.account || checkError.code === 'SESSION_EXPIRED') ? t('PREVIEW_OR_RETRY_WITH_COOKIES') : t('PREVIEW_RETRY_WITH_COOKIES')}</p>
                     <div className="flex flex-wrap gap-2">
                       {RETRY_BROWSERS.map(browser => (
                         <button

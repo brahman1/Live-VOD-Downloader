@@ -11,7 +11,7 @@ import HistoryManager from './components/HistoryManager';
 import LinksModal from './components/LinksModal';
 import Tools from './components/Tools';
 import { queueLinks } from './queueLinks';
-import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult } from './types';
+import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult, AccountStatus, SignInResult } from './types';
 import locales from './locales.json';
 
 type Unsubscribe = () => void;
@@ -48,6 +48,9 @@ declare global {
       getBridgeStatus: () => Promise<BridgeStatus>;
       createPairingCode: () => Promise<{ code: string; expiresAt: number } | null>;
       revokeBridge: () => Promise<BridgeStatus>;
+      getAccounts: () => Promise<AccountStatus[]>;
+      signInAccount: (site: AccountStatus['site']) => Promise<SignInResult>;
+      signOutAccount: (site: AccountStatus['site']) => Promise<AccountStatus[]>;
       verifyChecksum: (id: string, expected?: string) => Promise<ChecksumResult>;
       grabSite: (url: string, options: { depth: 1 | 2 }) => Promise<{ success: boolean; data?: BrowserLinks; pages?: number; error?: string }>;
       selectTorrentFile: () => Promise<string | null>;

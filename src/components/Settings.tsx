@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Server, KeySquare, Cloud, CheckCircle2, Globe, Gauge, CalendarClock, Puzzle, ListChecks, Trash2, FolderOpen, Plus } from 'lucide-react';
+import { Server, KeySquare, Cloud, CheckCircle2, Globe, Gauge, CalendarClock, Puzzle, ListChecks, Trash2, FolderOpen, Plus, UserCheck } from 'lucide-react';
 import { Language, Translator } from '../App';
-import { AppSettings, BridgeStatus, SiteRule } from '../types';
+import { AppSettings, BridgeStatus, SiteRule, AccountStatus } from '../types';
 
 interface SettingsProps {
   language: Language;
@@ -352,6 +352,65 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
   );
 }
 
+/** Accounts signed in from the app: used by yt-dlp for sub-only, members-only and age-gated videos. */
+function AccountsSettings({ t }: Pick<SettingsProps, 't'>) {
+  const [accounts, setAccounts] = useState<AccountStatus[]>([]);
+  const [busy, setBusy] = useState<AccountStatus['site'] | null>(null);
+
+  useEffect(() => { window.electronAPI?.getAccounts?.().then(setAccounts).catch(() => {}); }, []);
+
+  const signIn = async (site: AccountStatus['site']) => {
+    setBusy(site);
+    try {
+      const result = await window.electronAPI.signInAccount(site);
+      setAccounts(result.accounts);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const signOut = async (site: AccountStatus['site']) => {
+    setAccounts(await window.electronAPI.signOutAccount(site));
+  };
+
+  return (
+    <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
+      <div className="flex items-start gap-4 mb-4">
+        <div className="p-3 bg-violet-50 rounded-xl border border-violet-100">
+          <UserCheck className="w-6 h-6 text-violet-600" />
+        </div>
+        <div className="flex-1">
+          <h3 className="text-lg font-bold text-slate-900">{t('ACCOUNTS_TITLE')}</h3>
+          <p className="text-sm text-slate-500 font-medium">{t('ACCOUNTS_DESC')}</p>
+        </div>
+      </div>
+      <div className="space-y-3">
+        {accounts.map(entry => (
+          <div key={entry.site} className="flex flex-wrap items-center gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
+            <span className="font-bold text-slate-900 w-24">{entry.label}</span>
+            <span role="status" className={`px-3 py-1 rounded-lg text-xs font-bold border ${entry.signedIn ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
+              {entry.signedIn
+                ? (entry.account ? t('ACCOUNT_SIGNED_IN_AS').replace('{account}', entry.account) : t('ACCOUNT_SIGNED_IN'))
+                : t('ACCOUNT_SIGNED_OUT')}
+            </span>
+            <div className="flex-1" />
+            {busy === entry.site && <span className="text-xs text-slate-500">{t('SIGN_IN_WAITING')}</span>}
+            {entry.signedIn ? (
+              <button onClick={() => signOut(entry.site)} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-bold border border-slate-300 cursor-pointer">
+                {t('ACCOUNT_SIGN_OUT')}
+              </button>
+            ) : (
+              <button onClick={() => signIn(entry.site)} disabled={busy !== null} className="px-4 py-2 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white rounded-xl text-sm font-black cursor-pointer">
+                {t('SIGN_IN_TO').replace('{site}', entry.label)}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      <p className="text-xs text-slate-500 mt-3">{t('ACCOUNTS_PRIVACY')}</p>
+    </div>
+  );
+}
+
 export default function Settings({ language, setLanguage, settings, onUpdateSettings, t, outputFolder, setOutputFolder, defaultFolder, appUpdate, setAppUpdate, appVersion = '1.2.0' }: SettingsProps) {
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-500 pb-20">
@@ -464,6 +523,8 @@ export default function Settings({ language, setLanguage, settings, onUpdateSett
       <AutomationSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
 
       <SiteRulesSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
+
+      <AccountsSettings t={t} />
 
       <BrowserExtensionSettings t={t} />
 

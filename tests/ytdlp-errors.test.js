@@ -26,6 +26,7 @@ test('other common failures', () => {
   assert.equal(code('ERROR: [generic] Unsupported URL: https://example.com/'), 'UNSUPPORTED_URL');
   assert.equal(code('ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader'), 'NOT_FOUND');
   assert.equal(code('ERROR: [youtube] x: The uploader has not made this video available in your country'), 'GEO_BLOCKED');
+  assert.equal(code('ERROR: [twitch:vod] 1: Unable to download JSON metadata: HTTP Error 401: Unauthorized'), 'SESSION_EXPIRED');
   assert.equal(code('ERROR: [x] y: This video is DRM protected'), 'DRM');
   assert.equal(code('ERROR: Unable to download webpage: HTTP Error 429: Too Many Requests'), 'RATE_LIMITED');
   assert.equal(code('ERROR: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>'), 'NETWORK');
