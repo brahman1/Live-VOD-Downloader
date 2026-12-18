@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.5.1
+
+### Fixed
+- **Video downloads stayed at "Connecting to platform... 0%"** until they finished: progress, speed and time left show again.
+- The size of fragmented streams (Twitch VODs) shows correctly.
+
+### New
+- **Sign in to Twitch and YouTube from the app** (Settings › Accounts, or from the error): sub-only VODs, members-only and age-restricted videos download whatever your browser. You sign in on the site's own page; the app never sees your password.
+- **Clear link-check errors**: "This content needs an account", "The stream is offline", "Not available in your country"… with what to do, instead of yt-dlp's raw text. When cookies can help, the error offers to try again with them.
+- Edge and Brave added to the cookie choices.
+
+---
+
+## 1.5.1 (français)
+
+### Corrigé
+- **Les téléchargements de vidéos restaient sur « Connexion à la plateforme… 0 % »** jusqu'à la fin : la progression, la vitesse et le temps restant s'affichent de nouveau.
+- La taille des flux fragmentés (VOD Twitch) s'affiche correctement.
+
+### Nouveau
+- **Connexion à Twitch et YouTube depuis l'app** (Paramètres › Comptes, ou depuis l'erreur) : les VOD réservées aux abonnés, les vidéos pour membres et celles soumises à une limite d'âge se téléchargent, quel que soit votre navigateur. Vous vous connectez sur la page du site lui-même ; l'app ne voit jamais votre mot de passe.
+- **Erreurs claires à la vérification d'un lien** : « Ce contenu demande un compte », « Le live est hors ligne », « Indisponible dans votre pays »… avec la marche à suivre, au lieu du texte brut de yt-dlp. Quand des cookies peuvent aider, l'erreur propose de réessayer avec.
+- Edge et Brave ajoutés au choix des cookies.
+
+---
+
 ## 1.5.0
 
 The app becomes a full download manager: regular files, torrents and a browser extension join videos and lives.
