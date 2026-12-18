@@ -12,6 +12,10 @@
 - Some sites (w3.org…) refused file downloads: the app announced itself as an outdated browser.
 - A torrent whose files were already in the folder failed instead of being checked and completed.
 - The trash button of the history deleted the downloaded file. It now only removes the line.
+- **A live recording cut by a drop ended in several files**, and the final video only had what came after the last drop. The parts are now joined into one MP4.
+- The browser extension let GitHub downloads (and other links that redirect to a signed address) go to the browser instead of the app.
+- Importing Twitch follows stopped at 100 without saying so. Twitch does not let apps read further; the app now tells you how many were left out.
+- The site grabber also announced itself as an outdated browser.
 
 ---
 
@@ -27,6 +31,10 @@
 - Certains sites (w3.org…) refusaient les téléchargements de fichiers : l'app se présentait comme un navigateur périmé.
 - Un torrent dont les fichiers étaient déjà dans le dossier échouait au lieu d'être vérifié et terminé.
 - Le bouton corbeille de l'historique supprimait le fichier téléchargé. Il retire maintenant seulement la ligne.
+- **Un enregistrement de live coupé par une déconnexion finissait en plusieurs fichiers**, et la vidéo finale ne contenait que ce qui suivait la dernière coupure. Les morceaux sont maintenant assemblés en un seul MP4.
+- L'extension laissait au navigateur les téléchargements GitHub (et les autres liens qui redirigent vers une adresse signée) au lieu de les envoyer à l'app.
+- L'import des chaînes suivies sur Twitch s'arrêtait à 100 sans le dire. Twitch ne laisse pas les applications lire plus loin ; l'app indique maintenant combien ont été laissées de côté.
+- L'aspirateur de site se présentait lui aussi comme un navigateur périmé.
 
 ---
 
