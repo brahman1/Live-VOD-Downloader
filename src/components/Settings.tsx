@@ -97,6 +97,34 @@ function DownloadNetworkSettings({ settings, onUpdateSettings, t }: Pick<Setting
           </span>
         </label>
       </div>
+
+      <div className="grid gap-5 md:grid-cols-3 mt-6 pt-5 border-t border-slate-200">
+        <label className="block md:col-span-2">
+          <span className="text-sm font-bold text-slate-800">{t('OUTPUT_FORMAT')}</span>
+          <select
+            value={settings.outputProfile}
+            onChange={(e) => onUpdateSettings({ outputProfile: e.target.value as AppSettings['outputProfile'] })}
+            className={`${inputClass} mt-2 cursor-pointer`}
+          >
+            <option value="best">{t('PROFILE_best')}</option>
+            <option value="twitch">{t('PROFILE_twitch')}</option>
+          </select>
+          <span className="text-xs text-slate-500">{t('OUTPUT_FORMAT_HINT')}</span>
+        </label>
+        <label className="block">
+          <span className="text-sm font-bold text-slate-800">{t('TWITCH_BITRATE_LABEL')} : {settings.twitchBitrateKbps} kb/s</span>
+          <input
+            type="range"
+            min={1500}
+            max={6000}
+            step={250}
+            value={settings.twitchBitrateKbps}
+            onChange={(e) => onUpdateSettings({ twitchBitrateKbps: Number(e.target.value) })}
+            className="w-full mt-3 accent-indigo-600 cursor-pointer"
+          />
+          <span className="text-xs text-slate-500">{t('TWITCH_BITRATE_HINT')}</span>
+        </label>
+      </div>
     </div>
   );
 }

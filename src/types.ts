@@ -2,6 +2,24 @@ export type DownloadCategory = 'video' | 'music' | 'documents' | 'compressed' | 
 
 export type DownloadStatus = 'pending' | 'downloading' | 'paused' | 'completed' | 'error';
 
+export type OutputProfile = 'best' | 'twitch';
+
+/** One point of the "Ready for Twitch" control. */
+export interface TwitchCheck {
+  id: 'video' | 'audio' | 'bitrate' | 'sync' | 'duration' | 'keyframes' | 'frames' | 'chain';
+  level: 'ok' | 'usable' | 'warn' | 'fail';
+  /** Measured value, language-neutral. */
+  value: string;
+}
+
+export interface TwitchReport {
+  state: 'ready' | 'check' | 'incompatible';
+  checks: TwitchCheck[];
+  reencoded: boolean;
+  encoder?: string;
+  canReencode: boolean;
+}
+
 export interface DownloadTask {
   id: string;
   url: string;
@@ -21,6 +39,7 @@ export interface DownloadTask {
   interrupted?: boolean;
   /** Completed fraction (0..1) of each slice of the file (aria2 downloads). */
   segments?: number[];
+  twitchReport?: TwitchReport;
   /** Open connections for this download (aria2 downloads). */
   connections?: number;
 }
@@ -48,6 +67,7 @@ export interface StoredTask {
   createdAt?: number;
   finishedAt?: number;
   interrupted?: boolean;
+  twitchReport?: TwitchReport;
 }
 
 export interface AppSettings {
@@ -66,9 +86,13 @@ export interface AppSettings {
   scheduleStop: string;
   afterDone: 'none' | 'sleep' | 'shutdown';
   siteRules: SiteRule[];
+  outputProfile: OutputProfile;
+  twitchBitrateKbps: number;
 }
 
 export interface DownloadOptions {
+  /** Left out: the default of the settings is used. */
+  outputProfile?: OutputProfile;
   format: 'eco' | 'optimized' | 'master' | 'audio' | 'video_only' | 'video_all';
   resolution?: '1080' | '720' | '480' | '360';
   useCookies: boolean;

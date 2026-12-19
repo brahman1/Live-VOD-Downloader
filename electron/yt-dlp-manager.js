@@ -15,6 +15,8 @@ const { USER_AGENTS } = require('./user-agents');
 const Aria2Tasks = require('./manager-aria2');
 const TikTokPhotoTasks = require('./manager-tiktok-photo');
 const MediaTools = require('./manager-media');
+const TwitchTasks = require('./manager-twitch');
+const twitchReady = require('./twitch-ready');
 const { redact } = require('./log-redaction');
 
 
@@ -519,13 +521,14 @@ class YtDlpManager {
     const baseFolder = options.baseFolder || options.outputFolder || app.getPath('downloads');
     options = {
       ...options,
+      outputProfile: options.outputProfile || settings.outputProfile,
       category,
       baseFolder,
       outputFolder: settings.organizeByCategory
         ? path.join(baseFolder, folderNameFor(category, settings.language))
         : baseFolder,
     };
-    this.sendToWindow('download-meta', { id, category, outputFolder: options.outputFolder });
+    this.sendToWindow('download-meta', { id, category, outputFolder: options.outputFolder, outputProfile: options.outputProfile });
 
     this.tasks.set(id, {
         id,
@@ -563,6 +566,18 @@ class YtDlpManager {
 
     const currentTask = this.tasks.get(id);
     let workDir = downloadsDir;
+
+    const twitchMode = twitchReady.isTwitchReady(options) && !currentTask?.isTikTokPhoto;
+    if (twitchMode && currentTask) {
+      // Re-encoding a file from the history, or a preparation stopped by a pause: nothing to download.
+      const ready = options.reencodeSource || (currentTask.twitchSource && fs.existsSync(currentTask.twitchSource) && currentTask.twitchSource);
+      if (ready) {
+        this._prepareForTwitch(currentTask, ready);
+        return;
+      }
+      currentTask.twitchNoFormat = false;
+      currentTask.twitch403 = false;
+    }
     
     // Isolate TikTok Photos in a unique temp directory to prevent any path or naming issues during ffmpeg merge
     if (currentTask && currentTask.isTikTokPhoto) {
@@ -592,7 +607,7 @@ class YtDlpManager {
       '--progress',
       // Multithreading natif (IDM-like)
       ...(targetUrl.includes('youtube') || targetUrl.includes('youtu.be') || options.isLive ? [] : ['--concurrent-fragments', '16']),
-      '-o', options.relentlessMode ? `%(uploader,channel,title).40s_%(upload_date,epoch)s-%(epoch)s.%(ext)s` : `%(uploader,channel,title).40s_%(upload_date,epoch)s.%(ext)s`
+      '-o', twitchMode ? twitchReady.OUTPUT_TEMPLATE : options.relentlessMode ? `%(uploader,channel,title).40s_%(upload_date,epoch)s-%(epoch)s.%(ext)s` : `%(uploader,channel,title).40s_%(upload_date,epoch)s.%(ext)s`
     ];
 
     if (targetUrl.includes('tiktok')) {
@@ -672,7 +687,13 @@ class YtDlpManager {
       }
     }
 
-    if (!useRawStream) {
+    if (twitchMode) {
+      // A missing fragment must stop the download, not leave a hole in the video.
+      args.push('--abort-on-unavailable-fragments', '--print', twitchReady.INFO_TEMPLATE);
+    }
+    if (twitchMode && !useRawStream) {
+      args.push(...twitchReady.formatArguments({ maxHeight: this._twitchMaxHeight(), reencode: options.reencode === true }));
+    } else if (!useRawStream) {
       if (options.format === 'audio') {
         args.push('-x', '--audio-format', 'mp3');
       } else if (options.format === 'eco') {
@@ -717,7 +738,8 @@ class YtDlpManager {
       });
 
       proc.stdout.on('data', (data) => {
-        const output = data.toString();
+        const output = twitchMode ? this._readTwitchInfo(id, data.toString(), workDir) : data.toString();
+        if (!output.trim()) return;
 
         const movedPath = output.trim();
         if (movedPath && !movedPath.includes('[download]') && fs.existsSync(movedPath)) {
@@ -813,6 +835,8 @@ class YtDlpManager {
           this.sendLog(id, `[Erreur/Info] ${errOut.trim()}`);
         }
         
+        if (twitchMode && this._noteTwitchError(this.tasks.get(id) || {}, errOut)) return;
+
         // Smart Error Mapping
         if (errOut.includes('subscriber-only') || errOut.includes('You must be logged into an account that has access to this subscriber')) {
            const task = this.tasks.get(id);
@@ -917,7 +941,8 @@ class YtDlpManager {
             }, 5000);
             return;
           }
-          this._finishTask(id, 'failed', `CRASH|${code === null ? 'SIGNALLED' : code}`);
+          const twitchError = twitchMode ? await this._twitchFailure(task) : null;
+          this._finishTask(id, 'failed', twitchError || `CRASH|${code === null ? 'SIGNALLED' : code}`);
           return;
         }
 
@@ -930,6 +955,10 @@ class YtDlpManager {
         if (!await this._validateMediaFile(finalDest)) {
           this.sendLog(id, 'La sortie ne passe pas la vérification FFprobe ; le fichier partiel est conservé pour reprise.');
           this._finishTask(id, 'failed', 'INVALID_MEDIA_OUTPUT');
+          return;
+        }
+        if (twitchMode) {
+          await this._prepareForTwitch(task, finalDest);
           return;
         }
         // The live ended normally after one or more drops: one file, not several.
@@ -1104,7 +1133,9 @@ class YtDlpManager {
         parts: [],
         url: record.url,
         options: { ...record.options },
-        isTikTokPhoto: false
+        isTikTokPhoto: false,
+        twitchSource: record.twitchSource,
+        twitchDuration: record.twitchDuration
       });
       if (record.destination) this.destinations.set(record.id, record.destination);
     }
@@ -1230,7 +1261,7 @@ class YtDlpManager {
     }
 
     // Completed/history tasks have no process. Deleting them cannot affect queue state.
-    if (record?.status === 'completed' && deleteFiles !== true) {
+    if ((record?.status === 'completed' || record?.keepFile) && deleteFiles !== true) {
       this.sendLog(id, this.language === 'fr' ? 'Retiré de l’historique ; le fichier est conservé.' : 'Removed from history; the file is kept.');
       return;
     }
@@ -1242,7 +1273,7 @@ class YtDlpManager {
 }
 
 // The manager is split by concern; these classes only hold methods.
-for (const Mixin of [Aria2Tasks, TikTokPhotoTasks, MediaTools]) {
+for (const Mixin of [Aria2Tasks, TikTokPhotoTasks, MediaTools, TwitchTasks]) {
   for (const name of Object.getOwnPropertyNames(Mixin.prototype)) {
     if (name !== 'constructor') Object.defineProperty(YtDlpManager.prototype, name, Object.getOwnPropertyDescriptor(Mixin.prototype, name));
   }

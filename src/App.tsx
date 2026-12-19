@@ -12,7 +12,7 @@ import HistoryManager from './components/HistoryManager';
 import LinksModal from './components/LinksModal';
 import Tools from './components/Tools';
 import { queueLinks } from './queueLinks';
-import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult, AccountStatus, SignInResult } from './types';
+import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult, AccountStatus, SignInResult, TwitchReport } from './types';
 import locales from './locales.json';
 
 type Unsubscribe = () => void;
@@ -32,6 +32,9 @@ declare global {
       getTasks: () => Promise<StoredTask[]>;
       probeUrl: (url: string) => Promise<UrlProbe>;
       onDownloadSegments: (callback: (data: { id: string; segments: number[]; connections: number }) => void) => Unsubscribe;
+      onTwitchReport: (callback: (data: { id: string; report: TwitchReport; size: string }) => void) => Unsubscribe;
+      reencodeTask: (id: string) => Promise<{ success: boolean; id?: string; error?: string }>;
+      updateYtDlp: () => Promise<{ success: boolean; version: string; updated: boolean }>;
       onTorrentFiles: (callback: (data: TorrentFileChoice) => void) => Unsubscribe;
       getFileChoices: () => Promise<TorrentFileChoice[]>;
       selectTorrentFiles: (id: string, indexes: number[]) => Promise<{ success: boolean; error?: string }>;
@@ -45,7 +48,7 @@ declare global {
       cancelAfterDone: () => Promise<boolean>;
       onQueueOrder: (callback: (data: { waiting: string[]; held: boolean }) => void) => Unsubscribe;
       onDownloadState: (callback: (data: { id: string; status: DownloadTask['status'] }) => void) => Unsubscribe;
-      onDownloadMeta: (callback: (data: { id: string; category: DownloadCategory; outputFolder: string }) => void) => Unsubscribe;
+      onDownloadMeta: (callback: (data: { id: string; category: DownloadCategory; outputFolder: string; outputProfile?: DownloadOptions['outputProfile'] }) => void) => Unsubscribe;
       onAfterDone: (callback: (data: AfterDoneState) => void) => Unsubscribe;
       onClipboardUrl: (callback: (data: { url: string; kind: string }) => void) => Unsubscribe;
       onBrowserLinks: (callback: (data: BrowserLinks) => void) => Unsubscribe;
@@ -247,8 +250,8 @@ export default function App() {
         setTasks(prev => prev.map(task => task.id === id ? { ...task, status, speed: status === 'paused' ? '' : task.speed } : task));
       }));
 
-      unsubscribers.push(window.electronAPI.onDownloadMeta?.(({ id, category, outputFolder }) => {
-        setTasks(prev => prev.map(task => task.id === id ? { ...task, options: { ...task.options, category, outputFolder } } : task));
+      unsubscribers.push(window.electronAPI.onDownloadMeta?.(({ id, category, outputFolder, outputProfile }) => {
+        setTasks(prev => prev.map(task => task.id === id ? { ...task, options: { ...task.options, category, outputFolder, outputProfile } } : task));
       }));
 
       unsubscribers.push(window.electronAPI.onAfterDone?.((state) => {
@@ -260,6 +263,10 @@ export default function App() {
       }));
 
       window.electronAPI.getFileChoices?.().then((choices) => { if (choices?.length) setFileChoices(choices); }).catch(() => {});
+      unsubscribers.push(window.electronAPI.onTwitchReport?.(({ id, report, size }) => {
+        setTasks(prev => prev.map(task => task.id === id ? { ...task, twitchReport: report, size } : task));
+      }));
+
       unsubscribers.push(window.electronAPI.onTorrentFiles?.((choice) => {
         setFileChoices(prev => [...prev.filter(item => item.id !== choice.id), choice]);
       }));
@@ -419,6 +426,12 @@ export default function App() {
   const handleRedownload = (task: DownloadTask) => {
     handleStartDownload(task.url, { ...task.options });
     setActiveTab('queue');
+  };
+  /** Re-encodes for Twitch in a separate task; the file and its history line stay as they are. */
+  const handleReencode = async (id: string) => {
+    const result = await window.electronAPI?.reencodeTask?.(id);
+    if (result?.success) setActiveTab('queue');
+    return Boolean(result?.success);
   };
   const confirmBrowserLinks = async (data: BrowserLinks, selected: BrowserLinks['links']) => {
     if (licenseStatus === 'FREE' && quota.remainingDownloads <= 0) {
@@ -667,6 +680,7 @@ export default function App() {
               remainingDownloads={quota.remainingDownloads}
               onOpenLicense={() => setShowLicenseModal(true)}
               incomingUrl={incomingUrl}
+              defaultProfile={settings?.outputProfile}
               onGrabbedLinks={setBrowserLinks}
             />
           </div>
@@ -695,6 +709,7 @@ export default function App() {
               onShowInFolder={handleShowInFolder}
               onRedownload={handleRedownload}
               onCut={handleCut}
+              onReencode={handleReencode}
               t={t}
             />
           )}

@@ -4,6 +4,7 @@ import { ShieldAlert, WifiOff, AlertTriangle, Lock, Trash2, FolderOpen, History,
 import CategoryFilter, { CategoryChoice, taskCategory } from './CategoryFilter';
 import { Translator } from '../App';
 import { taskTitle } from '../taskDisplay';
+import TwitchReport, { isTwitchTask, twitchErrorText } from './TwitchReport';
 
 interface HistoryManagerProps {
   tasks: DownloadTask[];
@@ -13,6 +14,7 @@ interface HistoryManagerProps {
   onShowInFolder: (id: string) => void;
   onRedownload: (task: DownloadTask) => void;
   onCut: (task: DownloadTask) => void;
+  onReencode: (id: string) => Promise<boolean>;
   t: Translator;
 }
 
@@ -67,7 +69,7 @@ function ChecksumPanel({ task, t }: { task: DownloadTask; t: Translator }) {
   );
 }
 
-export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, onOpenFile, onShowInFolder, onRedownload, onCut, t }: HistoryManagerProps) {
+export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, onOpenFile, onShowInFolder, onRedownload, onCut, onReencode, t }: HistoryManagerProps) {
   const [query, setQuery] = useState('');
   const [checksumFor, setChecksumFor] = useState<string | null>(null);
   const [category, setCategory] = useState<CategoryChoice>('all');
@@ -148,7 +150,7 @@ export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, 
                 <p className="text-[11px] text-slate-400 truncate" title={task.url}>{task.url}</p>
               )}
               <div className="text-xs text-slate-500 flex gap-2 mt-1">
-                <span className="capitalize">{task.options.engine === 'aria2' ? t('FILE_DOWNLOAD') : task.options.format}</span>
+                <span className="capitalize">{task.options.engine === 'aria2' ? t('FILE_DOWNLOAD') : isTwitchTask(task) ? t('TWITCH_MODE') : task.options.format}</span>
                 <span>•</span>
                 <span>{task.options.ghostMode ? t('GHOST_ON') : t('GHOST_OFF')}</span>
                 {task.size && (<><span>•</span><span>{task.size}</span></>)}
@@ -214,11 +216,14 @@ export default function HistoryManager({ tasks: allTasks, onRemove, onClearAll, 
             </button>
           </div>
 
+          {isTwitchTask(task) && <TwitchReport task={task} onReencode={onReencode} t={t} />}
+
           {checksumFor === task.id && task.status === 'completed' && <ChecksumPanel task={task} t={t} />}
 
           <div className="mt-2">
             {task.status === 'error' ? (() => {
-              const err = getHumanError(task.errorMsg || '');
+              const twitchError = isTwitchTask(task) ? twitchErrorText(task.errorMsg || '', t) : null;
+              const err = twitchError ? { icon: <AlertTriangle/>, text: twitchError, color: 'text-red-600' } : getHumanError(task.errorMsg || '');
               return (
                 <div className="flex items-center gap-2 p-2 rounded-lg border bg-red-500/10 border-red-500/20">
                   <span className={`[&>svg]:w-4 [&>svg]:h-4 ${err.color}`}>

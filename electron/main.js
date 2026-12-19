@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { randomUUID } = require('crypto');
 const YtDlpManager = require('./yt-dlp-manager');
 const { TaskStore } = require('./task-store');
 const { SimpleStore } = require('./simple-store');
@@ -284,6 +285,24 @@ app.whenReady().then(async () => {
   ipcMain.on('start-download', (_event, id, url, options) => {
     startDownload(id, url, options);
   });
+
+  // Re-encodes for Twitch, only on the user's click: the finished file if there is one, else
+  // the best version the site offers. A separate task, so the original record and file are untouched.
+  ipcMain.handle('reencode-task', (_event, id) => {
+    const record = typeof id === 'string' ? taskStore.get(id) : null;
+    if (!dlManager || !record || record.options?.outputProfile !== 'twitch') return { success: false, error: 'TASK_NOT_FOUND' };
+    const file = record.twitchReport ? taskDestination(id) : null;
+    if (!file && !String(record.errorMsg || '').startsWith('TWITCH_NO_H264')) return { success: false, error: 'TWITCH_SOURCE_MISSING' };
+    const { reencodeSource: _previous, ...base } = record.options;
+    const title = record.title;
+    const options = withAccountCookies(record.url, { ...base, title, reencode: true, ...(file ? { reencodeSource: file } : {}) });
+    const newId = randomUUID();
+    sendToRenderer('download-added', { id: newId, url: record.url, options, title });
+    // The quota counted the first attempt; preparing its file again is not a new download.
+    return { success: dlManager.download(newId, record.url, options), id: newId };
+  });
+
+  ipcMain.handle('update-ytdlp', () => (dlManager ? dlManager.updateYtDlp() : { success: false }));
 
   ipcMain.on('cancel-download', (event, id) => {
     if (dlManager) dlManager.cancel(id);

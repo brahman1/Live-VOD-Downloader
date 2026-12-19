@@ -4,6 +4,7 @@ import { XCircle, Play, AlertCircle, HardDrive, ShieldAlert, WifiOff, FileVideo,
 import { Translator, QueueDirection } from '../App';
 import CategoryFilter, { CategoryChoice, taskCategory } from './CategoryFilter';
 import { taskTitle } from '../taskDisplay';
+import { isTwitchTask } from './TwitchReport';
 
 interface QueueManagerProps {
   tasks: DownloadTask[];
@@ -131,7 +132,7 @@ export default function QueueManager({ tasks: allTasks, onCancel, onStopLive, on
                 <p className="text-[11px] text-slate-400 truncate" title={task.url}>{task.url}</p>
               )}
               <div className="text-xs text-slate-500 flex gap-2 mt-1">
-                <span className="capitalize">{task.options.engine === 'aria2' ? t('FILE_DOWNLOAD') : task.options.format}</span>
+                <span className="capitalize">{task.options.engine === 'aria2' ? t('FILE_DOWNLOAD') : isTwitchTask(task) ? t('TWITCH_MODE') : task.options.format}</span>
                 <span>•</span>
                 <span>{task.options.ghostMode ? t('GHOST_ON') : t('GHOST_OFF')}</span>
               </div>

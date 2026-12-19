@@ -3,11 +3,13 @@
 const { clampConcurrency } = require('./download-queue');
 const { TIME } = require('./scheduler');
 const { normalizeRules } = require('./site-rules');
+const { DEFAULT_REENCODE_KBPS, clampBitrate } = require('./twitch-ready');
 
 const COOKIE_BROWSERS = ['chrome', 'firefox', 'edge', 'brave', 'opera', 'vivaldi', 'safari'];
 const LANGUAGES = ['en', 'fr'];
 const PROXY_SCHEMES = /^(https?|socks4a?|socks5h?):\/\/[^\s]+$/i;
 const MAX_SPEED_LIMIT_KBPS = 1_000_000;
+const OUTPUT_PROFILES = ['best', 'twitch'];
 const AFTER_DONE_ACTIONS = ['none', 'sleep', 'shutdown'];
 const BOOLEAN_KEYS = ['organizeByCategory', 'clipboardMonitor', 'notifications', 'scheduleEnabled'];
 
@@ -31,6 +33,10 @@ const DEFAULT_SETTINGS = Object.freeze({
   afterDone: 'none',
   /** Per-site rules: { domain, folder, connections, cookieBrowser }. */
   siteRules: [],
+  /** 'best' keeps the usual choice; 'twitch' prepares videos for a broadcast without re-encoding. */
+  outputProfile: 'best',
+  /** Picture bitrate when the user asks for a re-encode. */
+  twitchBitrateKbps: DEFAULT_REENCODE_KBPS,
 });
 
 /** Returns a complete, valid settings object. Invalid values fall back to the previous or default value. */
@@ -58,6 +64,8 @@ function normalizeSettings(input, base = DEFAULT_SETTINGS) {
   if (TIME.test(src.scheduleStart || '')) out.scheduleStart = src.scheduleStart;
   if (TIME.test(src.scheduleStop || '')) out.scheduleStop = src.scheduleStop;
   if (AFTER_DONE_ACTIONS.includes(src.afterDone)) out.afterDone = src.afterDone;
+  if (OUTPUT_PROFILES.includes(src.outputProfile)) out.outputProfile = src.outputProfile;
+  if (Number.isFinite(Number.parseInt(src.twitchBitrateKbps, 10))) out.twitchBitrateKbps = clampBitrate(src.twitchBitrateKbps);
   if ('siteRules' in src) out.siteRules = normalizeRules(src.siteRules);
 
   return out;

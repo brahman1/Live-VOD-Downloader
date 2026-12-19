@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **"Ready for Twitch" output format**, when adding a video or as the default in the settings: H.264 up to 1080p60 and AAC 48 kHz stereo, without re-encoding the picture. The finished file is checked from start to end (codecs, bitrate, lengths, keyframes, broadcast test) and marked Ready, To check or Not compatible, with the reason.
+- Re-encoding on request only, with the graphics card when it works, time left and cancel.
+
+### Fixed
+- A password written in the proxy address no longer appears in the logs.
+
+---
+
+## Non publié (français)
+
+### Nouveau
+- **Format de sortie « Prêt pour Twitch »**, à l'ajout d'une vidéo ou par défaut dans les réglages : H.264 jusqu'à 1080p60 et AAC 48 kHz stéréo, sans réencoder l'image. Le fichier fini est contrôlé du début à la fin (codecs, débit, durées, images-clés, test de diffusion) et marqué Prêt, À vérifier ou Non compatible, avec la raison.
+- Réencodage seulement à la demande, avec la carte graphique si elle fonctionne, temps restant et annulation.
+
+### Corrigé
+- Un mot de passe écrit dans l'adresse du proxy n'apparaît plus dans les journaux.
+
+---
+
 ## 1.5.2
 
 ### New

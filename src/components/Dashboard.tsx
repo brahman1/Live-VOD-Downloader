@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Download, Link, Shuffle, Sparkles, RefreshCw, Radio, FileVideo, ClipboardPaste, FolderOpen, Loader2, PlayCircle, ShieldCheck, Zap, FileDown, Magnet, Fingerprint } from 'lucide-react';
-import { DownloadOptions, UrlProbe, BrowserLinks, AccountStatus } from '../types';
+import { DownloadOptions, UrlProbe, BrowserLinks, AccountStatus, OutputProfile } from '../types';
 import { Translator } from '../App';
 import BatchAdd from './BatchAdd';
 import SiteGrabber from './SiteGrabber';
@@ -16,6 +16,8 @@ interface DashboardProps {
   onOpenLicense?: () => void;
   /** Link handed over from outside (clipboard monitor); checked right away. */
   incomingUrl?: { url: string; nonce: number } | null;
+  /** Output format chosen in the settings. */
+  defaultProfile?: OutputProfile;
   /** Links found by the site grabber, shown in the link picker. */
   onGrabbedLinks?: (data: BrowserLinks) => void;
 }
@@ -66,7 +68,7 @@ const RETRY_BROWSERS: { id: string; label: string }[] = [
   { id: 'brave', label: 'Brave' },
 ];
 
-export default function Dashboard({ onStartDownload, t, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', remainingDownloads = 10, onOpenLicense, incomingUrl, onGrabbedLinks }: DashboardProps) {
+export default function Dashboard({ onStartDownload, t, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', remainingDownloads = 10, onOpenLicense, incomingUrl, onGrabbedLinks, defaultProfile = 'best' }: DashboardProps) {
   const [url, setUrl] = useState('');
   // We no longer have a manual 'live' vs 'video' tab. It's inferred.
   const [inferredType, setInferredType] = useState<'live' | 'video'>('video');
@@ -77,6 +79,10 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
   const [expectedChecksum, setExpectedChecksum] = useState('');
   
   const [format, setFormat] = useState<DownloadOptions['format']>('optimized');
+  const [outputProfile, setOutputProfile] = useState<OutputProfile>(defaultProfile);
+  useEffect(() => setOutputProfile(defaultProfile), [defaultProfile]);
+  // Lives are recorded as they come: the mode only covers videos and VODs.
+  const twitchMode = inferredType === 'video' && outputProfile === 'twitch';
   const [resolution, setResolution] = useState<'1080' | '720' | '480' | '360'>(() => licenseStatus === 'FREE' ? '720' : '1080');
   const [cookieBrowser, setCookieBrowser] = useState<string>('none');
   const [cookieFilePath, setCookieFilePath] = useState<string>('');
@@ -247,9 +253,10 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
         finalCookieFilePath = (metadata as any).stealthCookiePath;
     }
     
-    onStartDownload(url, { format, resolution, useCookies: finalUseCookies, cookieBrowser: finalCookieBrowser, cookieFilePath: finalCookieFilePath, ghostMode, relentlessMode, autoCut, outputFolder, isLive: inferredType === 'live', title: metadata?.title || undefined, rawUrl: (metadata as any).rawUrl, cookies: (metadata as any).cookies });
+    onStartDownload(url, { format: twitchMode ? 'video_all' : format, outputProfile: twitchMode ? 'twitch' : 'best', resolution, useCookies: finalUseCookies, cookieBrowser: finalCookieBrowser, cookieFilePath: finalCookieFilePath, ghostMode, relentlessMode, autoCut, outputFolder, isLive: inferredType === 'live', title: metadata?.title || undefined, rawUrl: (metadata as any).rawUrl, cookies: (metadata as any).cookies });
     setUrl('');
     setMetadata(null);
+    setOutputProfile(defaultProfile);
   };
 
   const handleDownloadFile = () => {
@@ -559,9 +566,33 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
                     </button>
                   </div>
 
+                  {inferredType === 'video' && (
+                    <fieldset className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+                      <legend className="sr-only">{t('OUTPUT_FORMAT')}</legend>
+                      <div className="text-sm text-slate-900 font-extrabold mb-3" aria-hidden="true">{t('OUTPUT_FORMAT')}</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {(['best', 'twitch'] as const).map(profile => (
+                          <label key={profile} className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${outputProfile === profile ? 'border-purple-500 bg-purple-50' : 'border-slate-200 hover:bg-slate-50'}`}>
+                            <input type="radio" name="output-profile" value={profile} checked={outputProfile === profile} onChange={() => setOutputProfile(profile)} className="mt-0.5 accent-purple-600 cursor-pointer" />
+                            <span>
+                              <span className="block text-sm font-bold text-slate-900">{t(`PROFILE_${profile}`)}</span>
+                              <span className="block text-xs text-slate-600">{t(`PROFILE_${profile}_DESC`)}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
+
                   {/* Format/Options Grid */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                     <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 shadow-sm">
+                     {twitchMode && (
+                       <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 shadow-sm">
+                         <div className="text-sm text-blue-900 font-extrabold mb-2">{t('FORMAT_QUALITY')}</div>
+                         <p className="text-xs text-slate-700 leading-relaxed">{t(licenseStatus === 'FREE' ? 'TWITCH_RULES_FREE' : 'TWITCH_RULES')}</p>
+                       </div>
+                     )}
+                     <div className={`bg-blue-50 border border-blue-100 rounded-xl p-4 shadow-sm ${twitchMode ? 'hidden' : ''}`}>
                         <label className="text-sm text-blue-900 font-extrabold mb-3 block">{t('FORMAT_QUALITY')}</label>
                         <div className="grid grid-cols-2 gap-2">
                         {(inferredType === 'live' ? [
@@ -591,7 +622,7 @@ export default function Dashboard({ onStartDownload, t, outputFolder, setOutputF
 
                      {/* Right Panel Smart Addons or Resolution */}
                      <div className="bg-purple-50 border border-purple-100 rounded-xl p-4 flex flex-col gap-3 shadow-sm">
-                         {inferredType === 'video' && format !== 'audio' && (
+                         {inferredType === 'video' && !twitchMode && format !== 'audio' && (
                             <div className="mb-2">
                               <label className="text-sm text-purple-900 font-extrabold mb-2 block flex items-center justify-between">
                                 <span>{t('RESOLUTION')}</span>
