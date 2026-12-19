@@ -15,6 +15,7 @@ const { USER_AGENTS } = require('./user-agents');
 const Aria2Tasks = require('./manager-aria2');
 const TikTokPhotoTasks = require('./manager-tiktok-photo');
 const MediaTools = require('./manager-media');
+const { redact } = require('./log-redaction');
 
 
 class YtDlpManager {
@@ -427,8 +428,9 @@ class YtDlpManager {
   }
 
   sendLog(id, message) {
-    this.sendToWindow('log', { id, message: message.toString().trim() });
-    console.log(`[${id || 'SYSTEM'}] ${message.toString().trim()}`);
+    const text = redact(message).trim();
+    this.sendToWindow('log', { id, message: text });
+    console.log(`[${id || 'SYSTEM'}] ${text}`);
   }
 
   checkForUpdates() {
