@@ -7,6 +7,7 @@
 - Re-encoding on request only, with the graphics card when it works, time left and cancel.
 
 ### Fixed
+- **Two videos of the same channel published on the same day shared one file name**: the second was shown as finished, but opened the first. File names now carry the video id and the picture height.
 - A password written in the proxy address no longer appears in the logs.
 
 ---
@@ -18,6 +19,7 @@
 - Réencodage seulement à la demande, avec la carte graphique si elle fonctionne, temps restant et annulation.
 
 ### Corrigé
+- **Deux vidéos d'une même chaîne publiées le même jour recevaient le même nom de fichier** : la seconde était annoncée terminée, mais ouvrait la première. Le nom contient maintenant l'identifiant de la vidéo et la hauteur de l'image.
 - Un mot de passe écrit dans l'adresse du proxy n'apparaît plus dans les journaux.
 
 ---

@@ -1,0 +1,19 @@
+'use strict';
+
+// Names of the files yt-dlp writes. Two different downloads must never share a name:
+// yt-dlp would take the second for already downloaded and hand over the first file.
+
+/** Version of the naming below, stored with each download. */
+const NAMES_VERSION = 2;
+
+/** "Channel_20261219_videoId_1080p.mp4"; lives that retry after a drop add the time of each attempt. */
+function outputTemplate(options = {}) {
+  const attempt = options.relentlessMode ? '-%(epoch)s' : '';
+  const base = '%(uploader,channel,title).40s_%(upload_date,epoch)s';
+  // Started by an earlier version and paused since: its partial file has the old name.
+  if (options.namesVersion !== NAMES_VERSION) return `${base}${attempt}.%(ext)s`;
+  const picture = options.format === 'audio' ? '' : `%(height&_{}p|)s${options.format === 'video_only' ? '_video' : ''}`;
+  return `${base}_%(id).60s${picture}${attempt}.%(ext)s`;
+}
+
+module.exports = { NAMES_VERSION, outputTemplate };

@@ -18,6 +18,7 @@ const MediaTools = require('./manager-media');
 const TwitchTasks = require('./manager-twitch');
 const twitchReady = require('./twitch-ready');
 const { redact } = require('./log-redaction');
+const { NAMES_VERSION, outputTemplate } = require('./output-names');
 
 
 class YtDlpManager {
@@ -522,6 +523,7 @@ class YtDlpManager {
     options = {
       ...options,
       outputProfile: options.outputProfile || settings.outputProfile,
+      namesVersion: NAMES_VERSION,
       category,
       baseFolder,
       outputFolder: settings.organizeByCategory
@@ -559,11 +561,6 @@ class YtDlpManager {
   _executeYtDlp(id, url, options) {
     const downloadsDir = options.outputFolder || app.getPath('downloads');
     
-    let suffix = '';
-    if (options.format === 'video_all') suffix = '_VS';
-    else if (options.format === 'video_only') suffix = '_V';
-    else if (options.format === 'audio') suffix = '_S';
-
     const currentTask = this.tasks.get(id);
     let workDir = downloadsDir;
 
@@ -607,7 +604,7 @@ class YtDlpManager {
       '--progress',
       // Multithreading natif (IDM-like)
       ...(targetUrl.includes('youtube') || targetUrl.includes('youtu.be') || options.isLive ? [] : ['--concurrent-fragments', '16']),
-      '-o', twitchMode ? twitchReady.OUTPUT_TEMPLATE : options.relentlessMode ? `%(uploader,channel,title).40s_%(upload_date,epoch)s-%(epoch)s.%(ext)s` : `%(uploader,channel,title).40s_%(upload_date,epoch)s.%(ext)s`
+      '-o', twitchMode ? twitchReady.OUTPUT_TEMPLATE : outputTemplate(options)
     ];
 
     if (targetUrl.includes('tiktok')) {
