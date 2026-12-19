@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.3
 
 ### New
 - **"Ready for Twitch" output format**, when adding a video or as the default in the settings: H.264 up to 1080p60 and AAC 48 kHz stereo, without re-encoding the picture. The finished file is checked from start to end (codecs, bitrate, lengths, keyframes, broadcast test) and marked Ready, To check or Not compatible, with the reason.
@@ -12,7 +12,7 @@
 
 ---
 
-## Non publié (français)
+## 1.5.3 (français)
 
 ### Nouveau
 - **Format de sortie « Prêt pour Twitch »**, à l'ajout d'une vidéo ou par défaut dans les réglages : H.264 jusqu'à 1080p60 et AAC 48 kHz stéréo, sans réencoder l'image. Le fichier fini est contrôlé du début à la fin (codecs, débit, durées, images-clés, test de diffusion) et marqué Prêt, À vérifier ou Non compatible, avec la raison.
