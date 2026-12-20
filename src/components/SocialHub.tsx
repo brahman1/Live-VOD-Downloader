@@ -247,6 +247,8 @@ export default function SocialHub({ onStartDownload, t, onChannels }: SocialHubP
             autoCut: false,
             outputFolder: '',
             isLive: true,
+            // Shown in the list and in the notification instead of the bare link.
+            title: ch.label,
           });
         }
 
@@ -344,6 +346,7 @@ export default function SocialHub({ onStartDownload, t, onChannels }: SocialHubP
       autoCut: false,
       outputFolder: '',
       isLive: true,
+      title: ch.label,
     });
     setChannels(prev => prev.map(c => c.id === ch.id ? { ...c, status: 'live', recordingTaskId: taskId } : c));
   };
