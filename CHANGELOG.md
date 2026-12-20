@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.6.4
+
+### New
+- **Sign in from the app to Kick, Instagram, Facebook, TikTok and X (Twitter)**, besides Twitch and YouTube (Settings > Accounts, or from the error shown under a link). You sign in on the site's own page; the app never sees your password.
+- **YouTube works without installing anything else**: YouTube now asks for JavaScript to be run to get every format. The app provides it itself.
+
+### Changed
+- When a link needs an account, the error offers to sign in from the app, then Firefox if it is installed, then a cookies.txt file. Chrome, Edge and Brave are no longer offered: they no longer let other apps read their cookies.
+
+---
+
+## 1.6.4 (français)
+
+### Nouveau
+- **Connexion depuis l'app à Kick, Instagram, Facebook, TikTok et X (Twitter)**, en plus de Twitch et YouTube (Paramètres > Comptes, ou depuis l'erreur affichée sous un lien). Vous vous connectez sur la page du site lui-même ; l'app ne voit jamais votre mot de passe.
+- **YouTube fonctionne sans rien installer de plus** : YouTube demande désormais d'exécuter du JavaScript pour obtenir tous les formats. L'app le fournit elle-même.
+
+### Modifié
+- Quand un lien demande un compte, l'erreur propose de se connecter depuis l'app, puis Firefox s'il est installé, puis un fichier cookies.txt. Chrome, Edge et Brave ne sont plus proposés : ils ne laissent plus les autres applications lire leurs cookies.
+
+---
+
 ## 1.6.3
 
 ### Fixed
