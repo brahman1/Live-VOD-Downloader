@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.6.3
+
+### Fixed
+- **"Restart & install" crashed** with an error window (spawn EACCES) instead of starting the update. The installer is now started with the Windows administrator prompt. If it still cannot start, the app says so and opens the installer's folder.
+
+Versions up to 1.6.2 have this bug: to move to 1.6.3, download the installer from the website and run it once. It replaces the installed version and keeps the list, the settings and the licence.
+
+---
+
+## 1.6.3 (français)
+
+### Corrigé
+- **« Redémarrer et installer » plantait** avec une fenêtre d'erreur (spawn EACCES) au lieu de lancer la mise à jour. L'installeur est maintenant lancé avec la demande d'autorisation administrateur de Windows. S'il ne peut toujours pas démarrer, l'app l'indique et ouvre le dossier de l'installeur.
+
+Les versions jusqu'à la 1.6.2 ont ce bug : pour passer en 1.6.3, téléchargez l'installeur depuis le site et lancez-le une fois. Il remplace la version installée et conserve la liste, les réglages et la licence.
+
+---
+
 ## 1.6.2
 
 ### Fixed
