@@ -710,6 +710,7 @@ export default function App() {
             remainingDownloads={quota.remainingDownloads}
             onOpenLicense={() => setShowLicenseModal(true)}
             onDone={() => { setShowBatch(false); showDownloads(); }}
+            onClose={() => setShowBatch(false)}
           />
         </Dialog>
       )}

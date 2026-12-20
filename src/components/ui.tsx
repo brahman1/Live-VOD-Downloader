@@ -1,4 +1,4 @@
-import { ButtonHTMLAttributes, ReactNode } from 'react';
+import { ButtonHTMLAttributes, ReactNode, useEffect, useRef } from 'react';
 
 export const APP_NAME = 'Aval';
 
@@ -117,13 +117,24 @@ export function Switch({ checked, onChange, label, hint }: { checked: boolean; o
 
 /** Centered box above the window, closed by Escape or a click outside. */
 export function Dialog({ title, onClose, children, width = 'max-w-xl' }: { title: string; onClose: () => void; children: ReactNode; width?: string }) {
+  const panel = useRef<HTMLDivElement>(null);
+  // Read while rendering: a field of the dialog that focuses itself does so before any effect runs.
+  const opener = useRef(document.activeElement as HTMLElement | null);
+
+  // Focus enters the dialog (so Escape closes it) and returns to where it was afterwards.
+  useEffect(() => {
+    const previous = opener.current;
+    if (panel.current && !panel.current.contains(document.activeElement)) panel.current.focus();
+    return () => previous?.focus?.();
+  }, []);
+
   return (
     <div
       className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-6"
       onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}
       onKeyDown={event => { if (event.key === 'Escape') onClose(); }}
     >
-      <div role="dialog" aria-modal="true" aria-label={title} className={cx('w-full max-h-full overflow-auto bg-surface border border-line rounded-xl shadow-2xl', width)}>
+      <div ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={cx('w-full max-h-full overflow-auto bg-surface border border-line rounded-xl shadow-2xl focus:outline-none', width)}>
         {children}
       </div>
     </div>

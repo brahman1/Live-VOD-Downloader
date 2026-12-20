@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
-import { FileText, Loader2 } from 'lucide-react';
+import { FileText, Loader2, X } from 'lucide-react';
 import { DownloadOptions } from '../types';
 import { Translator } from '../App';
 import { queueLinks } from '../queueLinks';
-import { Button } from './ui';
+import { Button, IconButton } from './ui';
 
 const MAX_BATCH = 500;
 
@@ -23,10 +23,11 @@ interface BatchAddProps {
   onOpenLicense?: () => void;
   /** Called once the links are in the list. */
   onDone?: () => void;
+  onClose?: () => void;
 }
 
 /** Paste many links (or import a .txt) and queue them all: files go to aria2, pages to yt-dlp. */
-export default function BatchAdd({ onStartDownload, t, outputFolder, licenseStatus, remainingDownloads, onOpenLicense, onDone }: BatchAddProps) {
+export default function BatchAdd({ onStartDownload, t, outputFolder, licenseStatus, remainingDownloads, onOpenLicense, onDone, onClose }: BatchAddProps) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -57,9 +58,12 @@ export default function BatchAdd({ onStartDownload, t, outputFolder, licenseStat
 
   return (
     <div className="p-4 space-y-3">
-      <div>
-        <h2 className="text-base font-semibold text-ink">{t('BATCH_TITLE')}</h2>
-        <p className="text-xs text-ink2 mt-0.5">{t('BATCH_DESC')}</p>
+      <div className="flex items-start gap-3">
+        <div className="flex-1 min-w-0">
+          <h2 className="text-base font-semibold text-ink">{t('BATCH_TITLE')}</h2>
+          <p className="text-xs text-ink2 mt-0.5">{t('BATCH_DESC')}</p>
+        </div>
+        {onClose && <IconButton label={t('DETAIL_CLOSE_SHORT')} onClick={onClose} className="-mt-1 -mr-1"><X /></IconButton>}
       </div>
       <textarea
         value={text}

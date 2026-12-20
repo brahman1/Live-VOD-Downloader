@@ -241,8 +241,8 @@ export default function DownloadList({ tasks, queueOrder, queueHeld, settings, s
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      <div className="flex items-center gap-1 px-3.5 py-2 border-b border-line">
-        <div role="tablist" aria-label={t('KIND_LABEL')} className="flex gap-0.5">
+      <div className="@container flex items-center gap-1 px-3.5 py-2 border-b border-line">
+        <div role="tablist" aria-label={t('KIND_LABEL')} className="flex gap-0.5 shrink-0">
           {KIND_TABS.map(tab => {
             const count = tab.id === 'all' ? inScope.length : inScope.filter(task => taskKind(task) === tab.id).length;
             return (
@@ -252,7 +252,7 @@ export default function DownloadList({ tasks, queueOrder, queueHeld, settings, s
                 role="tab"
                 aria-selected={kind === tab.id}
                 onClick={() => setKind(tab.id)}
-                className={cx('h-7 px-2.5 rounded-md text-[13px] transition-colors', kind === tab.id ? 'bg-raised text-ink font-semibold' : 'text-ink2 hover:text-ink')}
+                className={cx('h-7 px-2.5 rounded-md text-[13px] whitespace-nowrap transition-colors', kind === tab.id ? 'bg-raised text-ink font-semibold' : 'text-ink2 hover:text-ink')}
               >
                 {t(tab.label)}{tab.id !== 'all' && count > 0 && <span className="ml-1.5 text-xs text-ink3 font-normal">{count}</span>}
               </button>
@@ -260,8 +260,8 @@ export default function DownloadList({ tasks, queueOrder, queueHeld, settings, s
           })}
         </div>
 
-        <div className="ml-auto flex items-center gap-1.5">
-          <label className="flex items-center gap-1.5 h-7 w-44 px-2 rounded-md border border-line bg-panel focus-within:border-accent">
+        <div className="ml-auto flex items-center gap-1.5 min-w-0">
+          <label className="flex items-center gap-1.5 h-7 w-44 min-w-20 shrink px-2 rounded-md border border-line bg-panel focus-within:border-accent">
             <Search className="w-3.5 h-3.5 text-ink3 shrink-0" />
             <input
               type="search"
@@ -273,9 +273,9 @@ export default function DownloadList({ tasks, queueOrder, queueHeld, settings, s
             />
           </label>
           {running.length > 0 ? (
-            <Button size="sm" variant="ghost" onClick={() => running.forEach(task => handlers.onPause(task.id))}><Pause className="w-3.5 h-3.5" />{t('LIST_PAUSE_ALL')}</Button>
+            <Button size="sm" variant="ghost" title={t('LIST_PAUSE_ALL')} aria-label={t('LIST_PAUSE_ALL')} className="shrink-0" onClick={() => running.forEach(task => handlers.onPause(task.id))}><Pause className="w-3.5 h-3.5" /><span className="hidden @2xl:inline">{t('LIST_PAUSE_ALL')}</span></Button>
           ) : paused.length > 0 ? (
-            <Button size="sm" variant="ghost" onClick={() => paused.forEach(task => handlers.onResume(task.id))}><Play className="w-3.5 h-3.5" />{t('LIST_RESUME_ALL')}</Button>
+            <Button size="sm" variant="ghost" title={t('LIST_RESUME_ALL')} aria-label={t('LIST_RESUME_ALL')} className="shrink-0" onClick={() => paused.forEach(task => handlers.onResume(task.id))}><Play className="w-3.5 h-3.5" /><span className="hidden @2xl:inline">{t('LIST_RESUME_ALL')}</span></Button>
           ) : null}
           {finished > 0 && (confirmClear ? (
             <Button size="sm" variant="danger" onClick={() => { setConfirmClear(false); onClearFinished(); }}>{t('LIST_CLEAR_CONFIRM')}</Button>
