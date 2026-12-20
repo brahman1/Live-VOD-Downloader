@@ -14,6 +14,7 @@ async function startBridge() {
     getToken: () => token,
     setToken: (value) => { token = value; },
     version: '9.9.9',
+    getLanguage: () => 'fr',
     onIntercept: (data) => received.intercept.push(data),
     onLinks: (data) => received.links.push(data),
   });
@@ -37,7 +38,7 @@ test('only extension origins are answered', async () => {
     assert.equal((await call('/ping', { method: 'GET', origin: null })).status, 403);
     const ping = await call('/ping', { method: 'GET', origin: 'moz-extension://1234-abcd' });
     assert.equal(ping.status, 200);
-    assert.deepEqual(await ping.json(), { app: 'livevault', version: '9.9.9', paired: false });
+    assert.deepEqual(await ping.json(), { app: 'livevault', version: '9.9.9', language: 'fr', paired: false });
     // What Chrome really sends: POST carries the extension Origin, GET from an extension carries none.
     assert.equal((await call('/ping', { origin: ORIGIN })).status, 200);
     assert.equal((await call('/ping', { origin: null })).status, 403);

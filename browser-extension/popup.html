@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html>
 <head>
   <meta charset="utf-8">
   <title>Aval</title>
@@ -27,28 +27,29 @@
 <body>
   <main>
     <h1>Aval</h1>
-    <div id="status" class="status"><span class="dot"></span><span id="statusText">Recherche de l'application…</span></div>
+    <div id="status" class="status"><span class="dot"></span><span id="statusText" data-t="searching"></span></div>
 
     <section id="pairing" hidden>
-      <p class="hint">Dans l'application : Réglages → Extension navigateur → « Générer un code ». Saisissez-le ici.</p>
+      <p class="hint" data-t="pairingHint"></p>
       <div class="row">
         <input id="code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off">
-        <button id="pairBtn">Associer</button>
+        <button id="pairBtn" data-t="pair"></button>
       </div>
     </section>
 
     <section id="options">
-      <label>Capturer les téléchargements du navigateur <input id="captureDownloads" type="checkbox"></label>
-      <label>Taille minimale capturée (Mo) <input id="minCaptureMB" type="number" min="0" max="100000" step="1"></label>
-      <label>Envoyer les cookies du site <input id="sendCookies" type="checkbox"></label>
-      <label>Bouton de téléchargement sur les vidéos <input id="videoButton" type="checkbox"></label>
+      <label><span data-t="captureDownloads"></span> <input id="captureDownloads" type="checkbox"></label>
+      <label><span data-t="minCapture"></span> <input id="minCaptureMB" type="number" min="0" max="100000" step="1"></label>
+      <label><span data-t="sendCookies"></span> <input id="sendCookies" type="checkbox"></label>
+      <label><span data-t="videoButton"></span> <input id="videoButton" type="checkbox"></label>
       <button id="showSitesBtn" class="secondary" hidden></button>
-      <p class="hint">Les cookies permettent de télécharger les fichiers protégés par une connexion. Ils restent sur cet ordinateur.</p>
+      <p class="hint" data-t="cookiesHint"></p>
     </section>
 
     <p id="error" class="error"></p>
-    <button id="unpairBtn" class="secondary" hidden>Dissocier ce navigateur</button>
+    <button id="unpairBtn" class="secondary" hidden data-t="unpair"></button>
   </main>
+  <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

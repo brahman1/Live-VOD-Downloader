@@ -106,8 +106,9 @@ function safeEqual(a, b) {
  * - Requests never start a download by themselves: the app asks the user.
  */
 class BridgeServer {
-  constructor({ getToken, setToken, version = '', onIntercept, onLinks, log = () => {} }) {
+  constructor({ getToken, setToken, version = '', getLanguage = () => '', onIntercept, onLinks, log = () => {} }) {
     this.getToken = getToken;
+    this.getLanguage = getLanguage;
     this.setToken = setToken;
     this.version = version;
     this.onIntercept = onIntercept;
@@ -176,7 +177,8 @@ class BridgeServer {
     const path = (req.url || '').split('?')[0];
     // Chrome sends no Origin header on an extension's GET, so the extension pings with POST.
     if ((req.method === 'GET' || req.method === 'POST') && path === '/ping') {
-      return send(200, { app: APP_ID, version: this.version, paired: this._authorized(req) });
+      // The language lets the extension speak like the app; it says nothing about the user.
+      return send(200, { app: APP_ID, version: this.version, language: this.getLanguage(), paired: this._authorized(req) });
     }
     if (req.method !== 'POST' || !['/pair', '/intercept', '/links'].includes(path)) return send(404, { success: false });
     if (path !== '/pair' && !this._authorized(req)) return send(401, { success: false, error: 'NOT_PAIRED' });

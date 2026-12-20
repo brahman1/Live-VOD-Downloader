@@ -504,6 +504,7 @@ app.whenReady().then(async () => {
     getToken: () => store.get('bridge_token', ''),
     setToken: (token) => store.set('bridge_token', token),
     version: app.getVersion(),
+    getLanguage: () => getSettings().language,
     log: (message) => console.log(`[Bridge] ${message}`),
     onIntercept: (data) => {
       console.log(`[Bridge] ${data.mode} stream request from the extension.`);

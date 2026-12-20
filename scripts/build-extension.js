@@ -8,7 +8,7 @@ const path = require('path');
 
 const SRC = path.join(__dirname, '..', 'browser-extension');
 const OUT = path.join(__dirname, '..', 'dist-extension');
-const FILES = ['background.js', 'content.js', 'popup.html', 'popup.js'];
+const FILES = ['i18n.js', 'background.js', 'content.js', 'popup.html', 'popup.js'];
 // Icons and the name and description in each language (required by the stores).
 const FOLDERS = ['icons', '_locales'];
 const FIREFOX_ID = 'live-vod-downloader@livevault.app';
@@ -17,7 +17,7 @@ function firefoxManifest(manifest) {
   const { service_worker: worker, ...background } = manifest.background;
   return {
     ...manifest,
-    background: { ...background, scripts: [worker] },
+    background: { ...background, scripts: ['i18n.js', worker] },
     browser_specific_settings: { gecko: { id: FIREFOX_ID, strict_min_version: '115.0' } },
   };
 }

@@ -2,6 +2,18 @@
 // Talks to the desktop app over a local HTTP bridge (127.0.0.1:9090-9099),
 // authenticated with a token obtained by pairing with a code shown in the app.
 
+// Chrome loads i18n.js here; Firefox lists it before this script in the manifest.
+if (typeof avalTexts === 'undefined') importScripts('i18n.js');
+
+// Texts follow the app's language (stored when the app is found), else the browser's.
+let T = avalTexts('', chrome.i18n.getUILanguage());
+chrome.storage.local.get('appLanguage').then(({ appLanguage }) => { T = avalTexts(appLanguage, chrome.i18n.getUILanguage()); });
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes.appLanguage) return;
+  T = avalTexts(changes.appLanguage.newValue, chrome.i18n.getUILanguage());
+  createMenus();
+});
+
 const PORTS = [9090, 9091, 9092, 9093, 9094, 9095, 9096, 9097, 9098, 9099];
 const DEFAULT_SETTINGS = { captureDownloads: true, sendCookies: false, minCaptureMB: 10, videoButton: true, hiddenSites: [] };
 // Browser downloads with these extensions go to the app (IDM-style capture).
@@ -41,13 +53,21 @@ async function ping(port, token) {
 /** Finds the running app: last known port first, then every bridge port. */
 async function findApp() {
   const { token, port } = await getStored();
+  const remember = async (app) => {
+    const { appLanguage } = await chrome.storage.local.get('appLanguage');
+    if (app.language && app.language !== appLanguage) await chrome.storage.local.set({ appLanguage: app.language });
+    return app;
+  };
   if (port) {
     const known = await ping(port, token);
-    if (known) return known;
+    if (known) return remember(known);
   }
   const results = await Promise.all(PORTS.map(p => ping(p, token)));
   const found = results.find(Boolean) || null;
-  if (found) await chrome.storage.local.set({ port: found.port });
+  if (found) {
+    await chrome.storage.local.set({ port: found.port });
+    await remember(found);
+  }
   return found;
 }
 
@@ -83,7 +103,7 @@ function flagError(error) {
   const message = String(error?.message || error);
   chrome.action.setBadgeBackgroundColor({ color: '#dc2626' });
   chrome.action.setBadgeText({ text: '!' });
-  chrome.action.setTitle({ title: `Aval — ${message === 'NOT_PAIRED' ? 'appairage requis (cliquez ici)' : message === 'APP_NOT_RUNNING' ? 'application fermée' : message}` });
+  chrome.action.setTitle({ title: `Aval — ${message === 'NOT_PAIRED' ? T.titlePairing : message === 'APP_NOT_RUNNING' ? T.titleAppClosed : message}` });
 }
 
 function clearError() {
@@ -129,7 +149,7 @@ function getKind(url) {
   if (lower.includes('.m3u8')) return 'HLS';
   if (lower.includes('.mpd')) return 'DASH';
   if (lower.includes('pull-flv') || lower.includes('.flv')) return 'FLV';
-  if (/\.(mp4|webm|mov|mkv)(?:$|[?#])/.test(lower)) return 'Fichier vidéo';
+  if (/\.(mp4|webm|mov|mkv)(?:$|[?#])/.test(lower)) return T.videoFile;
   return null;
 }
 
@@ -187,6 +207,15 @@ async function sendStreamRequest(request, sender) {
       'user-agent': headers['user-agent'] || '',
     },
   });
+}
+
+/** An image under the pointer: a plain file for the app (confirmed there, like a link). */
+async function sendImage(request) {
+  const url = new URL(String(request.url || ''));
+  const page = new URL(String(request.pageUrl || ''));
+  if (!['http:', 'https:'].includes(url.protocol) || !['http:', 'https:'].includes(page.protocol)) throw new Error('Invalid image URL');
+  const fileName = String(request.fileName || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').slice(0, 120);
+  await appPost('/links', { source: 'link', pageUrl: page.href, referer: page.href, links: [{ url: url.href, fileName }] });
 }
 
 // ---------------------------------------------------------------------------
@@ -256,10 +285,10 @@ chrome.downloads.onCreated.addListener(async (item) => {
 
 function createMenus() {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'lvdl-link', title: 'Télécharger le lien avec Aval', contexts: ['link'] });
-    chrome.contextMenus.create({ id: 'lvdl-media', title: 'Télécharger ce média avec Aval', contexts: ['video', 'audio'] });
-    chrome.contextMenus.create({ id: 'lvdl-page', title: 'Télécharger la vidéo de cette page', contexts: ['page'] });
-    chrome.contextMenus.create({ id: 'lvdl-all', title: 'Tout télécharger sur cette page…', contexts: ['page'] });
+    chrome.contextMenus.create({ id: 'lvdl-link', title: T.menuLink, contexts: ['link'] });
+    chrome.contextMenus.create({ id: 'lvdl-media', title: T.menuMedia, contexts: ['video', 'audio', 'image'] });
+    chrome.contextMenus.create({ id: 'lvdl-page', title: T.menuPage, contexts: ['page'] });
+    chrome.contextMenus.create({ id: 'lvdl-all', title: T.menuAll, contexts: ['page'] });
   });
 }
 chrome.runtime.onInstalled.addListener(createMenus);
@@ -292,7 +321,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     try {
       links = await chrome.tabs.sendMessage(tab.id, { action: 'collect_links' });
     } catch {
-      flagError(new Error('Rechargez la page puis réessayez'));
+      flagError(new Error(T.reloadPage));
       return;
     }
     if (Array.isArray(links) && links.length > 0) {
@@ -317,6 +346,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   };
   if (request.action === 'download') return reply(sendStreamRequest(request, sender).then(clearError));
+  if (request.action === 'download_image') return reply(sendImage(request).then(clearError));
   if (request.action === 'status') {
     return reply((async () => {
       const app = await findApp();

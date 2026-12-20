@@ -1,56 +1,28 @@
-// In-page part of the extension: a small download button attached to the page's main video,
-// shown when the pointer is over the video. One click sends the page to the app; the arrow
-// offers the direct streams spotted on the page, the site session and hiding the button.
+// In-page part of the extension: a small download button on what is under the pointer —
+// a playing video, a video thumbnail (YouTube home, channel pages, feeds) or a large image.
+// One click sends that video's link (or the image) to the app; the arrow offers the direct
+// streams spotted on the page, the site session and hiding the button.
 // It also collects the page links for "Download all".
 
-const FR = (navigator.language || '').toLowerCase().startsWith('fr');
-const TEXT = FR ? {
-  download: 'Télécharger',
-  record: 'Enregistrer',
-  more: 'Plus de choix',
-  sending: 'Envoi…',
-  added: 'Ajouté à l’app',
-  pageVideo: 'Vidéo de la page',
-  pageLive: 'Live de la page',
-  recommended: 'recommandé',
-  directStream: 'Flux direct',
-  useSession: 'Utiliser ma session sur ce site',
-  useSessionHint: 'Pour le contenu réservé aux abonnés ou aux membres.',
-  hideVideo: 'Masquer pour cette vidéo',
-  hideSite: 'Masquer sur ce site',
-  appClosed: 'Ouvrez Aval, puis réessayez.',
-  notPaired: 'Extension non associée : cliquez sur son icône et entrez le code affiché dans l’app.',
-  failed: 'Échec de l’envoi : ',
-  confirmInApp: 'Choisissez la qualité dans l’app.',
-} : {
-  download: 'Download',
-  record: 'Record',
-  more: 'More choices',
-  sending: 'Sending…',
-  added: 'Added to the app',
-  pageVideo: 'Video of this page',
-  pageLive: 'Live of this page',
-  recommended: 'recommended',
-  directStream: 'Direct stream',
-  useSession: 'Use my session on this site',
-  useSessionHint: 'For subscriber-only or members-only content.',
-  hideVideo: 'Hide for this video',
-  hideSite: 'Hide on this site',
-  appClosed: 'Open Aval, then try again.',
-  notPaired: 'Extension not paired: click its icon and enter the code shown in the app.',
-  failed: 'Could not send: ',
-  confirmInApp: 'Pick the quality in the app.',
-};
+// Texts: the app's language once the extension has found the app, else the browser's (i18n.js).
+let TEXT = avalTexts('', navigator.language);
 
-const MIN_WIDTH = 240;   // smaller videos (ads, previews, GIFs) get no button
+const MIN_WIDTH = 240;          // smaller videos (ads, previews, GIFs) get no button
 const MIN_HEIGHT = 135;
-const INTRO_MS = 3500;   // visible this long when a video first appears
+const MIN_THUMB_WIDTH = 160;    // a link to a video must look like a thumbnail, not a title
+const MIN_THUMB_HEIGHT = 90;
+const MIN_IMAGE_WIDTH = 200;    // icons, avatars and emoji get no button
+const MIN_IMAGE_HEIGHT = 150;
+const INTRO_MS = 3500;          // visible this long when a page's main video first appears
+const LEAVE_MS = 350;           // the button stays this long after the pointer leaves its target
 
 const candidates = new Map();
 let settings = { videoButton: true, sendCookies: false, hiddenSites: [] };
 let currentPageUrl = '';
 let hiddenForPage = false;
-let video = null;
+let pageVideo = null;           // the page's own player, on a video page
+let target = null;              // { kind: 'video' | 'link' | 'image', el, url }
+let leftAt = 0;
 let ui = null;
 let pointer = { x: -1, y: -1 };
 let introUntil = 0;
@@ -76,6 +48,71 @@ function hostLabel(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
 }
 
+// ---------------------------------------------------------------------------
+// Links to one video (thumbnails, posts): the app downloads that link
+// ---------------------------------------------------------------------------
+
+const VIDEO_LINKS = [
+  [/(^|\.)youtube\.com$/, /^\/(watch|shorts\/|live\/)/],
+  [/^youtu\.be$/, /^\/[\w-]{6,}/],
+  [/(^|\.)twitch\.tv$/, /^\/(videos\/\d+|[\w]+\/clip\/)/],
+  [/^clips\.twitch\.tv$/, /^\/[\w-]+/],
+  [/(^|\.)kick\.com$/, /^\/[\w-]+\/videos\//],
+  [/(^|\.)tiktok\.com$/, /^\/@[^/]+\/video\/\d+/],
+  [/(^|\.)instagram\.com$/, /^\/([\w.]+\/)?(p|reel|reels|tv)\/[\w-]+/],
+  [/(^|\.)(x|twitter)\.com$/, /^\/\w+\/status\/\d+\/?(video\/\d+)?$/],
+  [/(^|\.)facebook\.com$/, /^\/(watch\/?|reel\/|[^/]+\/videos\/|share\/[rv]\/)/],
+  [/^fb\.watch$/, /^\/\w+/],
+  [/(^|\.)vimeo\.com$/, /^\/\d+/],
+  [/(^|\.)dailymotion\.com$/, /^\/video\//],
+];
+
+/** The link if it opens one video (not a photo, a profile or a search). */
+function videoLink(href) {
+  let url;
+  try { url = new URL(href, document.baseURI); } catch { return null; }
+  if (!['http:', 'https:'].includes(url.protocol)) return null;
+  const host = url.hostname.toLowerCase();
+  const path = url.pathname + (url.pathname === '/watch' || url.pathname === '/watch/' ? url.search : '');
+  const ok = VIDEO_LINKS.some(([hosts, paths]) => hosts.test(host) && paths.test(path));
+  return ok ? url.href : null;
+}
+
+const isVideoPage = () => Boolean(videoLink(window.location.href)) || isLikelyLivePage();
+
+function bigEnough(rect, width, height) {
+  return rect.width >= width && rect.height >= height;
+}
+
+/** The largest box drawn for a link: the link itself or its thumbnail inside. */
+function thumbnailBox(link) {
+  let best = link.getBoundingClientRect();
+  for (const inner of link.querySelectorAll('img, video, picture, [style*="background-image"]')) {
+    const rect = inner.getBoundingClientRect();
+    if (rect.width * rect.height > best.width * best.height) best = rect;
+  }
+  return best;
+}
+
+/**
+ * The post a video in a feed belongs to (X, Instagram, Facebook, TikTok): the closest link
+ * to one video around it, without leaving the post (an ancestor much larger than the video
+ * would reach the next posts).
+ */
+function postLinkFor(element) {
+  const area = Math.max(1, element.getBoundingClientRect().width * element.getBoundingClientRect().height);
+  let node = element.parentElement;
+  for (let depth = 0; node && depth < 14; depth++, node = node.parentElement) {
+    const rect = node.getBoundingClientRect();
+    if (rect.width * rect.height > area * 6) break;
+    for (const link of node.querySelectorAll('a[href]')) {
+      const url = videoLink(link.getAttribute('href'));
+      if (url) return url;
+    }
+  }
+  return null;
+}
+
 /**
  * The page the app should download for the video under the button. Usually this page, but on
  * Twitch's home and directory pages the player shows another channel: take the channel link
@@ -96,11 +133,85 @@ function pageUrlFor(element) {
   return window.location.href;
 }
 
+// ---------------------------------------------------------------------------
+// Images: the largest version the site offers
+// ---------------------------------------------------------------------------
+
+function largestFromSrcset(img) {
+  let best = null;
+  let bestWidth = 0;
+  for (const part of String(img.srcset || '').split(',')) {
+    const [src, size] = part.trim().split(/\s+/);
+    const width = Number.parseInt(size, 10) || 0;
+    if (src && width > bestWidth) { best = src; bestWidth = width; }
+  }
+  return best;
+}
+
+function imageUrl(img) {
+  let src = largestFromSrcset(img) || img.currentSrc || img.src || '';
+  try {
+    const url = new URL(src, document.baseURI);
+    if (!['http:', 'https:'].includes(url.protocol)) return null;
+    // X serves small copies: name=orig is the uploaded image.
+    if (url.hostname === 'pbs.twimg.com' && url.pathname.startsWith('/media/')) url.searchParams.set('name', 'orig');
+    src = url.href;
+  } catch {
+    return null;
+  }
+  return src;
+}
+
+function imageFileName(img, url) {
+  try {
+    const parsed = new URL(url);
+    let name = decodeURIComponent(parsed.pathname.split('/').pop() || 'image');
+    const format = parsed.searchParams.get('format');
+    if (format && !/\.\w{2,4}$/.test(name)) name += `.${format}`;
+    return name.slice(0, 120);
+  } catch {
+    return (img.alt || 'image').slice(0, 80);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What is under the pointer
+// ---------------------------------------------------------------------------
+
+function targetAt(x, y) {
+  if (x < 0 || y < 0) return null;
+  let image = null;
+  let videoEl = null;
+  for (const element of document.elementsFromPoint(x, y)) {
+    if (ui && element === ui.host) continue;
+    // A thumbnail of a video (also under YouTube's hover preview): that video's link.
+    const link = element.closest && element.closest('a[href]');
+    if (link) {
+      const url = videoLink(link.getAttribute('href'));
+      if (url && url !== window.location.href && bigEnough(thumbnailBox(link), MIN_THUMB_WIDTH, MIN_THUMB_HEIGHT)) {
+        return { kind: 'link', el: link, url };
+      }
+    }
+    if (!videoEl && element.tagName === 'VIDEO' && bigEnough(element.getBoundingClientRect(), MIN_WIDTH, MIN_HEIGHT)) videoEl = element;
+    if (!image && element.tagName === 'IMG' && bigEnough(element.getBoundingClientRect(), MIN_IMAGE_WIDTH, MIN_IMAGE_HEIGHT)
+      && (!element.naturalWidth || element.naturalWidth >= 300)) image = element;
+  }
+  if (videoEl) {
+    const url = videoEl === pageVideo || isVideoPage() && !postLinkFor(videoEl) ? pageUrlFor(videoEl) : (postLinkFor(videoEl) || pageUrlFor(videoEl));
+    return { kind: 'video', el: videoEl, url };
+  }
+  if (image) {
+    const url = imageUrl(image);
+    if (url) return { kind: 'image', el: image, url };
+  }
+  return null;
+}
+
 const siteHidden = () => settings.hiddenSites.includes(window.location.hostname);
 const enabled = () => settings.videoButton && !siteHidden() && !hiddenForPage;
 
 // ---------------------------------------------------------------------------
-// Settings (shared with the popup through chrome.storage)
+// Settings and language (shared with the popup through chrome.storage)
 // ---------------------------------------------------------------------------
 
 function applySettings(stored) {
@@ -108,13 +219,23 @@ function applySettings(stored) {
   if (!Array.isArray(settings.hiddenSites)) settings.hiddenSites = [];
   refresh();
 }
-chrome.storage.local.get('settings').then(({ settings: stored }) => applySettings(stored)).catch(() => {});
+function applyLanguage(appLanguage) {
+  TEXT = avalTexts(appLanguage, navigator.language);
+  if (ui) { ui.host.remove(); ui = null; menuOpen = false; }
+  refresh();
+}
+chrome.storage.local.get(['settings', 'appLanguage']).then(({ settings: stored, appLanguage }) => {
+  TEXT = avalTexts(appLanguage, navigator.language);
+  applySettings(stored);
+}).catch(() => {});
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.settings) applySettings(changes.settings.newValue);
+  if (area !== 'local') return;
+  if (changes.settings) applySettings(changes.settings.newValue);
+  if (changes.appLanguage) applyLanguage(changes.appLanguage.newValue);
 });
 
 // ---------------------------------------------------------------------------
-// Which video gets the button
+// The page's own player (on a video page)
 // ---------------------------------------------------------------------------
 
 function mainVideo() {
@@ -217,32 +338,38 @@ function buildUi() {
 
 function mountPoint() {
   const full = document.fullscreenElement;
-  return full && video && full.contains(video) ? full : document.documentElement;
+  return full && target && full.contains(target.el) ? full : document.documentElement;
 }
+
+const targetIsLive = () => Boolean(target) && target.kind !== 'image' && isLikelyLivePage(target.url);
 
 function renderMain() {
   if (!ui) return;
-  const live = isLikelyLivePage();
+  const live = targetIsLive();
+  const label = target?.kind === 'image' ? TEXT.downloadImage : live ? TEXT.record : TEXT.download;
   ui.pill.classList.toggle('done', state === 'done');
   ui.pill.classList.toggle('error', state === 'error');
   ui.main.disabled = state === 'sending';
   if (state === 'sending') ui.main.innerHTML = `<span class="spin"></span>${TEXT.sending}`;
   else if (state === 'done') ui.main.innerHTML = `${ICON_CHECK}${TEXT.added}`;
-  else ui.main.innerHTML = live ? `<span class="live"></span>${TEXT.record}` : `${ICON_DOWNLOAD}${TEXT.download}`;
-  ui.main.setAttribute('aria-label', `${live ? TEXT.record : TEXT.download} — Aval`);
+  else ui.main.innerHTML = live ? `<span class="live"></span>${label}` : `${ICON_DOWNLOAD}${label}`;
+  ui.main.setAttribute('aria-label', `${label} — Aval`);
 }
 
 function renderMenu() {
-  const live = isLikelyLivePage();
-  const streams = [...candidates.values()].slice(-4).reverse();
+  const live = targetIsLive();
+  const kind = target?.kind || 'video';
+  // Streams spotted on the page belong to the page's own player, not to a thumbnail or an image.
+  const streams = kind === 'video' ? [...candidates.values()].slice(-4).reverse() : [];
   const escape = (value) => String(value).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const mainLabel = kind === 'image' ? TEXT.downloadImage : live ? TEXT.pageLive : TEXT.pageVideo;
   ui.menu.innerHTML = `
-    <button class="item" type="button" role="menuitem" data-mode="page">${live ? TEXT.pageLive : TEXT.pageVideo}<span class="tag">${TEXT.recommended}</span></button>
+    <button class="item" type="button" role="menuitem" data-mode="page">${mainLabel}<span class="tag">${TEXT.recommended}</span></button>
     ${streams.map((candidate, index) => `<button class="item" type="button" role="menuitem" data-stream="${index}">
       <span>${TEXT.directStream} · ${escape(candidate.kind || 'video')}<br><small>${escape(hostLabel(candidate.url))}</small></span></button>`).join('')}
-    <div class="sep"></div>
+    ${kind === 'image' ? '' : `<div class="sep"></div>
     <label class="check"><input type="checkbox" class="cookies" ${settings.sendCookies ? 'checked' : ''}>
-      <span>${TEXT.useSession}<small>${TEXT.useSessionHint}</small></span></label>
+      <span>${TEXT.useSession}<small>${TEXT.useSessionHint}</small></span></label>`}
     <div class="sep"></div>
     <button class="item quiet" type="button" role="menuitem" data-hide="page">${TEXT.hideVideo}</button>
     <button class="item quiet" type="button" role="menuitem" data-hide="site">${TEXT.hideSite}<small>${escape(window.location.hostname.replace(/^www\./, ''))}</small></button>`;
@@ -250,7 +377,7 @@ function renderMenu() {
   ui.menu.querySelectorAll('[data-stream]').forEach((item) => item.addEventListener('click', () => {
     startDownload({ mode: 'direct', selectedUrl: streams[Number(item.dataset.stream)].url });
   }));
-  ui.menu.querySelector('.cookies').addEventListener('change', (event) => {
+  ui.menu.querySelector('.cookies')?.addEventListener('change', (event) => {
     settings.sendCookies = event.target.checked;
     send({ action: 'save_settings', settings: { sendCookies: settings.sendCookies } });
   });
@@ -288,38 +415,69 @@ function setState(next, ms) {
 }
 
 async function startDownload({ mode, selectedUrl }) {
-  if (state === 'sending') return;
+  if (state === 'sending' || !target) return;
+  const sent = target;
   setMenu(false);
   hideBubble();
   setState('sending');
-  const response = await send({
-    action: 'download', mode, selectedUrl, pageUrl: pageUrlFor(video),
-    isLive: isLikelyLivePage(pageUrlFor(video)), includeCookies: settings.sendCookies === true,
-  });
+  const response = sent.kind === 'image'
+    ? await send({ action: 'download_image', url: sent.url, fileName: imageFileName(sent.el, sent.url), pageUrl: window.location.href })
+    : await send({
+      action: 'download', mode, selectedUrl, pageUrl: sent.url,
+      isLive: isLikelyLivePage(sent.url), includeCookies: settings.sendCookies === true,
+    });
   if (response.success) {
     setState('done', 3500);
-    showBubble(TEXT.confirmInApp, 3500);
+    showBubble(sent.kind === 'image' ? TEXT.confirmLinkInApp : TEXT.confirmInApp, 3500);
     return;
   }
   const reason = response.error === 'APP_NOT_RUNNING' ? TEXT.appClosed
     : response.error === 'NOT_PAIRED' ? TEXT.notPaired
     : TEXT.failed + (response.error || '?');
   setState('error', 7000);
-  ui.main.innerHTML = `${ICON_DOWNLOAD}${TEXT.download}`;
+  renderMain();
   showBubble(reason, 7000);
 }
 
 // ---------------------------------------------------------------------------
-// Position and visibility, kept in sync with the video
+// Position and visibility, kept in sync with the target
 // ---------------------------------------------------------------------------
 
 function pointerOver(rect) {
   return pointer.x >= rect.left && pointer.x <= rect.right && pointer.y >= rect.top && pointer.y <= rect.bottom;
 }
 
+function targetBox() {
+  return target.kind === 'link' ? thumbnailBox(target.el) : target.el.getBoundingClientRect();
+}
+
+/** Follows the pointer: a new target under it replaces the current one, unless the user is on the button. */
+function updateTarget() {
+  const busy = menuOpen || state !== 'idle' || (ui && !ui.bubble.hidden);
+  const onButton = ui && ui.wrap.classList.contains('visible') && (() => {
+    const r = ui.pill.getBoundingClientRect();
+    return pointerOver({ left: r.left - 8, right: r.right + 8, top: r.top - 8, bottom: r.bottom + 8 });
+  })();
+  if (busy || onButton) return;
+  const hit = targetAt(pointer.x, pointer.y);
+  if (hit) {
+    const same = target && target.el === hit.el && target.url === hit.url;
+    if (!same) { target = hit; renderMain(); }
+    leftAt = 0;
+    return;
+  }
+  if (target && target.el !== pageVideo) {
+    // Leaving a thumbnail: keep the button a moment so the pointer can reach it.
+    if (!leftAt) { leftAt = Date.now(); setTimeout(schedule, LEAVE_MS + 20); }
+    if (Date.now() - leftAt > LEAVE_MS) { target = pageVideo ? { kind: 'video', el: pageVideo, url: pageUrlFor(pageVideo) } : null; leftAt = 0; renderMain(); }
+  }
+}
+
 function refresh() {
-  if (!enabled() || !video || !video.isConnected) {
-    if (ui) { ui.host.remove(); }
+  if (enabled()) updateTarget();
+  if (target && !target.el.isConnected) target = null;
+  if (!enabled() || !target) {
+    if (ui) ui.host.remove();
     if (menuOpen) menuOpen = false;
     return;
   }
@@ -327,16 +485,18 @@ function refresh() {
   const mount = mountPoint();
   if (ui.host.parentNode !== mount) mount.appendChild(ui.host);
 
-  const rect = video.getBoundingClientRect();
-  const onScreen = rect.bottom > 60 && rect.top < window.innerHeight - 40 && rect.right > 0 && rect.left < window.innerWidth;
+  const rect = targetBox();
+  const onScreen = rect.bottom > 30 && rect.top < window.innerHeight - 30 && rect.right > 0 && rect.left < window.innerWidth;
   const width = ui.pill.offsetWidth || 150;
-  const top = Math.max(rect.top, 0) + 12;
-  const left = Math.min(rect.right, window.innerWidth) - width - 12;
+  const inset = rect.width < 320 ? 6 : 12;
+  const top = Math.max(rect.top, 0) + inset;
+  const left = Math.max(Math.min(rect.right, window.innerWidth) - width - inset, rect.left + inset);
   ui.host.style.setProperty('transform', `translate(${Math.round(left)}px, ${Math.round(top)}px)`, 'important');
 
   const hostRect = ui.pill.getBoundingClientRect();
   const overButton = pointerOver({ left: hostRect.left - 8, right: hostRect.right + 8, top: hostRect.top - 8, bottom: hostRect.bottom + 8 });
-  const visible = onScreen && (pointerOver(rect) || overButton || menuOpen || state !== 'idle' || !ui.bubble.hidden || Date.now() < introUntil
+  const intro = target.el === pageVideo && Date.now() < introUntil;
+  const visible = onScreen && (pointerOver(rect) || overButton || Boolean(leftAt) || menuOpen || state !== 'idle' || !ui.bubble.hidden || intro
     || ui.host.matches(':focus-within'));
   ui.wrap.classList.toggle('visible', visible);
 }
@@ -353,22 +513,28 @@ document.addEventListener('pointerdown', (event) => {
   if (menuOpen && ui && !event.composedPath().includes(ui.host)) setMenu(false);
 }, true);
 
-function findVideo() {
-  const next = mainVideo();
-  if (next !== video) {
-    video = next;
-    if (video) introUntil = Date.now() + INTRO_MS;
-    if (!video && menuOpen) setMenu(false);
+/** On a video page, the page's own player gets the button (shown a moment when it appears). */
+function findPageVideo() {
+  const next = isVideoPage() ? mainVideo() : null;
+  if (next !== pageVideo) {
+    pageVideo = next;
+    if (pageVideo) {
+      introUntil = Date.now() + INTRO_MS;
+      if (!target || target.kind === 'video') { target = { kind: 'video', el: pageVideo, url: pageUrlFor(pageVideo) }; renderMain(); }
+    }
   }
   schedule();
+  // The pill fades in once the intro is over or the pointer leaves: refresh then.
+  if (pageVideo && Date.now() < introUntil) setTimeout(schedule, introUntil - Date.now() + 20);
 }
 
 function resetForNavigation() {
   currentPageUrl = window.location.href;
   candidates.clear();
   hiddenForPage = false;
-  video = null;
-  setTimeout(() => { reportVideoSources(); findVideo(); }, 500);
+  pageVideo = null;
+  target = null;
+  setTimeout(() => { reportVideoSources(); findPageVideo(); }, 500);
 }
 
 // ---------------------------------------------------------------------------
@@ -405,7 +571,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
 setInterval(() => {
   if (currentPageUrl !== window.location.href) resetForNavigation();
   reportVideoSources();
-  findVideo();
+  findPageVideo();
 }, 1500);
 
 resetForNavigation();
