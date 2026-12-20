@@ -1,7 +1,6 @@
 'use strict';
 
 const { app, shell } = require('electron');
-const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const https = require('https');
@@ -45,8 +44,10 @@ function pickAsset(assets = [], platform = os.platform(), arch = os.arch()) {
  * release publishes a SHA-256 file; the installer is checked against it.
  */
 class AppUpdater {
-  constructor({ getWindow, fetchFn = globalThis.fetch }) {
+  constructor({ getWindow, fetchFn = globalThis.fetch, launch }) {
     this.getWindow = getWindow;
+    // Opens a file the way Explorer does; resolves to '' when it started.
+    this.launch = launch || (file => shell.openPath(file));
     this.fetchFn = fetchFn;
     this.latest = null;
     this.lastCheckTime = 0;
@@ -199,16 +200,21 @@ class AppUpdater {
       this._send('app-update-error', 'UPDATE_CHECKSUM_MISMATCH');
       return;
     }
-    try {
-      if (os.platform() === 'win32' && path.extname(file).toLowerCase() === '.exe') {
-        spawn(file, [], { detached: true, stdio: 'ignore' }).unref();
-      } else {
-        shell.showItemInFolder(file);
-      }
+    if (os.platform() !== 'win32' || path.extname(file).toLowerCase() !== '.exe') {
+      shell.showItemInFolder(file);
       app.quit();
-    } catch (error) {
-      console.error('Failed to install update', error);
+      return;
     }
+    // The installer asks Windows for administrator rights. A plain process start cannot
+    // grant them (it fails with EACCES); opening the file like Explorer shows the prompt.
+    return Promise.resolve()
+      .then(() => this.launch(file))
+      .then((problem) => { if (problem) throw new Error(problem); app.quit(); })
+      .catch((error) => {
+        console.error('Failed to start the update installer:', error.message);
+        this._send('app-update-error', 'UPDATE_LAUNCH_FAILED');
+        try { shell.showItemInFolder(file); } catch { /* the folder stays reachable from the website */ }
+      });
   }
 
   registerIpc(ipcMain) {

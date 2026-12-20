@@ -139,6 +139,7 @@ export default function App() {
   const [outputFolder, setOutputFolder] = useState<string>(() => localStorage.getItem('customOutputFolder') || '');
   const [defaultFolder, setDefaultFolder] = useState<string>('');
 
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [appUpdate, setAppUpdate] = useState<{
     available: boolean;
     notAvailable: boolean;
@@ -370,6 +371,7 @@ export default function App() {
         }));
       }));
 
+      unsubscribers.push(apiAny.onAppUpdateError?.((code: string) => setUpdateError(code || 'UPDATE_LAUNCH_FAILED')));
       unsubscribers.push(apiAny.onAppUpdateDownloaded?.((data: any) => {
         setAppUpdate(prev => ({
           ...prev,
@@ -551,7 +553,9 @@ export default function App() {
               <div className="flex-1 min-w-0">
                 <span className="font-semibold">{t('UPDATE_AVAILABLE_VERSION').replace('{version}', String(appUpdate.version))}</span>
                 <span className="ml-2 text-xs text-ink2">
-                  {appUpdate.downloaded
+                  {updateError
+                    ? t(updateError === 'UPDATE_CHECKSUM_MISMATCH' ? 'UPDATE_CHECKSUM_MISMATCH' : 'UPDATE_LAUNCH_FAILED')
+                    : appUpdate.downloaded
                     ? t('UPDATE_READY')
                     : appUpdate.downloading
                     ? t('UPDATE_DOWNLOADING').replace('{percent}', String(appUpdate.percent))

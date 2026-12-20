@@ -246,3 +246,24 @@ test('an update file changed after its download is deleted instead of run', () =
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('an installer that cannot be started reports it instead of crashing the app', { skip: process.platform !== 'win32' }, async () => {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'Aval_Setup.exe');
+    fs.writeFileSync(file, 'verified installer');
+    const sent = [];
+    const started = [];
+    const updater = new AppUpdater({
+      getWindow: () => ({ isDestroyed: () => false, webContents: { send: (channel, payload) => sent.push([channel, payload]) } }),
+      launch: async (target) => { started.push(target); return 'Access is denied.'; },
+    });
+    updater.updateFilePath = file;
+    updater.updateHash = require('crypto').createHash('sha256').update('verified installer').digest('hex');
+    await updater.install();
+    assert.deepEqual(started, [file]);
+    assert.deepEqual(sent, [['app-update-error', 'UPDATE_LAUNCH_FAILED']]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
