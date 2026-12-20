@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
 ### New
 - **The app is now called Aval**, with a new icon. The update replaces Live & VOD Downloader and keeps the download list, the settings and the licence. The installer is named `Aval_Setup.exe`; the browser extension (3.2.0) carries the new name too.
@@ -18,10 +18,12 @@
 
 ### Fixed
 - Opening the app a second time shows the one already running, instead of starting a second copy on the same download list.
+- A recording started by a watched channel is listed under the channel's name instead of its link.
+- Escape closes every dialog.
 
 ---
 
-## Non publié (français)
+## 1.6.0 (français)
 
 ### Nouveau
 - **L'app s'appelle désormais Aval**, avec une nouvelle icône. La mise à jour remplace Live & VOD Downloader et conserve la liste des téléchargements, les réglages et la licence. L'installeur se nomme `Aval_Setup.exe` ; l'extension navigateur (3.2.0) porte aussi le nouveau nom.
@@ -39,6 +41,8 @@
 
 ### Corrigé
 - Ouvrir l'app une seconde fois affiche celle déjà lancée, au lieu de démarrer une seconde copie sur la même liste de téléchargements.
+- Un enregistrement lancé par une chaîne surveillée s'affiche sous le nom de la chaîne au lieu de son lien.
+- Échap ferme tous les dialogues.
 
 ---
 
