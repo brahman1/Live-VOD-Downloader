@@ -9,11 +9,11 @@
     "build:extension": "node scripts/build-extension.js",
     "prebuild": "node scripts/download-bins.js",
     "build:base": "vite build",
-    "build:win": "npm run build:base && electron-builder --win",
-    "build:mac-x64": "npm run build:base && electron-builder --mac --x64",
-    "build:mac-arm64": "npm run build:base && electron-builder --mac --arm64",
-    "build:linux": "npm run build:base && electron-builder --linux",
-    "build:all": "npm run build:base && electron-builder -wml"
+    "build:win": "npm run build:base && npm run build:extension && electron-builder --win",
+    "build:mac-x64": "npm run build:base && npm run build:extension && electron-builder --mac --x64",
+    "build:mac-arm64": "npm run build:base && npm run build:extension && electron-builder --mac --arm64",
+    "build:linux": "npm run build:base && npm run build:extension && electron-builder --linux",
+    "build:all": "npm run build:base && npm run build:extension && electron-builder -wml"
   },
   "build": {
     "appId": "com.brahim.liveandvoddownloader",
@@ -50,6 +50,10 @@
           "filter": [
             "yt-dlp_macos"
           ]
+        },
+        {
+          "from": "dist-extension/chrome",
+          "to": "extension"
         }
       ]
     },
@@ -65,6 +69,10 @@
             "yt-dlp.exe",
             "aria2c.exe"
           ]
+        },
+        {
+          "from": "dist-extension/chrome",
+          "to": "extension"
         }
       ],
       "files": [
@@ -92,6 +100,10 @@
           "filter": [
             "yt-dlp"
           ]
+        },
+        {
+          "from": "dist-extension/chrome",
+          "to": "extension"
         }
       ]
     },

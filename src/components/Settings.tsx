@@ -352,6 +352,20 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
     if (next) setStatus(next);
     setPairing(null);
   };
+  // Where the extension shipped with the app is, once known.
+  const [folder, setFolder] = useState<string | null>(null);
+  const [showInstall, setShowInstall] = useState(false);
+  const [copied, setCopied] = useState('');
+  useEffect(() => {
+    window.electronAPI?.extensionFolder?.().then(result => setFolder(result.success ? result.path || null : null)).catch(() => {});
+  }, []);
+  const act = async (action: 'open' | 'copy' | 'copy-address') => {
+    await window.electronAPI?.extensionFolder?.(action);
+    if (action !== 'open') {
+      setCopied(action);
+      setTimeout(() => setCopied(''), 2000);
+    }
+  };
   const secondsLeft = pairing ? Math.max(0, Math.ceil((pairing.expiresAt - now) / 1000)) : 0;
 
   return (
@@ -365,6 +379,34 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
         {!pairing && status?.paired && <Button onClick={revoke}>{t('BRIDGE_REVOKE')}</Button>}
         {!pairing && <Button variant="primary" onClick={generate} disabled={!status?.port}>{status?.paired ? t('BRIDGE_PAIR_ANOTHER') : t('BRIDGE_GENERATE')}</Button>}
       </div>
+      {!status?.paired && folder && (
+        <div className="px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="flex-1 min-w-48 text-xs text-ink2">{t('EXT_INSTALL_DESC')}</p>
+            <Button onClick={() => setShowInstall(value => !value)} aria-expanded={showInstall}>{t('EXT_INSTALL')}</Button>
+          </div>
+          {showInstall && (
+            <ol className="mt-3 space-y-2.5 text-[13px] text-ink list-decimal pl-5">
+              <li>
+                {t('EXT_STEP_1')}{' '}
+                <code className="px-1.5 py-0.5 rounded bg-raised font-mono text-xs select-all">chrome://extensions</code>{' '}
+                <Button size="sm" onClick={() => act('copy-address')}>{copied === 'copy-address' ? t('EXT_COPIED') : t('EXT_COPY_ADDRESS')}</Button>
+              </li>
+              <li>{t('EXT_STEP_2')}</li>
+              <li>
+                {t('EXT_STEP_3')}
+                <span className="mt-1 flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 px-1.5 py-0.5 rounded bg-raised font-mono text-xs break-all select-all">{folder}</code>
+                  <Button size="sm" onClick={() => act('copy')}>{copied === 'copy' ? t('EXT_COPIED') : t('EXT_COPY_PATH')}</Button>
+                  <Button size="sm" onClick={() => act('open')}>{t('EXT_OPEN_FOLDER')}</Button>
+                </span>
+              </li>
+              <li>{t('EXT_STEP_4')}</li>
+            </ol>
+          )}
+          {showInstall && <p className="mt-2.5 text-xs text-ink3">{t('EXT_NOTE')}</p>}
+        </div>
+      )}
       {pairing && (
         <div className="flex flex-wrap items-center gap-4 px-3.5 py-3">
           <span className="text-lg font-semibold tracking-[0.3em] text-ink font-mono select-all" aria-label={t('BRIDGE_CODE')}>{pairing.code}</span>

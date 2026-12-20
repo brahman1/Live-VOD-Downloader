@@ -61,6 +61,7 @@ declare global {
       onBrowserLinks: (callback: (data: BrowserLinks) => void) => Unsubscribe;
       getBridgeStatus: () => Promise<BridgeStatus>;
       createPairingCode: () => Promise<{ code: string; expiresAt: number } | null>;
+      extensionFolder: (action?: 'open' | 'copy' | 'copy-address') => Promise<{ success: boolean; path?: string; error?: string }>;
       revokeBridge: () => Promise<BridgeStatus>;
       getAccounts: () => Promise<AccountStatus[]>;
       signInAccount: (site: AccountStatus['site']) => Promise<SignInResult>;

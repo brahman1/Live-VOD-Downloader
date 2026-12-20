@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session, Tray, Menu, nativeImage, Notification, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, clipboard, Tray, Menu, nativeImage, Notification, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { randomUUID } = require('crypto');
@@ -208,6 +208,18 @@ ipcMain.handle('clear-history', () => {
 });
 
 ipcMain.handle('get-settings', () => getSettings());
+
+// The browser extension ships with the app (Chrome, Edge, Brave). A browser only installs it
+// on the user's own action, so the app shows where it is and how to load it.
+const extensionDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '../dist-extension/chrome'));
+ipcMain.handle('extension-folder', (_event, action) => {
+  const dir = extensionDir();
+  if (!fs.existsSync(path.join(dir, 'manifest.json'))) return { success: false, error: 'EXTENSION_MISSING' };
+  if (action === 'open') shell.openPath(dir);
+  if (action === 'copy') clipboard.writeText(dir);
+  if (action === 'copy-address') clipboard.writeText('chrome://extensions');
+  return { success: true, path: dir };
+});
 
 // Browser extension pairing: a short one-time code typed in the extension popup.
 ipcMain.handle('bridge-status', () => ({

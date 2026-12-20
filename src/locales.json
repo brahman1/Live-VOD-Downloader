@@ -498,7 +498,18 @@
     "ERR_LICENSE_LIMIT": "This licence is already used on its 2 PCs. Remove it from one of them (click the version, bottom left) and try again.",
     "ERR_LICENSE_OFFLINE": "The licence service cannot be reached. Check your connection and try again.",
     "LICENSE_RELEASE": "Remove the licence from this PC",
-    "LICENSE_RELEASE_HINT": "Frees one of the 2 PCs of your licence, to use the key on another computer."
+    "LICENSE_RELEASE_HINT": "Frees one of the 2 PCs of your licence, to use the key on another computer.",
+    "EXT_INSTALL_DESC": "The extension comes with the app. Your browser only adds it when you do it yourself: it takes a minute.",
+    "EXT_INSTALL": "Install the extension",
+    "EXT_STEP_1": "In Chrome, Edge or Brave, open this address:",
+    "EXT_STEP_2": "Turn on \"Developer mode\" (top right of that page).",
+    "EXT_STEP_3": "Click \"Load unpacked\" and choose this folder:",
+    "EXT_STEP_4": "Back here, generate a pairing code and type it in the extension.",
+    "EXT_COPY_ADDRESS": "Copy the address",
+    "EXT_COPY_PATH": "Copy the path",
+    "EXT_OPEN_FOLDER": "Open the folder",
+    "EXT_COPIED": "Copied",
+    "EXT_NOTE": "The extension updates with the app. Firefox only accepts extensions from its own store, where Aval is not listed yet."
   },
   "fr": {
     "PAUSE_BTN": "Pause",
@@ -999,6 +1010,17 @@
     "ERR_LICENSE_LIMIT": "Cette licence est déjà utilisée sur ses 2 PC. Retirez-la de l'un d'eux (clic sur la version, en bas à gauche) puis réessayez.",
     "ERR_LICENSE_OFFLINE": "Le service de licence est injoignable. Vérifiez votre connexion puis réessayez.",
     "LICENSE_RELEASE": "Retirer la licence de ce PC",
-    "LICENSE_RELEASE_HINT": "Libère l'un des 2 PC de votre licence, pour utiliser la clé sur un autre ordinateur."
+    "LICENSE_RELEASE_HINT": "Libère l'un des 2 PC de votre licence, pour utiliser la clé sur un autre ordinateur.",
+    "EXT_INSTALL_DESC": "L'extension est fournie avec l'app. Votre navigateur ne l'ajoute que si vous le faites vous-même : cela prend une minute.",
+    "EXT_INSTALL": "Installer l'extension",
+    "EXT_STEP_1": "Dans Chrome, Edge ou Brave, ouvrez cette adresse :",
+    "EXT_STEP_2": "Activez le « Mode développeur » (en haut à droite de cette page).",
+    "EXT_STEP_3": "Cliquez sur « Charger l'extension non empaquetée » et choisissez ce dossier :",
+    "EXT_STEP_4": "De retour ici, générez un code d'association et saisissez-le dans l'extension.",
+    "EXT_COPY_ADDRESS": "Copier l'adresse",
+    "EXT_COPY_PATH": "Copier le chemin",
+    "EXT_OPEN_FOLDER": "Ouvrir le dossier",
+    "EXT_COPIED": "Copié",
+    "EXT_NOTE": "L'extension se met à jour avec l'app. Firefox n'accepte que les extensions de son propre store, où Aval n'est pas encore référencé."
   }
 }
