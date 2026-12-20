@@ -56,7 +56,7 @@ class TwitchTasks {
   }
 
   _twitchMaxHeight() {
-    return this.getLicenseStatus() === 'FREE' ? 720 : rules.LIMITS.height;
+    return rules.LIMITS.height;
   }
 
   /** yt-dlp's first lines in this mode: announced duration and size. Returns the rest of the output. */

@@ -39,3 +39,16 @@ test('removing a finished download from history keeps the file', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('the free plan refuses a second live and the Twitch-ready mode, whatever screen asks', () => {
+  const { FREE, PRO } = require('../electron/plan');
+  const refusal = (limits, id, options, running = {}) =>
+    Manager.prototype._planRefusal.call({ planLimits: () => limits, tasks: new Map(Object.entries(running)) }, id, options);
+  const live = { options: { isLive: true } };
+  assert.equal(refusal(FREE, 'b', { isLive: true }, { a: live }), 'PLAN_LIVE_LIMIT');
+  assert.equal(refusal(FREE, 'a', { isLive: true }, { a: live }), null, 'the same recording retrying is not a second one');
+  assert.equal(refusal(FREE, 'b', { isLive: true }, { a: { options: {} } }), null);
+  assert.equal(refusal(FREE, 'b', {}, { a: live }), null, 'a video next to a live is allowed');
+  assert.equal(refusal(FREE, 'b', { outputProfile: 'twitch' }), 'PLAN_PRO_ONLY');
+  assert.equal(refusal(PRO, 'b', { isLive: true, outputProfile: 'twitch' }, { a: live }), null);
+});

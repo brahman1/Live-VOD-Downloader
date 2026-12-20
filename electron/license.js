@@ -4,13 +4,14 @@ const { execSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { TRIAL_DAYS, limitsFor } = require('./plan');
 
 const LEMON_API = 'https://api.lemonsqueezy.com/v1/licenses/validate';
 const BUY_URLS = {
   pro: 'https://livestreamsownloadmanager.lemonsqueezy.com/checkout/buy/67d072dd-18ac-456c-827f-0c1f9e7c7c17',
   elite: 'https://livestreamsownloadmanager.lemonsqueezy.com/checkout/buy/bfb97181-45cb-458f-b80a-9e050dd30a3a',
 };
-const FREE_LIMIT = 10;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const OFFLINE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 const REGISTRY_KEY = 'HKCU\\Software\\LiveAndVODDownloader';
 
@@ -21,14 +22,16 @@ function tierFromMeta(meta = {}) {
 }
 
 /**
- * Free-plan download counter kept in three places (config, a machine-wide
- * file, the Windows registry); the highest value wins, so deleting one copy
- * does not reset the trial.
+ * Start of the Pro trial, kept in three places (config, a machine-wide file,
+ * the Windows registry); the earliest date wins, so deleting one copy or
+ * reinstalling does not start a new trial.
  */
-class PersistentQuota {
-  constructor({ store, userDataDir, platform = process.platform, env = process.env }) {
+class TrialClock {
+  constructor({ store, userDataDir, platform = process.platform, env = process.env, now = Date.now }) {
     this.store = store;
     this.platform = platform;
+    this.now = now;
+    this.startedAt = null;
     let globalDir;
     if (platform === 'win32') {
       const candidate = path.join(env.PROGRAMDATA || 'C:\\ProgramData', 'LiveAndVODDownloader');
@@ -45,64 +48,86 @@ class PersistentQuota {
       const home = env.HOME || os.homedir();
       globalDir = path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'LiveAndVODDownloader');
     }
-    this.globalFile = path.join(globalDir, '.sys_quota.json');
+    this.globalFile = path.join(globalDir, '.sys_trial.json');
   }
 
-  getUsedCount() {
-    let count = 0;
-    const local = this.store.get('trial_used_count', 0);
-    if (typeof local === 'number' && local > count) count = local;
+  /** The current time, never earlier than the latest one already seen (clock set back). */
+  _time() {
+    if (this.seen === undefined) this.seen = Number(this.store.get('trial_last_seen', 0)) || 0;
+    const time = Math.max(this.now(), this.seen);
+    // Written at most once an hour: this is read on every plan check.
+    if (time - this.seen > 60 * 60 * 1000) {
+      this.seen = time;
+      this.store.set('trial_last_seen', time);
+    }
+    return time;
+  }
 
+  /** When the trial started: read once, the first launch starts it. */
+  start() {
+    if (this.startedAt) return this.startedAt;
+    const time = this._time();
+    const copies = [this.store.get('trial_started_at', 0)];
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.globalFile, 'utf8'));
-      if (parsed && typeof parsed.used === 'number' && parsed.used > count) count = parsed.used;
-    } catch (_) { /* no global copy yet */ }
-
+      copies.push(JSON.parse(fs.readFileSync(this.globalFile, 'utf8')).startedAt);
+    } catch (_) { /* no machine-wide copy yet */ }
     if (this.platform === 'win32') {
       try {
-        const output = execSync(`reg query "${REGISTRY_KEY}" /v TrialUsed`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-        const match = output.match(/REG_DWORD\s+0x([0-9a-fA-F]+)/);
-        const value = match ? parseInt(match[1], 16) : NaN;
-        if (!Number.isNaN(value) && value > count) count = value;
+        const output = execSync(`reg query "${REGISTRY_KEY}" /v TrialStart`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+        copies.push(Number((output.match(/REG_SZ\s+(\d+)/) || [])[1]));
       } catch (_) { /* no registry value yet */ }
     }
-
-    this.saveCount(count);
-    return count;
+    const valid = copies.filter(value => Number.isFinite(value) && value > 0 && value <= time);
+    this.startedAt = valid.length ? Math.min(...valid) : time;
+    this._save(this.startedAt);
+    return this.startedAt;
   }
 
-  saveCount(count) {
-    this.store.set('trial_used_count', count);
+  _save(startedAt) {
+    this.store.set('trial_started_at', startedAt);
     try {
       fs.mkdirSync(path.dirname(this.globalFile), { recursive: true });
-      fs.writeFileSync(this.globalFile, JSON.stringify({ used: count, updated: Date.now() }));
+      fs.writeFileSync(this.globalFile, JSON.stringify({ startedAt }));
     } catch (_) { /* machine-wide copy is best effort */ }
     if (this.platform === 'win32') {
       try {
-        execSync(`reg add "${REGISTRY_KEY}" /v TrialUsed /t REG_DWORD /d ${Number(count) | 0} /f`, { stdio: 'ignore', windowsHide: true });
+        execSync(`reg add "${REGISTRY_KEY}" /v TrialStart /t REG_SZ /d ${Math.trunc(startedAt)} /f`, { stdio: 'ignore', windowsHide: true });
       } catch (_) { /* registry copy is best effort */ }
     }
   }
 
-  increment() {
-    const next = this.getUsedCount() + 1;
-    this.saveCount(next);
-    return next;
+  endsAt() {
+    return this.start() + TRIAL_DAYS * DAY_MS;
+  }
+
+  /** Whole days left, counting the current one; 0 once the trial is over. */
+  daysLeft() {
+    return Math.max(0, Math.ceil((this.endsAt() - this._time()) / DAY_MS));
   }
 }
 
 /**
- * License state (FREE / PRO / ELITE), Lemon Squeezy validation with a 7-day
- * offline grace period, and the free-plan quota.
+ * Licence state: PRO or ELITE with a valid Lemon Squeezy key (7-day offline
+ * grace period), else TRIAL during the first 14 days, else FREE.
  */
 class License {
-  constructor({ store, userDataDir, fetchFn = globalThis.fetch, masterKeys = [], quota }) {
+  constructor({ store, userDataDir, fetchFn = globalThis.fetch, masterKeys = [], trial }) {
     this.store = store;
     this.fetchFn = fetchFn;
     // Development-only overrides from the environment; never shipped in releases.
     this.masterKeys = masterKeys.map(key => key.toLowerCase());
-    this.quota = quota || new PersistentQuota({ store, userDataDir });
-    this.status = 'FREE';
+    this.trial = trial || new TrialClock({ store, userDataDir });
+    /** What the key gives: FREE (no key), PRO or ELITE. */
+    this.tier = 'FREE';
+  }
+
+  get status() {
+    if (this.tier !== 'FREE') return this.tier;
+    return this.trial.daysLeft() > 0 ? 'TRIAL' : 'FREE';
+  }
+
+  get limits() {
+    return limitsFor(this.status);
   }
 
   isFree() {
@@ -151,11 +176,12 @@ class License {
   async init() {
     const savedKey = this.store.get('license_key');
     if (!savedKey || typeof savedKey !== 'string' || !savedKey.trim()) {
-      this.status = 'FREE';
+      this.tier = 'FREE';
+      this.trial.start();
       return;
     }
     const result = await this.validate(savedKey, false);
-    this.status = result.valid ? result.status : 'FREE';
+    this.tier = result.valid ? result.status : 'FREE';
     if (!result.valid) {
       this.store.delete('license_key');
       this.store.delete('last_validation');
@@ -164,38 +190,26 @@ class License {
 
   async activate(key) {
     const result = await this.validate(key, true);
-    if (result.valid) this.status = result.status;
+    if (result.valid) this.tier = result.status;
     return result;
   }
 
   snapshot() {
-    const used = this.quota.getUsedCount();
+    const status = this.status;
     return {
-      status: this.status,
+      status,
       key: this.store.get('license_key', ''),
-      usedDownloads: used,
-      remainingDownloads: Math.max(0, FREE_LIMIT - used),
-      maxFree: FREE_LIMIT,
+      limits: limitsFor(status),
+      // Shown while no key is active: days of trial left (0 once over) and its length.
+      trialDaysLeft: this.tier === 'FREE' ? this.trial.daysLeft() : 0,
+      trialDays: TRIAL_DAYS,
     };
-  }
-
-  /** True when a free user has used up the trial downloads. */
-  freeQuotaExhausted() {
-    return this.isFree() && this.quota.getUsedCount() >= FREE_LIMIT;
-  }
-
-  /** Counts one free download; returns the quota to show, or null for paid plans. */
-  recordDownload() {
-    if (!this.isFree()) return null;
-    const used = this.quota.increment();
-    return { usedDownloads: used, remainingDownloads: Math.max(0, FREE_LIMIT - used) };
   }
 
   registerIpc(ipcMain, openExternal) {
     ipcMain.handle('get-license-status', () => this.snapshot());
-    ipcMain.handle('activate-license', (_event, key) => this.activate(key));
-    ipcMain.handle('buy-license', (_event, plan) => openExternal(plan === 'elite' ? BUY_URLS.elite : BUY_URLS.pro));
+    ipcMain.handle('buy-license', () => openExternal(BUY_URLS.pro));
   }
 }
 
-module.exports = { License, PersistentQuota, tierFromMeta, FREE_LIMIT };
+module.exports = { License, TrialClock, tierFromMeta };

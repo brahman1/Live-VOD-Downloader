@@ -8,6 +8,7 @@ const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
 const { globalOptionsFromSettings } = require('./aria2-engine');
 const { torrentInfo, isDownloadLink } = require('./url-router');
+const { limitsFor } = require('./plan');
 const { matchRule, applyRule } = require('./site-rules');
 const { categoryFor, folderNameFor } = require('./categories');
 const binaries = require('./binaries');
@@ -45,7 +46,7 @@ class YtDlpManager {
     this.destinations = new Map();
     this.tasks = new Map();
     const settings = getSettings();
-    this.queue = new DownloadQueue(settings.maxConcurrent);
+    this.queue = new DownloadQueue(this._maxConcurrent(settings));
     this.language = settings.language || 'en';
     this.tempDir = path.join(os.tmpdir(), 'livevault-temp');
     if (!fs.existsSync(this.tempDir)) {
@@ -485,12 +486,43 @@ class YtDlpManager {
     this._emitQueueOrder();
   }
 
+  /** What the current plan allows (see plan.js). */
+  planLimits() {
+    return limitsFor(this.getLicenseStatus());
+  }
+
+  _maxConcurrent(settings = this.getSettings()) {
+    return Math.min(settings.maxConcurrent, this.planLimits().maxConcurrent);
+  }
+
+  /** The plan changed (key activated, trial over): the queue follows. */
+  applyPlan() {
+    this.queue.setMaxConcurrent(this._maxConcurrent());
+    this._processQueue();
+  }
+
+  /** The plan's refusal for a new download, or null. Checked here so no screen can go around it. */
+  _planRefusal(id, options) {
+    const limits = this.planLimits();
+    if (!limits.proFeatures && twitchReady.isTwitchReady(options)) return 'PLAN_PRO_ONLY';
+    if (limits.maxLives && options.isLive) {
+      const lives = [...this.tasks].filter(([other, task]) => other !== id && task.options?.isLive).length;
+      if (lives >= limits.maxLives) return 'PLAN_LIVE_LIMIT';
+    }
+    return null;
+  }
+
   download(id, url, options) {
     // The link ends up on a command line: refuse what is not a link before anything else.
     options = options && typeof options === 'object' ? options : {};
     const rawStream = options.interceptMode === 'raw' && options.rawUrl !== undefined;
     if (typeof id !== 'string' || !isDownloadLink(url, { fromFile: typeof options.torrentFile === 'string' }) || (rawStream && !isDownloadLink(options.rawUrl))) {
       this.sendToWindow('download-error', { id, error: 'INVALID_URL' });
+      return false;
+    }
+    const refusal = this.tasks.has(id) ? null : this._planRefusal(id, options);
+    if (refusal) {
+      this.sendToWindow('download-error', { id, error: refusal });
       return false;
     }
     if (options.language) this.language = options.language;
@@ -683,13 +715,9 @@ class YtDlpManager {
        args.push(...liveArguments(url, options.isLive, options.captureFromStart === true));
        args.push(...networkArguments(this.getSettings()));
 
-      const status = this.getLicenseStatus();
-    if (status === 'FREE') {
-      // Force 720p maximum and disable mp3/video_only which are PRO features
-      if (options.format === 'audio' || options.format === 'video_only' || options.format === 'video_all') {
-         options.format = 'optimized';
-      }
-    }
+    // The free plan stops at 1080p; 0 means the plan sets no limit.
+    const planHeight = this.planLimits().maxHeight;
+    const capped = (height) => (planHeight ? Math.min(height, planHeight) : height);
 
     if (twitchMode) {
       // A missing fragment must stop the download, not leave a hole in the video.
@@ -703,21 +731,22 @@ class YtDlpManager {
       } else if (options.format === 'eco') {
         args.push('-f', 'bestvideo[height<=480]+bestaudio/best[height<=480]/best');
       } else if (options.format === 'master') {
-        args.push('-f', 'bestvideo+bestaudio/best');
+        args.push('-f', planHeight ? `bestvideo[height<=${planHeight}]+bestaudio/best[height<=${planHeight}]/best` : 'bestvideo+bestaudio/best');
       } else if (options.format === 'video_all' || options.format === 'video_only') {
-        let res = options.resolution || '1080';
-        if (status === 'FREE' && parseInt(res) > 720) res = '720';
+        // 'max' is the original picture: no limit but the plan's.
+        const res = options.resolution === 'max' ? planHeight : capped(parseInt(options.resolution, 10) || 1080);
+        const fit = res ? `[height<=${res}]` : '';
 
         args.push('--merge-output-format', 'mp4', '--remux-video', 'mp4');
         
         if (options.format === 'video_only') {
-           args.push('-f', `bestvideo[ext=mp4][height<=${res}]/bestvideo[height<=${res}]/best`);
+           args.push('-f', `bestvideo[ext=mp4]${fit}/bestvideo${fit}/best`);
         } else {
-           args.push('-f', `bestvideo[ext=mp4][height<=${res}]+bestaudio[ext=m4a]/bestvideo[height<=${res}]+bestaudio/best`);
+           args.push('-f', `bestvideo[ext=mp4]${fit}+bestaudio[ext=m4a]/bestvideo${fit}+bestaudio/best`);
         }
       } else {
         // default optimized
-        let maxRes = status === 'FREE' ? '720' : '1080';
+        const maxRes = capped(1080);
         args.push('-f', `bestvideo[height<=${maxRes}]+bestaudio/best[height<=${maxRes}]/best`);
       }
     }
@@ -796,21 +825,6 @@ class YtDlpManager {
               size: sizeStr || ''
            });
 
-           // FREE Tier Live restriction (30 mins hard kill)
-           if (this.getLicenseStatus() === 'FREE' && timeStr) {
-               const timeParts = timeStr.split(':');
-               if (timeParts.length >= 2) {
-                   const mins = parseInt(timeParts[1]);
-                   const hours = parseInt(timeParts[0]);
-                   if (hours > 0 || mins >= 30) {
-                       this.sendLog(id, 'Avertissement: Limite de 30 minutes atteinte (Version Gratuite). Coupure.');
-                       this.cancel(id);
-                       setTimeout(() => {
-                           this.sendToWindow('download-error', { id, error: 'FREE_LIMIT_LIVE_REACHED' });
-                       }, 2000);
-                   }
-               }
-           }
            return;
         }
 
@@ -1155,7 +1169,7 @@ class YtDlpManager {
 
   /** Applies settings that affect running state (queue size, log language). */
   applySettings(settings) {
-    this.queue.setMaxConcurrent(settings.maxConcurrent);
+    this.queue.setMaxConcurrent(this._maxConcurrent(settings));
     if (settings.language) this.language = settings.language;
     if (this.aria2 && this.aria2.isRunning()) {
       try {

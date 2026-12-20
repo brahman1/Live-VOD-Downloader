@@ -38,7 +38,7 @@ function isLiveNow(ytDlpPath, url, extraArgs = [], spawnFn = spawn) {
 }
 
 /** Validated watchlist entry, or { error }. */
-function makeWatchItem(item, list) {
+function makeWatchItem(item, list, max = MAX_WATCHLIST) {
   let url;
   try {
     url = new URL(String((item && item.url) || '').trim());
@@ -48,6 +48,7 @@ function makeWatchItem(item, list) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return { error: 'INVALID_URL' };
   if (list.some(entry => entry.url === url.toString())) return { duplicate: true };
   if (list.length >= MAX_WATCHLIST) return { error: 'WATCHLIST_FULL' };
+  if (list.length >= max) return { error: 'PLAN_CHANNEL_LIMIT' };
   const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 120) : url.hostname;
   return {
     item: {
@@ -63,7 +64,7 @@ function makeWatchItem(item, list) {
 
 /**
  * DVR: watched channels are checked every few minutes and recorded as soon as
- * they go live. Recordings go through startDownload (free quota included).
+ * they go live. Recordings go through startDownload.
  */
 function setupDvr({ ipcMain, store, getManager, getSettings, getDefaultFolder, liveCheckArgs, startDownload, send }) {
   const readWatchlist = () => {
@@ -77,7 +78,8 @@ function setupDvr({ ipcMain, store, getManager, getSettings, getDefaultFolder, l
   function checkWatchlist() {
     const manager = getManager();
     if (!manager) return;
-    for (const item of readWatchlist()) {
+    // Channels beyond the plan's number stay in the list but are not watched.
+    for (const item of readWatchlist().slice(0, manager.planLimits().maxChannels)) {
       const key = watchKey(item);
       const running = recordings.get(key);
       if ((running && manager.tasks.has(running)) || checking.has(key)) continue;
@@ -106,7 +108,8 @@ function setupDvr({ ipcMain, store, getManager, getSettings, getDefaultFolder, l
 
   ipcMain.handle('add-to-watchlist', (_event, raw) => {
     const list = readWatchlist();
-    const result = makeWatchItem(raw, list);
+    const manager = getManager();
+    const result = makeWatchItem(raw, list, manager ? manager.planLimits().maxChannels : MAX_WATCHLIST);
     if (result.error) return { success: false, error: result.error, list };
     if (result.duplicate) return { success: true, list };
     list.push(result.item);

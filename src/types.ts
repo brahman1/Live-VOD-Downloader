@@ -97,7 +97,7 @@ export interface DownloadOptions {
   /** Left out: the default of the settings is used. */
   outputProfile?: OutputProfile;
   format: 'eco' | 'optimized' | 'master' | 'audio' | 'video_only' | 'video_all';
-  resolution?: '1080' | '720' | '480' | '360';
+  resolution?: 'max' | '1080' | '720' | '480' | '360';
   useCookies: boolean;
   cookieBrowser?: string;
   cookieFilePath?: string;

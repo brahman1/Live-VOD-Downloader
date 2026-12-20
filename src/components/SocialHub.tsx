@@ -30,6 +30,9 @@ interface SocialHubProps {
   t: Translator;
   /** Called whenever the list or a live status changes. */
   onChannels?: (channels: ChannelSummary[]) => void;
+  /** Channels the plan records automatically; 0 for no limit. */
+  maxAutoRecord?: number;
+  onOpenLicense?: () => void;
 }
 
 function generateId() {
@@ -74,7 +77,9 @@ function loadChannels(): WatchedChannel[] {
   }
 }
 
-export default function SocialHub({ onStartDownload, t, onChannels }: SocialHubProps) {
+export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecord = 0, onOpenLicense }: SocialHubProps) {
+  const maxAutoRecordRef = useRef(maxAutoRecord);
+  maxAutoRecordRef.current = maxAutoRecord;
   const [channels, setChannels] = useState<WatchedChannel[]>(loadChannels);
   const [inputUrl, setInputUrl] = useState('');
   const [cookiePath, setCookiePath] = useState(() => stored('social_cookie') || '');
@@ -235,7 +240,10 @@ export default function SocialHub({ onStartDownload, t, onChannels }: SocialHubP
         let taskId: string | undefined = freshCh.recordingTaskId;
 
         // ONLY auto-start recording if channel Sitter ON is strictly enabled by user!
-        if (isSitterEnabled && !taskId) {
+        // The free plan records its first enabled channel only.
+        const limit = maxAutoRecordRef.current;
+        const allowed = !limit || channelsRef.current.filter(c => c.enabled).slice(0, limit).some(c => c.id === ch.id);
+        if (isSitterEnabled && allowed && !taskId) {
           taskId = onStartDownloadRef.current(ch.url, {
             format: 'optimized',
             resolution: '1080',
@@ -310,7 +318,8 @@ export default function SocialHub({ onStartDownload, t, onChannels }: SocialHubP
       platform: detectPlatform(url),
       label: labelFromUrl(url),
       status: 'waiting',
-      enabled: true,
+      // On the free plan a new channel records automatically only while none does yet.
+      enabled: !maxAutoRecord || channels.filter(c => c.enabled).length < maxAutoRecord,
     };
     setChannels(prev => [...prev, newCh]);
     setInputUrl('');
@@ -323,6 +332,11 @@ export default function SocialHub({ onStartDownload, t, onChannels }: SocialHubP
   };
 
   const toggleChannelEnabled = (id: string) => {
+    const target = channels.find(c => c.id === id);
+    if (maxAutoRecord && target && !target.enabled && channels.filter(c => c.enabled).length >= maxAutoRecord) {
+      onOpenLicense?.();
+      return;
+    }
     setChannels(prev => prev.map(c => {
       if (c.id !== id) return c;
       const nextEnabled = !c.enabled;
@@ -381,6 +395,10 @@ export default function SocialHub({ onStartDownload, t, onChannels }: SocialHubP
 
   // Bulk Actions
   const enableAllFiltered = () => {
+    if (maxAutoRecord) {
+      onOpenLicense?.();
+      return;
+    }
     setChannels(prev => prev.map(c => isChannelFiltered(c) ? { ...c, enabled: true } : c));
   };
 

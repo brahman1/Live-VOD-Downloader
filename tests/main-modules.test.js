@@ -7,7 +7,8 @@ const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { SimpleStore } = require('../electron/simple-store');
-const { License, PersistentQuota, tierFromMeta, FREE_LIMIT } = require('../electron/license');
+const { License, TrialClock, tierFromMeta } = require('../electron/license');
+const { limitsFor, TRIAL_DAYS } = require('../electron/plan');
 const { AppUpdater, isNewerVersion, pickAsset } = require('../electron/app-updater');
 const { isLiveNow, makeWatchItem, MAX_WATCHLIST } = require('../electron/dvr');
 const { readAuthToken, channelsFromResponses } = require('../electron/twitch-follows');
@@ -32,11 +33,21 @@ test('the config store survives a corrupted file', () => {
   }
 });
 
-function licenseWith(fetchFn) {
+const DAY = 24 * 60 * 60 * 1000;
+
+/** A licence whose clock the test moves; `clock.at` is the current time. */
+function licenseWith(fetchFn, clock) {
+  // Without a clock of its own, a test runs after the trial: the plan is the key's.
+  const expired = !clock;
+  if (expired) clock = { at: Date.now() - 30 * DAY };
   const dir = tmp();
   const store = new SimpleStore('config', () => dir);
-  const quota = new PersistentQuota({ store, userDataDir: dir, platform: 'linux', env: { HOME: dir } });
-  return { dir, store, license: new License({ store, userDataDir: dir, fetchFn, masterKeys: ['DEV-KEY'], quota }) };
+  const trial = new TrialClock({ store, userDataDir: dir, platform: 'linux', env: { HOME: dir }, now: () => clock.at });
+  if (expired) {
+    trial.start();
+    clock.at += 30 * DAY;
+  }
+  return { dir, store, license: new License({ store, userDataDir: dir, fetchFn, masterKeys: ['DEV-KEY'], trial }), clock };
 }
 
 test('license tiers, invalid keys and the offline grace period', async () => {
@@ -72,18 +83,33 @@ test('license tiers, invalid keys and the offline grace period', async () => {
   }
 });
 
-test('the free quota counts downloads and keeps the highest copy', () => {
-  const { dir, store, license } = licenseWith(async () => { throw new Error('unused'); });
+test('14 days of Pro trial, then the free plan, and a key lifts its limits', async () => {
+  const clock = { at: Date.UTC(2027, 0, 1) };
+  const { dir, store, license } = licenseWith(async () => ({ ok: true, json: async () => ({ valid: true, meta: { variant_name: 'Pro' } }) }), clock);
   try {
-    assert.equal(license.snapshot().remainingDownloads, FREE_LIMIT);
-    assert.deepEqual(license.recordDownload(), { usedDownloads: 1, remainingDownloads: FREE_LIMIT - 1 });
-    store.set('trial_used_count', 0); // deleting one copy does not reset the trial
-    assert.equal(license.quota.getUsedCount(), 1);
-    license.quota.saveCount(FREE_LIMIT);
-    assert.equal(license.freeQuotaExhausted(), true);
-    license.status = 'PRO';
-    assert.equal(license.freeQuotaExhausted(), false);
-    assert.equal(license.recordDownload(), null, 'paid plans are not counted');
+    await license.init();
+    assert.equal(license.status, 'TRIAL');
+    assert.deepEqual([license.snapshot().trialDaysLeft, license.snapshot().trialDays], [TRIAL_DAYS, TRIAL_DAYS]);
+    assert.equal(license.limits.proFeatures, true, 'the trial unlocks everything');
+
+    clock.at += 13.5 * DAY;
+    assert.deepEqual([license.status, license.snapshot().trialDaysLeft], ['TRIAL', 1]);
+    clock.at += DAY;
+    assert.deepEqual([license.status, license.snapshot().trialDaysLeft], ['FREE', 0]);
+    assert.deepEqual(license.limits, { maxHeight: 1080, maxConcurrent: 2, maxLives: 1, maxChannels: 1, proFeatures: false });
+
+    // Setting the clock back, or deleting the app's own copy, does not bring the trial back.
+    clock.at -= 10 * DAY;
+    assert.equal(license.status, 'FREE');
+    store.delete('trial_started_at');
+    store.delete('trial_last_seen');
+    const again = new TrialClock({ store, userDataDir: dir, platform: 'linux', env: { HOME: dir }, now: () => clock.at + 10 * DAY });
+    assert.equal(again.daysLeft(), 0, 'the machine-wide copy keeps the first date');
+
+    assert.equal((await license.activate('KEY')).status, 'PRO');
+    assert.equal(license.status, 'PRO');
+    assert.equal(license.snapshot().trialDaysLeft, 0);
+    assert.deepEqual(limitsFor('PRO'), limitsFor('TRIAL'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

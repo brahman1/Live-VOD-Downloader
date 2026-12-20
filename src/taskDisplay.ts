@@ -111,7 +111,8 @@ export function elapsedLabel(since: number | undefined, lang: Lang): string {
 export type Tone = 'err' | 'warn' | 'muted';
 
 const ERROR_KEYS: Array<[test: (message: string) => boolean, key: string, tone: Tone]> = [
-  [m => m.includes('FREE_QUOTA_EXHAUSTED'), 'ERR_FREE_QUOTA', 'warn'],
+  [m => m.includes('PLAN_PRO_ONLY'), 'ERR_PLAN_PRO_ONLY', 'warn'],
+  [m => m.includes('PLAN_LIVE_LIMIT'), 'ERR_PLAN_LIVE_LIMIT', 'warn'],
   [m => m.includes('ARIA2_MISSING'), 'ERR_ARIA2_MISSING', 'err'],
   [m => m.includes('ARIA2_PROXY_UNSUPPORTED'), 'ERR_ARIA2_PROXY', 'warn'],
   [m => m.includes('ARIA2_TORRENT_PROXY'), 'ERR_TORRENT_PROXY', 'warn'],

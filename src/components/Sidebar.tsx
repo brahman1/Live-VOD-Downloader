@@ -1,4 +1,5 @@
 import { ReactNode } from 'react';
+import { trialText } from '../plan';
 import { Archive, ArrowDown, Check, Clock, File, FileText, Film, Image, List, Music, Package, Radio, Settings as SettingsIcon, Wrench } from 'lucide-react';
 import { DownloadCategory, DownloadTask } from '../types';
 import { ChannelSummary } from './SocialHub';
@@ -41,12 +42,12 @@ interface SidebarProps {
   tasks: DownloadTask[];
   channels: ChannelSummary[];
   licenseStatus: string;
-  remainingDownloads: number;
+  trialDaysLeft: number;
   onOpenLicense: () => void;
   t: Translator;
 }
 
-export default function Sidebar({ view, statusFilter, category, onShowDownloads, onView, tasks, channels, licenseStatus, remainingDownloads, onOpenLicense, t }: SidebarProps) {
+export default function Sidebar({ view, statusFilter, category, onShowDownloads, onView, tasks, channels, licenseStatus, trialDaysLeft, onOpenLicense, t }: SidebarProps) {
   const onDownloads = view === 'downloads';
   const count = (group: StatusFilter) => tasks.filter(task => group === 'all' || statusGroup(task) === group).length;
   const byCategory = new Map<DownloadCategory, number>();
@@ -116,11 +117,11 @@ export default function Sidebar({ view, statusFilter, category, onShowDownloads,
         <NavItem active={view === 'tools'} onClick={() => onView('tools')} icon={<Wrench />}>{t('TAB_TOOLS')}</NavItem>
         <NavItem active={view === 'settings'} onClick={() => onView('settings')} icon={<SettingsIcon />}>{t('SETTINGS_TITLE')}</NavItem>
 
-        {licenseStatus === 'FREE' ? (
+        {licenseStatus === 'FREE' || licenseStatus === 'TRIAL' ? (
           <div className="mt-2 p-2.5 rounded-lg border border-line bg-surface">
-            <p className="text-xs font-semibold text-ink">{t('PLAN_FREE')}</p>
-            <p className="text-xs text-ink2">{t('TRIAL_DOWNLOADS_LEFT').replace('{count}', String(remainingDownloads))}</p>
-            <Button variant="primary" size="sm" className="w-full mt-2" onClick={onOpenLicense}>{t('PLAN_ACTIVATE')}</Button>
+            <p className="text-xs font-semibold text-ink">{t(licenseStatus === 'TRIAL' ? 'PLAN_TRIAL' : 'PLAN_FREE')}</p>
+            <p className="text-xs text-ink2">{licenseStatus === 'TRIAL' ? trialText(t, trialDaysLeft) : t('PLAN_FREE_DESC')}</p>
+            <Button variant={licenseStatus === 'TRIAL' ? 'secondary' : 'primary'} size="sm" className="w-full mt-2" onClick={onOpenLicense}>{t('PLAN_ACTIVATE')}</Button>
           </div>
         ) : (
           <p className="px-2 pt-2 text-[11px] text-ink3">{t(`VERSION_${licenseStatus}`)}</p>

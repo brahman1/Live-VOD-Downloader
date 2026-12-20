@@ -267,6 +267,7 @@ ipcMain.handle('verify-checksum', async (_event, id, expected) => {
 // The user then picks what to download. No crawl through a configured proxy:
 // Node's fetch would go around it.
 ipcMain.handle('grab-site', async (_event, url, options = {}) => {
+  if (!license.limits.proFeatures) return { success: false, error: 'PLAN_PRO_ONLY' };
   if (getSettings().proxy) return { success: false, error: 'GRAB_PROXY' };
   if (typeof url !== 'string' || url.length > 4096) return { success: false, error: 'INVALID_URL' };
   try {
@@ -313,20 +314,26 @@ app.whenReady().then(async () => {
   await license.init();
   license.registerIpc(ipcMain, (url) => shell.openExternal(url));
 
-  // Every download start goes through here, so the free quota also covers DVR recordings.
+  // Every download start goes through here: the signed-in account's cookies are added.
   function startDownload(id, url, rawOptions) {
-    const options = withAccountCookies(url, rawOptions);
-    if (license.freeQuotaExhausted()) {
-      sendToRenderer('download-error', { id, error: 'FREE_QUOTA_EXHAUSTED' });
-      return false;
-    }
-    const accepted = Boolean(dlManager && dlManager.download(id, url, options));
-    if (accepted) {
-      const quota = license.recordDownload();
-      if (quota) sendToRenderer('quota-updated', quota);
-    }
-    return accepted;
+    return Boolean(dlManager && dlManager.download(id, url, withAccountCookies(url, rawOptions)));
   }
+
+  // The plan changes when a key is activated and when the trial ends: the engines and the window follow.
+  let knownStatus = license.status;
+  const followPlan = () => {
+    if (license.status === knownStatus) return;
+    knownStatus = license.status;
+    if (dlManager) dlManager.applyPlan();
+    if (desktop) desktop.onSettingsChanged();
+    sendToRenderer('license-updated', license.snapshot());
+  };
+  ipcMain.handle('activate-license', async (_event, key) => {
+    const result = await license.activate(key);
+    followPlan();
+    return result;
+  });
+  setInterval(followPlan, 10 * 60 * 1000).unref();
 
   // yt-dlp goes through the user's proxy for live checks too (no speed limit there).
   const liveCheckArgs = () => networkArguments({ ...getSettings(), speedLimitKBps: 0 });
@@ -347,7 +354,6 @@ app.whenReady().then(async () => {
     const options = withAccountCookies(record.url, { ...base, title, reencode: true, ...(file ? { reencodeSource: file } : {}) });
     const newId = randomUUID();
     sendToRenderer('download-added', { id: newId, url: record.url, options, title });
-    // The quota counted the first attempt; preparing its file again is not a new download.
     return { success: dlManager.download(newId, record.url, options), id: newId };
   });
 

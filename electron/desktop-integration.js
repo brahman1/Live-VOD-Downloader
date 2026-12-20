@@ -63,7 +63,8 @@ function setupDesktopIntegration({ manager, getSettings, getWindow, taskStore })
 
   // --- Scheduled hours -----------------------------------------------------
   const scheduler = new Scheduler({
-    getSettings,
+    // Scheduled hours are a Pro feature: the free plan never holds the queue.
+    getSettings: () => (manager.planLimits().proFeatures ? getSettings() : { ...getSettings(), scheduleEnabled: false }),
     onChange: (open) => manager.setHeld(!open),
   });
   scheduler.start();

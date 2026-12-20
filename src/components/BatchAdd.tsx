@@ -19,7 +19,6 @@ interface BatchAddProps {
   t: Translator;
   outputFolder: string;
   licenseStatus: string;
-  remainingDownloads: number;
   onOpenLicense?: () => void;
   /** Called once the links are in the list. */
   onDone?: () => void;
@@ -27,7 +26,7 @@ interface BatchAddProps {
 }
 
 /** Paste many links (or import a .txt) and queue them all: files go to aria2, pages to yt-dlp. */
-export default function BatchAdd({ onStartDownload, t, outputFolder, licenseStatus, remainingDownloads, onOpenLicense, onDone, onClose }: BatchAddProps) {
+export default function BatchAdd({ onStartDownload, t, outputFolder, licenseStatus, onOpenLicense, onDone, onClose }: BatchAddProps) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -41,18 +40,18 @@ export default function BatchAdd({ onStartDownload, t, outputFolder, licenseStat
 
   const addAll = async () => {
     if (urls.length === 0 || busy) return;
-    if (licenseStatus === 'FREE' && remainingDownloads <= 0) {
+    // Batch add is part of Pro.
+    if (licenseStatus === 'FREE') {
       onOpenLicense?.();
       return;
     }
     setBusy(true);
-    const { skipped } = await queueLinks(
+    await queueLinks(
       urls.map(url => ({ url })),
-      { onStartDownload, outputFolder, licenseStatus, remainingDownloads },
+      { onStartDownload, outputFolder },
     );
     setText('');
     setBusy(false);
-    if (skipped > 0) onOpenLicense?.();
     onDone?.();
   };
 

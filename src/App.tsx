@@ -131,7 +131,8 @@ export default function App() {
   const [showSupportWindow, setShowSupportWindow] = useState(false);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [licenseStatus, setLicenseStatus] = useState<string>('FREE');
-  const [quota, setQuota] = useState<{ usedDownloads: number, remainingDownloads: number }>({ usedDownloads: 0, remainingDownloads: 10 });
+  // Days of Pro trial left while no key is active (0 once it is over).
+  const [trialDaysLeft, setTrialDaysLeft] = useState(0);
   
   const [language, setLanguage] = useState<Language>('en');
   const [outputFolder, setOutputFolder] = useState<string>(() => localStorage.getItem('customOutputFolder') || '');
@@ -224,14 +225,13 @@ export default function App() {
     });
     
     api?.getLicenseStatus?.().then((res: any) => {
-      if (res) {
-         if (res.status) setLicenseStatus(res.status);
-         if (typeof res.usedDownloads === 'number' && typeof res.remainingDownloads === 'number') {
-            setQuota({ usedDownloads: res.usedDownloads, remainingDownloads: res.remainingDownloads });
-         }
-         if (res.status === 'FREE') {
-            setShowLicenseModal(true);
-         }
+      if (!res?.status) return;
+      setLicenseStatus(res.status);
+      setTrialDaysLeft(res.trialDaysLeft || 0);
+      // The end of the trial is announced once, not at every launch.
+      if (res.status === 'FREE' && !localStorage.getItem('trialEndSeen')) {
+        localStorage.setItem('trialEndSeen', '1');
+        setShowLicenseModal(true);
       }
     });
 
@@ -252,10 +252,8 @@ export default function App() {
          if (id) {
            setFileChoices(prev => prev.filter(item => item.id !== id));
            setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'error', errorMsg: error } : task));
-           // If error is about quota exhausted, pop up license modal
-           if (error === 'FREE_QUOTA_EXHAUSTED') {
-              setShowLicenseModal(true);
-           }
+           // A limit of the free plan: the offer explains what Pro adds.
+           if (String(error).startsWith('PLAN_')) setShowLicenseModal(true);
          }
       }));
 
@@ -309,11 +307,10 @@ export default function App() {
       }));
 
       const apiAny = window.electronAPI as any;
-      unsubscribers.push(apiAny.onQuotaUpdated?.(({ usedDownloads, remainingDownloads }: any) => {
-         setQuota({ usedDownloads, remainingDownloads });
-         if (remainingDownloads <= 0) {
-            setShowLicenseModal(true);
-         }
+      unsubscribers.push(apiAny.onLicenseUpdated?.((res: any) => {
+         if (!res?.status) return;
+         setLicenseStatus(res.status);
+         setTrialDaysLeft(res.trialDaysLeft || 0);
       }));
 
       unsubscribers.push(window.electronAPI.onLog((logData) => {
@@ -468,18 +465,11 @@ export default function App() {
     return Boolean(result?.success);
   };
   const confirmBrowserLinks = async (data: BrowserLinks, selected: BrowserLinks['links']) => {
-    if (licenseStatus === 'FREE' && quota.remainingDownloads <= 0) {
-      setBrowserLinks(null);
-      setShowLicenseModal(true);
-      return;
-    }
     const { skipped } = await queueLinks(
       selected.map(link => ({ url: link.url, fileName: link.fileName || undefined, knownFile: data.source === 'download' })),
       {
         onStartDownload: handleStartDownload,
         outputFolder,
-        licenseStatus,
-        remainingDownloads: quota.remainingDownloads,
         referer: data.referer,
         cookies: data.cookies,
       },
@@ -538,7 +528,7 @@ export default function App() {
           tasks={tasks}
           channels={watchedChannels}
           licenseStatus={licenseStatus}
-          remainingDownloads={quota.remainingDownloads}
+          trialDaysLeft={trialDaysLeft}
           onOpenLicense={() => setShowLicenseModal(true)}
           t={t}
         />
@@ -612,7 +602,6 @@ export default function App() {
               setOutputFolder={setOutputFolder}
               defaultFolder={defaultFolder}
               licenseStatus={licenseStatus}
-              remainingDownloads={quota.remainingDownloads}
               onOpenLicense={() => setShowLicenseModal(true)}
               incomingUrl={incomingUrl}
               defaultProfile={settings?.outputProfile}
@@ -669,7 +658,7 @@ export default function App() {
           {/* The watchlist stays mounted too: it keeps checking the channels. */}
           <div className={view === 'channels' ? 'flex-1 min-h-0 overflow-auto p-5' : 'hidden'}>
             <div className="max-w-4xl space-y-6">
-              <SocialHub onStartDownload={handleStartDownload} t={t} onChannels={setChannels} />
+              <SocialHub onStartDownload={handleStartDownload} t={t} onChannels={setChannels} maxAutoRecord={licenseStatus === 'FREE' ? 1 : 0} onOpenLicense={() => setShowLicenseModal(true)} />
               <Watchlist items={watchlist} onChange={setWatchlist} t={t} />
             </div>
           </div>
@@ -680,7 +669,7 @@ export default function App() {
           )}
           {view === 'settings' && (
             <div className="flex-1 min-h-0 overflow-auto p-5">
-              <Settings language={language} setLanguage={changeLanguage} settings={settings} onUpdateSettings={updateSettings} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} appVersion={appVersion} />
+              <Settings isFree={licenseStatus === 'FREE'} language={language} setLanguage={changeLanguage} settings={settings} onUpdateSettings={updateSettings} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} appVersion={appVersion} />
             </div>
           )}
         </main>
@@ -707,7 +696,6 @@ export default function App() {
             t={t}
             outputFolder={outputFolder}
             licenseStatus={licenseStatus}
-            remainingDownloads={quota.remainingDownloads}
             onOpenLicense={() => setShowLicenseModal(true)}
             onDone={() => { setShowBatch(false); showDownloads(); }}
             onClose={() => setShowBatch(false)}
@@ -761,7 +749,8 @@ export default function App() {
         <LicenseModal
           onClose={() => setShowLicenseModal(false)}
           onSuccess={(st) => { setLicenseStatus(st); setShowLicenseModal(false); }}
-          remainingDownloads={quota.remainingDownloads}
+          status={licenseStatus}
+          trialDaysLeft={trialDaysLeft}
           t={t}
         />
       )}

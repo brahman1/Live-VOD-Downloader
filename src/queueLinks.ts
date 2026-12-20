@@ -12,8 +12,6 @@ export interface LinkToQueue {
 export interface QueueLinksContext {
   onStartDownload: (url: string, options: DownloadOptions) => string;
   outputFolder: string;
-  licenseStatus: string;
-  remainingDownloads: number;
   /** Browser context forwarded by the extension, for sites that check it. */
   referer?: string;
   cookies?: string;
@@ -28,11 +26,10 @@ export interface QueueLinksResult {
 
 /**
  * Queues links in order: plain files go to aria2 (multi-connection), anything
- * else to yt-dlp. The free plan's remaining quota caps how many are queued.
+ * else to yt-dlp.
  */
 export async function queueLinks(links: LinkToQueue[], ctx: QueueLinksContext): Promise<QueueLinksResult> {
-  const allowed = ctx.licenseStatus === 'FREE' ? Math.max(0, ctx.remainingDownloads) : links.length;
-  const batch = links.slice(0, allowed);
+  const batch = links;
 
   // Probe a few links at a time, but queue them in their original order.
   const probes: Array<{ kind: string; fileName?: string | null } | null> = new Array(batch.length).fill(null);
@@ -63,7 +60,7 @@ export async function queueLinks(links: LinkToQueue[], ctx: QueueLinksContext): 
       ctx.onStartDownload(link.url, { ...base, format: 'master', engine: 'aria2', fileName, title: fileName });
     } else {
       videos++;
-      ctx.onStartDownload(link.url, { ...base, resolution: ctx.licenseStatus === 'FREE' ? '720' : '1080' });
+      ctx.onStartDownload(link.url, { ...base, resolution: '1080' });
     }
   });
   return { queued: batch.length, files, videos, skipped: links.length - batch.length };

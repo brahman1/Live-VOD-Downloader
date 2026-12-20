@@ -13,12 +13,14 @@ interface SettingsProps {
   outputFolder: string;
   setOutputFolder: (folder: string) => void;
   defaultFolder: string;
+  /** Free plan: some settings are capped or ignored. */
+  isFree?: boolean;
   appUpdate?: any;
   setAppUpdate?: any;
   appVersion?: string;
 }
 
-type Part = Pick<SettingsProps, 'settings' | 'onUpdateSettings' | 't'>;
+type Part = Pick<SettingsProps, 'settings' | 'onUpdateSettings' | 't' | 'isFree'>;
 
 const FIELD = 'h-8 px-2.5 rounded-lg bg-surface border border-line text-[13px] text-ink placeholder:text-ink3 focus:outline-none focus:border-accent disabled:opacity-50';
 
@@ -94,7 +96,7 @@ function GeneralSettings({ language, setLanguage, settings, onUpdateSettings, t,
   );
 }
 
-function DownloadNetworkSettings({ settings, onUpdateSettings, t }: Part) {
+function DownloadNetworkSettings({ settings, onUpdateSettings, t, isFree }: Part) {
   const [speedDraft, setSpeedDraft] = useState('');
   const [proxyDraft, setProxyDraft] = useState('');
   const [proxyRejected, setProxyRejected] = useState(false);
@@ -118,8 +120,8 @@ function DownloadNetworkSettings({ settings, onUpdateSettings, t }: Part) {
 
   return (
     <Section title={t('DOWNLOADS_NETWORK_TITLE')}>
-      <Row label={`${t('MAX_CONCURRENT_LABEL')} : ${settings.maxConcurrent}`} hint={t('MAX_CONCURRENT_HINT')}>
-        <input type="range" min={1} max={10} value={settings.maxConcurrent} onChange={event => onUpdateSettings({ maxConcurrent: Number(event.target.value) })} className="w-44 accent-accent cursor-pointer" />
+      <Row label={`${t('MAX_CONCURRENT_LABEL')} : ${isFree ? Math.min(settings.maxConcurrent, 2) : settings.maxConcurrent}`} hint={t(isFree ? 'MAX_CONCURRENT_FREE_HINT' : 'MAX_CONCURRENT_HINT')}>
+        <input type="range" min={1} max={isFree ? 2 : 10} value={isFree ? Math.min(settings.maxConcurrent, 2) : settings.maxConcurrent} onChange={event => onUpdateSettings({ maxConcurrent: Number(event.target.value) })} className="w-44 accent-accent cursor-pointer" />
       </Row>
       <Row label={t('SPEED_LIMIT_LABEL')} hint={t('SPEED_LIMIT_HINT')}>
         <input
@@ -158,7 +160,7 @@ function DownloadNetworkSettings({ settings, onUpdateSettings, t }: Part) {
   );
 }
 
-function AutomationSettings({ settings, onUpdateSettings, t }: Part) {
+function AutomationSettings({ settings, onUpdateSettings, t, isFree }: Part) {
   if (!settings) return null;
   return (
     <Section title={t('AUTOMATION_TITLE')}>
@@ -167,7 +169,7 @@ function AutomationSettings({ settings, onUpdateSettings, t }: Part) {
       <Toggle label={t('NOTIFICATIONS')} hint={t('NOTIFICATIONS_HINT')} checked={settings.notifications} onChange={value => onUpdateSettings({ notifications: value })} />
       <Toggle label={t('CLOSE_TO_TRAY')} hint={t('CLOSE_TO_TRAY_HINT')} checked={settings.closeToTray} onChange={value => onUpdateSettings({ closeToTray: value })} />
       <Toggle label={t('LAUNCH_AT_STARTUP')} hint={t('LAUNCH_AT_STARTUP_HINT')} checked={settings.launchAtStartup} onChange={value => onUpdateSettings({ launchAtStartup: value })} />
-      <Toggle label={t('SCHEDULE_ENABLED')} hint={t('SCHEDULE_ENABLED_HINT')} checked={settings.scheduleEnabled} onChange={value => onUpdateSettings({ scheduleEnabled: value })} />
+      <Toggle label={t('SCHEDULE_ENABLED')} hint={t(isFree ? 'SCHEDULE_FREE_HINT' : 'SCHEDULE_ENABLED_HINT')} checked={settings.scheduleEnabled} onChange={value => onUpdateSettings({ scheduleEnabled: value })} />
       {settings.scheduleEnabled && (
         <div className="flex flex-wrap items-center justify-end gap-3 px-3.5 py-2.5">
           <label className="flex items-center gap-2 text-ink2">
@@ -405,8 +407,8 @@ export default function Settings(props: SettingsProps) {
     <div className="max-w-3xl space-y-6 pb-6">
       <h1 className="text-lg font-semibold text-ink">{t('SETTINGS_TITLE')}</h1>
       <GeneralSettings {...props} />
-      <DownloadNetworkSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
-      <AutomationSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
+      <DownloadNetworkSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} isFree={props.isFree} />
+      <AutomationSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} isFree={props.isFree} />
       <SiteRulesSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
       <AccountsSettings t={t} />
       <BrowserExtensionSettings t={t} />

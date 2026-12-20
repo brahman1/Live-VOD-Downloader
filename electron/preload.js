@@ -14,7 +14,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onDownloadDestination: (callback) => subscribe('download-destination', callback),
   onDownloadError: (callback) => subscribe('download-error', callback),
   onDownloadComplete: (callback) => subscribe('download-complete', callback),
-  onQuotaUpdated: (callback) => subscribe('quota-updated', callback),
+  onLicenseUpdated: (callback) => subscribe('license-updated', callback),
   onLog: (callback) => subscribe('log', callback),
   cancelDownload: (id) => ipcRenderer.send('cancel-download', id),
   stopLive: (id) => ipcRenderer.send('stop-live', id),

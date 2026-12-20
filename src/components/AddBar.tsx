@@ -13,7 +13,6 @@ interface AddBarProps {
   setOutputFolder: (folder: string) => void;
   defaultFolder: string;
   licenseStatus?: string;
-  remainingDownloads?: number;
   onOpenLicense?: () => void;
   /** Link handed over from outside (clipboard monitor); checked right away. */
   incomingUrl?: { url: string; nonce: number } | null;
@@ -74,6 +73,7 @@ const RETRY_BROWSERS: { id: string; label: string }[] = [
 ];
 
 const LINK = /^(https?:\/\/|magnet:\?)\S+$/i;
+type Resolution = 'max' | '1080' | '720' | '480' | '360';
 const TORRENT_FILE = /\.(torrent|metalink|meta4)$/i;
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
@@ -81,7 +81,7 @@ const isEditable = (target: EventTarget | null) =>
 const FIELD_LABEL = 'block text-[11px] font-semibold text-ink3 mb-1.5';
 
 /** The link bar: paste or drop a link, see what it is, choose how to get it. */
-export default function AddBar({ onStartDownload, t, language, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', remainingDownloads = 10, onOpenLicense, incomingUrl, defaultProfile = 'best', onOpenBatch, onLinkReceived }: AddBarProps) {
+export default function AddBar({ onStartDownload, t, language, outputFolder, setOutputFolder, defaultFolder, licenseStatus = 'PRO', onOpenLicense, incomingUrl, defaultProfile = 'best', onOpenBatch, onLinkReceived }: AddBarProps) {
   const [url, setUrl] = useState('');
   // Live or video is read from the link; the user can still switch.
   const [inferredType, setInferredType] = useState<'live' | 'video'>('video');
@@ -95,14 +95,15 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
   const [outputProfile, setOutputProfile] = useState<OutputProfile>(defaultProfile);
   useEffect(() => setOutputProfile(defaultProfile), [defaultProfile]);
   // Lives are recorded as they come: the mode only covers videos and VODs.
-  const twitchMode = inferredType === 'video' && outputProfile === 'twitch';
-  const [resolution, setResolutionState] = useState<'1080' | '720' | '480' | '360'>(() => licenseStatus === 'FREE' ? '720' : '1080');
-  // The licence is read after the first render: 1080p becomes the default once it is known, unless the user chose.
-  const resolutionChosen = useRef(false);
-  const setResolution = (value: '1080' | '720' | '480' | '360') => { resolutionChosen.current = true; setResolutionState(value); };
+  const isFree = licenseStatus === 'FREE';
+  // The Twitch-ready mode is part of Pro.
+  const twitchMode = inferredType === 'video' && outputProfile === 'twitch' && !isFree;
+  // 'max' is the original picture, 4K and beyond (Pro).
+  const [resolution, setResolutionState] = useState<Resolution>('1080');
+  const setResolution = (value: Resolution) => setResolutionState(value);
   useEffect(() => {
-    if (licenseStatus !== 'FREE' && !resolutionChosen.current) setResolutionState('1080');
-  }, [licenseStatus]);
+    if (isFree && resolution === 'max') setResolutionState('1080');
+  }, [isFree, resolution]);
   const [cookieBrowser, setCookieBrowser] = useState<string>('none');
   const [cookieFilePath, setCookieFilePath] = useState<string>('');
   const useCookies = cookieBrowser !== 'none' && (cookieBrowser !== 'file' || Boolean(cookieFilePath));
@@ -113,12 +114,6 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const isFree = licenseStatus === 'FREE';
-  const quotaSpent = isFree && remainingDownloads <= 0;
-
-  useEffect(() => {
-    if (isFree && resolution === '1080') setResolution('720');
-  }, [isFree, resolution]);
 
   const handleSelectCookieFile = async () => {
     const file = await window.electronAPI?.selectCookieFile();
@@ -236,10 +231,6 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
 
   const handleDownload = () => {
     if (!url || !metadata) return;
-    if (quotaSpent) {
-      onOpenLicense?.();
-      return;
-    }
 
     let finalUseCookies = useCookies;
     let finalCookieBrowser = cookieBrowser;
@@ -272,10 +263,6 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
 
   const handleDownloadFile = () => {
     if (!url || !fileProbe) return;
-    if (quotaSpent) {
-      onOpenLicense?.();
-      return;
-    }
     onStartDownload(url, {
       format: 'master',
       useCookies: false,
@@ -293,10 +280,6 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
 
   // A local .torrent / .metalink file goes straight to aria2.
   const startTorrentFile = (file: string) => {
-    if (quotaSpent) {
-      onOpenLicense?.();
-      return;
-    }
     onLinkReceived?.();
     onStartDownload(`file:///${file.replace(/\\/g, '/')}`, {
       format: 'master', useCookies: false, ghostMode: false, relentlessMode: false, autoCut: false,
@@ -412,7 +395,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
         <IconButton label={t('OPEN_TORRENT_FILE')} onClick={handleOpenTorrentFile} className="w-[38px] h-[38px] border border-line rounded-lg"><Magnet /></IconButton>
         <Button type="submit" variant="primary" disabled={isChecking} className="h-[38px] px-4">
           <Download className="w-4 h-4" />
-          {quotaSpent && ready ? t('QUOTA_EXHAUSTED_ACTIVATE') : ready ? t('ADD_DOWNLOAD') : t('ADD_CHECK')}
+          {ready ? t('ADD_DOWNLOAD') : t('ADD_CHECK')}
         </Button>
       </form>
 
@@ -523,7 +506,6 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
               <div className="flex items-center flex-wrap gap-1.5 mt-1">
                 {metadata.extractor && <Tag className="capitalize">{metadata.extractor}</Tag>}
                 {inferredType !== 'live' && metadata.filesize ? <Tag>~{formatBytes(metadata.filesize, language)}</Tag> : null}
-                {isFree && <Tag tone="warn">{t('TRIAL_DOWNLOADS_LEFT').replace('{count}', String(remainingDownloads))}</Tag>}
               </div>
               <div className="mt-2">
                 <Segmented
@@ -558,7 +540,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
                 <div className="grid gap-2 sm:grid-cols-2">
                   {(['best', 'twitch'] as const).map(profile => (
                     <label key={profile} className={cx('flex items-start gap-2.5 p-2.5 rounded-lg border bg-surface transition-colors', outputProfile === profile ? 'border-accent' : 'border-line hover:bg-raised')}>
-                      <input type="radio" name="output-profile" value={profile} checked={outputProfile === profile} onChange={() => setOutputProfile(profile)} className="mt-0.5 accent-accent" />
+                      <input type="radio" name="output-profile" value={profile} checked={outputProfile === profile && !(profile === 'twitch' && isFree)} onChange={() => (profile === 'twitch' && isFree ? onOpenLicense?.() : setOutputProfile(profile))} className="mt-0.5 accent-accent" />
                       <span className="min-w-0">
                         <span className="block font-semibold text-ink">{t(`PROFILE_${profile}`)}</span>
                         <span className="block text-xs text-ink2">{t(`PROFILE_${profile}_DESC`)}</span>
@@ -570,7 +552,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
             )}
 
             {twitchMode ? (
-              <p className="text-xs text-ink2 sm:col-span-2">{t(isFree ? 'TWITCH_RULES_FREE' : 'TWITCH_RULES')}</p>
+              <p className="text-xs text-ink2 sm:col-span-2">{t('TWITCH_RULES')}</p>
             ) : (
               <div className="min-w-0">
                 <span className={FIELD_LABEL}>{t('ADD_QUALITY')}</span>
@@ -582,12 +564,12 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
                     options={(inferredType === 'live' ? [
                       { value: 'eco', label: t('ECO_480'), pro: false },
                       { value: 'optimized', label: t('OPT_1080'), pro: false },
-                      { value: 'master', label: t('MASTER'), pro: false },
-                      { value: 'audio', label: t('AUDIO_ONLY'), pro: true },
+                      { value: 'master', label: t('MASTER'), pro: true },
+                      { value: 'audio', label: t('AUDIO_ONLY'), pro: false },
                     ] as const : [
                       { value: 'video_all', label: t('VIDEO_ALL'), pro: false },
-                      { value: 'video_only', label: t('VIDEO_ONLY'), pro: true },
-                      { value: 'audio', label: t('AUDIO_ONLY'), pro: true },
+                      { value: 'video_only', label: t('VIDEO_ONLY'), pro: false },
+                      { value: 'audio', label: t('AUDIO_ONLY'), pro: false },
                     ] as const).map(option => ({ value: option.value, label: option.label, disabled: option.pro && isFree, title: option.pro && isFree ? t('ADD_PAID_ONLY') : undefined }))}
                   />
                   {inferredType === 'video' && format !== 'audio' && (
@@ -595,11 +577,11 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
                       label={t('ADD_RESOLUTION')}
                       value={resolution}
                       onChange={setResolution}
-                      options={(['1080', '720', '480', '360'] as const).map(value => ({
+                      options={(['max', '1080', '720', '480', '360'] as const).map(value => ({
                         value,
-                        label: `${value}p`,
-                        disabled: value === '1080' && isFree,
-                        title: value === '1080' && isFree ? t('RES_1080_PRO_ONLY') : undefined,
+                        label: value === 'max' ? t('RES_MAX') : `${value}p`,
+                        disabled: value === 'max' && isFree,
+                        title: value === 'max' && isFree ? t('ADD_PAID_ONLY') : undefined,
                       }))}
                     />
                   )}

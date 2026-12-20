@@ -1,21 +1,22 @@
 import React, { useState } from 'react';
+import { trialText } from '../plan';
 import { KeyRound, ExternalLink, Loader2, AlertCircle, X } from 'lucide-react';
 import { Translator } from '../App';
-import { Button, Dialog, IconButton, Logo, cx } from './ui';
+import { Button, Dialog, IconButton, Logo} from './ui';
 
 interface Props {
   t: Translator;
   onClose: () => void;
   onSuccess: (status: string) => void;
-  remainingDownloads?: number;
+  status: string;
+  trialDaysLeft: number;
 }
 
-export default function LicenseModal({ t, onClose, onSuccess, remainingDownloads = 10 }: Props) {
+export default function LicenseModal({ t, onClose, onSuccess, status, trialDaysLeft }: Props) {
   const [key, setKey] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const isExhausted = remainingDownloads <= 0;
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,28 +42,31 @@ export default function LicenseModal({ t, onClose, onSuccess, remainingDownloads
     }
   };
 
-  const handleBuy = (plan: 'pro' | 'elite' = 'pro') => {
+  const handleBuy = () => {
     const api = (window as any).electronAPI;
     if (api && api.buyLicense) {
-      api.buyLicense(plan);
+      api.buyLicense();
     }
   };
 
   return (
-    <Dialog title={t('ACTIVATE_PRO')} onClose={isExhausted ? () => {} : onClose} width="max-w-md">
+    <Dialog title={t('ACTIVATE_PRO')} onClose={onClose} width="max-w-md">
       <div className="p-4 space-y-4">
         <div className="flex items-start gap-3">
           <Logo className="w-7 h-7 text-accent shrink-0" />
           <div className="flex-1 min-w-0">
             <h2 className="text-base font-semibold text-ink">{t('ACTIVATE_PRO')}</h2>
-            <p className={cx('text-xs mt-0.5', isExhausted ? 'text-err font-semibold' : 'text-ink2')}>
-              {isExhausted ? t('TRIAL_EXHAUSTED') : t('TRIAL_DOWNLOADS_LEFT').replace('{count}', String(remainingDownloads))}
+            <p className="text-xs mt-0.5 text-ink2">
+              {status === 'TRIAL' ? trialText(t, trialDaysLeft) : status === 'FREE' ? t('TRIAL_OVER') : t(`VERSION_${status}`)}
             </p>
           </div>
           <IconButton label={t('DETAIL_CLOSE_SHORT')} onClick={onClose} className="-mt-1 -mr-1"><X /></IconButton>
         </div>
 
-        {isExhausted && <p className="text-xs text-ink2">{t('TRIAL_EXHAUSTED_DESC')}</p>}
+        <dl className="text-xs space-y-1.5">
+          <div><dt className="font-semibold text-ink">{t('PLAN_FREE')}</dt><dd className="text-ink2">{t('PLAN_FREE_DESC')}</dd></div>
+          <div><dt className="font-semibold text-ink">{t('PLAN_PRO')}</dt><dd className="text-ink2">{t('PLAN_PRO_DESC')}</dd></div>
+        </dl>
 
         <form onSubmit={handleVerify} className="space-y-2">
           <label htmlFor="license-key" className="flex items-center gap-1.5 text-xs font-semibold text-ink2">
@@ -92,11 +96,7 @@ export default function LicenseModal({ t, onClose, onSuccess, remainingDownloads
         </form>
 
         <div className="pt-3 border-t border-line">
-          <p className="text-xs text-ink2 mb-2">{t('BUY_UNLIMITED_LICENSE')}</p>
-          <div className="grid grid-cols-2 gap-2">
-            <Button onClick={() => handleBuy('pro')}>PRO <ExternalLink className="w-3.5 h-3.5" /></Button>
-            <Button onClick={() => handleBuy('elite')}>ELITE <ExternalLink className="w-3.5 h-3.5" /></Button>
-          </div>
+          <Button className="w-full" onClick={handleBuy}>{t('BUY_PRO')} <ExternalLink className="w-3.5 h-3.5" /></Button>
         </div>
       </div>
     </Dialog>
