@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **The app keeps running when its window is closed**: an icon next to the clock opens it again, and its right-click menu quits. Downloads, the watchlist and the schedule go on meanwhile. Can be turned off in the settings.
+- **Start with Windows** (off by default): the app starts next to the clock, without opening its window.
+- **Progress on the taskbar button**, and the number of downloads in progress on the icon.
+
+### Fixed
+- Opening the app a second time shows the one already running, instead of starting a second copy on the same download list.
+
+---
+
+## Non publié (français)
+
+### Nouveau
+- **L'app continue quand sa fenêtre est fermée** : une icône près de l'horloge la rouvre, et son menu (clic droit) permet de quitter. Les téléchargements, la surveillance de chaînes et la planification continuent pendant ce temps. Désactivable dans les réglages.
+- **Démarrage avec Windows** (désactivé par défaut) : l'app démarre près de l'horloge, sans ouvrir sa fenêtre.
+- **Progression sur le bouton de la barre des tâches**, et nombre de téléchargements en cours sur l'icône.
+
+### Corrigé
+- Ouvrir l'app une seconde fois affiche celle déjà lancée, au lieu de démarrer une seconde copie sur la même liste de téléchargements.
+
+---
+
 ## 1.5.3
 
 ### New

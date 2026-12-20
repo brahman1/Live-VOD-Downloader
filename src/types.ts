@@ -80,6 +80,8 @@ export interface AppSettings {
   organizeByCategory: boolean;
   clipboardMonitor: boolean;
   notifications: boolean;
+  closeToTray: boolean;
+  launchAtStartup: boolean;
   scheduleEnabled: boolean;
   /** HH:MM, local time. */
   scheduleStart: string;

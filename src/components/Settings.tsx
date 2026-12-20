@@ -167,6 +167,8 @@ function AutomationSettings({ settings, onUpdateSettings, t }: Pick<SettingsProp
         <Toggle label={t('ORGANIZE_BY_CATEGORY')} hint={t('ORGANIZE_BY_CATEGORY_HINT')} checked={settings.organizeByCategory} onChange={(v) => onUpdateSettings({ organizeByCategory: v })} />
         <Toggle label={t('CLIPBOARD_MONITOR')} hint={t('CLIPBOARD_MONITOR_HINT')} checked={settings.clipboardMonitor} onChange={(v) => onUpdateSettings({ clipboardMonitor: v })} />
         <Toggle label={t('NOTIFICATIONS')} hint={t('NOTIFICATIONS_HINT')} checked={settings.notifications} onChange={(v) => onUpdateSettings({ notifications: v })} />
+        <Toggle label={t('CLOSE_TO_TRAY')} hint={t('CLOSE_TO_TRAY_HINT')} checked={settings.closeToTray} onChange={(v) => onUpdateSettings({ closeToTray: v })} />
+        <Toggle label={t('LAUNCH_AT_STARTUP')} hint={t('LAUNCH_AT_STARTUP_HINT')} checked={settings.launchAtStartup} onChange={(v) => onUpdateSettings({ launchAtStartup: v })} />
         <Toggle label={t('SCHEDULE_ENABLED')} hint={t('SCHEDULE_ENABLED_HINT')} checked={settings.scheduleEnabled} onChange={(v) => onUpdateSettings({ scheduleEnabled: v })} />
 
         <div className="flex flex-wrap items-center gap-4 py-3">

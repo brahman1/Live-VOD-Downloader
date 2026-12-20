@@ -11,7 +11,7 @@ const PROXY_SCHEMES = /^(https?|socks4a?|socks5h?):\/\/[^\s]+$/i;
 const MAX_SPEED_LIMIT_KBPS = 1_000_000;
 const OUTPUT_PROFILES = ['best', 'twitch'];
 const AFTER_DONE_ACTIONS = ['none', 'sleep', 'shutdown'];
-const BOOLEAN_KEYS = ['organizeByCategory', 'clipboardMonitor', 'notifications', 'scheduleEnabled'];
+const BOOLEAN_KEYS = ['organizeByCategory', 'clipboardMonitor', 'notifications', 'scheduleEnabled', 'closeToTray', 'launchAtStartup'];
 
 const DEFAULT_SETTINGS = Object.freeze({
   maxConcurrent: 3,
@@ -25,6 +25,10 @@ const DEFAULT_SETTINGS = Object.freeze({
   clipboardMonitor: false,
   /** Desktop notification when a download finishes or fails. */
   notifications: true,
+  /** Closing the window keeps the app in the notification area. */
+  closeToTray: true,
+  /** Start with the computer, in the notification area. */
+  launchAtStartup: false,
   /** Only run the queue between scheduleStart and scheduleStop (daily, local time). */
   scheduleEnabled: false,
   scheduleStart: '02:00',

@@ -521,7 +521,11 @@
     "YTDLP_UPDATED": "yt-dlp is now at version {0}. Start the download again.",
     "YTDLP_UP_TO_DATE": "yt-dlp is already up to date ({0}).",
     "YTDLP_UPDATE_FAILED": "The update failed. Check your connection.",
-    "TWITCH_MODE": "Twitch mode"
+    "TWITCH_MODE": "Twitch mode",
+    "CLOSE_TO_TRAY": "Keep running when the window is closed",
+    "CLOSE_TO_TRAY_HINT": "Downloads, the watchlist and the schedule keep going. The icon next to the clock opens the app again; right-click it to quit.",
+    "LAUNCH_AT_STARTUP": "Start with Windows",
+    "LAUNCH_AT_STARTUP_HINT": "The app starts next to the clock, without opening its window."
   },
   "fr": {
     "URL_PLACEHOLDER": "Collez votre lien ici...",
@@ -1045,6 +1049,10 @@
     "YTDLP_UPDATED": "yt-dlp est passé à la version {0}. Relancez le téléchargement.",
     "YTDLP_UP_TO_DATE": "yt-dlp est déjà à jour ({0}).",
     "YTDLP_UPDATE_FAILED": "La mise à jour a échoué. Vérifiez votre connexion.",
-    "TWITCH_MODE": "Mode Twitch"
+    "TWITCH_MODE": "Mode Twitch",
+    "CLOSE_TO_TRAY": "Continuer quand la fenêtre est fermée",
+    "CLOSE_TO_TRAY_HINT": "Les téléchargements, la surveillance de chaînes et la planification continuent. L'icône près de l'horloge rouvre l'app ; clic droit dessus pour quitter.",
+    "LAUNCH_AT_STARTUP": "Démarrer avec Windows",
+    "LAUNCH_AT_STARTUP_HINT": "L'app démarre près de l'horloge, sans ouvrir sa fenêtre."
   }
 }

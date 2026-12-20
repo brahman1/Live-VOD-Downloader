@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, Tray, Menu, nativeImage, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { randomUUID } = require('crypto');
@@ -17,11 +17,16 @@ const { AppUpdater } = require('./app-updater');
 const { setupDvr, isLiveNow } = require('./dvr');
 const { fetchTwitchFollows } = require('./twitch-follows');
 const binaries = require('./binaries');
+const { setupBackground, HIDDEN_FLAG } = require('./background');
 const { SiteLogin, SITES, browserUserAgent } = require('./site-login');
 
 // Force the same consistent userData path across all environments
 const appDataPath = path.join(app.getPath('appData'), 'LiveAndVODDownloader');
 app.setPath('userData', appDataPath);
+
+// One instance per profile: two would write the same download list and fight over the same files.
+const isFirstInstance = app.requestSingleInstanceLock();
+if (!isFirstInstance) app.quit();
 
 const store = new SimpleStore('config', () => app.getPath('userData'));
 
@@ -38,6 +43,7 @@ let dlManager = null;
 let desktop = null;
 let bridge = null;
 let dvr = null;
+let background = null;
 
 // Development-only license overrides come from the environment, never from the build.
 const license = new License({
@@ -100,7 +106,7 @@ function sendToRenderer(channel, payload) {
 
 const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production' && !process.env.ELECTRON_IS_PACKAGED;
 
-function createWindow() {
+function createWindow({ hidden = false } = {}) {
   mainWindow = new BrowserWindow({
     width: 1500,
     height: 1050,
@@ -114,9 +120,13 @@ function createWindow() {
       contextIsolation: true,
       // The preload only uses contextBridge/ipcRenderer, so the renderer can be fully sandboxed.
       sandbox: true,
+      // The window keeps the download list up to date while hidden.
+      backgroundThrottling: false,
     },
     autoHideMenuBar: true,
+    show: !hidden,
   });
+  if (background) background.watchWindow(mainWindow);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -179,6 +189,7 @@ ipcMain.handle('set-settings', (_event, patch) => {
   store.set('settings', next);
   if (dlManager) dlManager.applySettings(next);
   if (desktop) desktop.onSettingsChanged();
+  if (background) background.onSettingsChanged();
   return next;
 });
 
@@ -261,6 +272,7 @@ ipcMain.handle('select-cookie-file', async () => {
 ipcMain.handle('fetch-twitch-follows', (_event, cookieFilePath) => fetchTwitchFollows(cookieFilePath));
 
 app.whenReady().then(async () => {
+  if (!isFirstInstance) return;
   await license.init();
   license.registerIpc(ipcMain, (url) => shell.openExternal(url));
 
@@ -381,15 +393,35 @@ app.whenReady().then(async () => {
   updater.registerIpc(ipcMain);
   siteLogin.registerIpc(ipcMain);
 
-  createWindow();
-
   // --- LOCAL BRIDGE FOR THE BROWSER EXTENSION ---
   const focusMainWindow = () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createWindow();
+      return;
+    }
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
   };
+  background = setupBackground({
+    electron: { app, Tray, Menu, nativeImage },
+    getWindow: () => mainWindow,
+    showWindow: focusMainWindow,
+    getSettings,
+    getRecords: () => taskStore.all(),
+    iconPath: path.join(__dirname, '../build/icon.png'),
+    noticeShown: () => store.get('tray_notice_shown', false),
+    showNotice: (title, body) => {
+      if (!Notification.isSupported()) return;
+      store.set('tray_notice_shown', true);
+      new Notification({ title, body }).show();
+    },
+  });
+  // Opening the app again shows the one already running.
+  app.on('second-instance', focusMainWindow);
+  // Started with the computer: stay in the notification area until asked for.
+  createWindow({ hidden: process.argv.includes(HIDDEN_FLAG) });
+
   bridge = new BridgeServer({
     getToken: () => store.get('bridge_token', ''),
     setToken: (token) => store.set('bridge_token', token),
@@ -416,6 +448,7 @@ app.whenReady().then(async () => {
   updater.check(false);
 
   app.once('before-quit', () => {
+    if (background) background.stop();
     if (desktop) desktop.stop();
     if (dvr) dvr.stop();
     if (dlManager) dlManager.shutdown();
