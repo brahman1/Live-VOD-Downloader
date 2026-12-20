@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { USER_AGENTS } = require('./user-agents');
+const { isDownloadLink } = require('./url-router');
 const { classifyYtDlpError } = require('./ytdlp-errors');
 
 // Browsers yt-dlp can read cookies from; anything else from the interface is ignored.
@@ -16,6 +17,7 @@ const PREVIEW_COOKIE_BROWSERS = ['chrome', 'firefox', 'edge', 'brave', 'opera', 
  */
 class MediaTools {
   getVideoMetadata(url, options = {}) {
+      if (!isDownloadLink(url)) return Promise.resolve({ success: false, error: 'INVALID_URL' });
       return new Promise(async (resolve) => {
           let cleanUrl = url;
 

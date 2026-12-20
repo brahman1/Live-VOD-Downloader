@@ -7,7 +7,7 @@ const { liveArguments } = require('./platform-adapters');
 const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
 const { globalOptionsFromSettings } = require('./aria2-engine');
-const { torrentInfo } = require('./url-router');
+const { torrentInfo, isDownloadLink } = require('./url-router');
 const { matchRule, applyRule } = require('./site-rules');
 const { categoryFor, folderNameFor } = require('./categories');
 const binaries = require('./binaries');
@@ -486,6 +486,13 @@ class YtDlpManager {
   }
 
   download(id, url, options) {
+    // The link ends up on a command line: refuse what is not a link before anything else.
+    options = options && typeof options === 'object' ? options : {};
+    const rawStream = options.interceptMode === 'raw' && options.rawUrl !== undefined;
+    if (typeof id !== 'string' || !isDownloadLink(url, { fromFile: typeof options.torrentFile === 'string' }) || (rawStream && !isDownloadLink(options.rawUrl))) {
+      this.sendToWindow('download-error', { id, error: 'INVALID_URL' });
+      return false;
+    }
     if (options.language) this.language = options.language;
 
     let isTikTokPhoto = false;

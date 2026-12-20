@@ -2,6 +2,7 @@
 
 const { spawn } = require('child_process');
 const crypto = require('crypto');
+const { isDownloadLink } = require('./url-router');
 
 const MAX_WATCHLIST = 50;
 const DVR_INTERVAL_MS = 3 * 60 * 1000;
@@ -9,6 +10,7 @@ const LIVE_CHECK_TIMEOUT_MS = 30000;
 
 /** Asks yt-dlp whether a channel/page is live right now (false on any error). */
 function isLiveNow(ytDlpPath, url, extraArgs = [], spawnFn = spawn) {
+  if (!isDownloadLink(url)) return Promise.resolve(false);
   return new Promise((resolve) => {
     let settled = false;
     const finish = (value) => {

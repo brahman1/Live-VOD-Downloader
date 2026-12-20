@@ -30,6 +30,24 @@ function parse(url) {
   }
 }
 
+const LINK_PROTOCOLS = new Set([...ALLOWED_PROTOCOLS, 'magnet:']);
+
+/**
+ * True for a link the engines may be given. They receive it as a command-line
+ * argument: anything else (a text starting with "-" above all) would be read
+ * as one of their options. A local file is only accepted for a .torrent or
+ * .metalink the user opened (fromFile).
+ */
+function isDownloadLink(value, { fromFile = false } = {}) {
+  if (typeof value !== 'string' || !value || value.length > 16_384 || /^\s|[\u0000-\u001f]/.test(value)) return false;
+  try {
+    const { protocol } = new URL(value);
+    return LINK_PROTOCOLS.has(protocol) || (fromFile && protocol === 'file:');
+  } catch {
+    return false;
+  }
+}
+
 function extensionOf(pathname) {
   const last = decodeURIComponent(pathname.split('/').pop() || '');
   const match = last.match(/\.([a-z0-9]{1,9})$/i);
@@ -159,4 +177,4 @@ async function probeUrl(url, { fetchFn = globalThis.fetch, timeoutMs = 8000, all
   }
 }
 
-module.exports = { torrentInfo, classifyByUrl, classifyByHeaders, probeUrl, sanitizeFileName, fileNameFrom };
+module.exports = { isDownloadLink, torrentInfo, classifyByUrl, classifyByHeaders, probeUrl, sanitizeFileName, fileNameFrom };

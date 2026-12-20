@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyByUrl, probeUrl, sanitizeFileName, torrentInfo } = require('../electron/url-router');
+const { isDownloadLink, classifyByUrl, probeUrl, sanitizeFileName, torrentInfo } = require('../electron/url-router');
 
 function response({ status = 200, headers = {}, url } = {}) {
   const lower = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
@@ -77,4 +77,16 @@ test('magnets, .torrent and metalinks go to aria2 as torrents without a network 
   assert.equal((await probeUrl('https://mirror.example/debian.torrent', { fetchFn: noNetwork })).kind, 'torrent');
   assert.equal((await probeUrl('https://mirror.example/app.meta4', { fetchFn: noNetwork })).kind, 'torrent');
   assert.equal(torrentInfo('magnet:?dn=no-hash'), null, 'a magnet needs an info hash');
+});
+
+test('only real links reach the engines, never a text they would read as an option', () => {
+  for (const link of ['https://example.com/a.zip', 'http://example.com', 'ftp://example.com/a', 'magnet:?xt=urn:btih:abc']) {
+    assert.equal(isDownloadLink(link), true, link);
+  }
+  for (const text of ['--exec', '-o', '--config-locations=C:/x', 'example.com', '', ' https://example.com', 'https://example.com/\n--exec', 'javascript:alert(1)', 'file:///C:/Windows/win.ini', null, 42, 'https://e.com/' + 'a'.repeat(20000)]) {
+    assert.equal(isDownloadLink(text), false, String(text).slice(0, 40));
+  }
+  // A local file is accepted only for a torrent the user opened.
+  assert.equal(isDownloadLink('file:///C:/Users/me/a.torrent', { fromFile: true }), true);
+  assert.equal(isDownloadLink('--exec', { fromFile: true }), false);
 });

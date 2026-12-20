@@ -132,6 +132,7 @@ function createWindow({ hidden = false } = {}) {
       contextIsolation: true,
       // The preload only uses contextBridge/ipcRenderer, so the renderer can be fully sandboxed.
       sandbox: true,
+      webviewTag: false,
       // The window keeps the download list up to date while hidden.
       backgroundThrottling: false,
     },
@@ -140,9 +141,14 @@ function createWindow({ hidden = false } = {}) {
   });
   if (background) background.watchWindow(mainWindow);
 
+  // The window shows the app and nothing else: a link opens in the browser, and only a web link.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    // A reload of the app's own page (dev server) is the only navigation allowed.
+    if (url !== mainWindow.webContents.getURL()) event.preventDefault();
   });
 
   if (isDev || process.env.VITE_DEV_SERVER_URL) {

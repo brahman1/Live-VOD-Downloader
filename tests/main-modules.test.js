@@ -8,7 +8,7 @@ const path = require('path');
 const { EventEmitter } = require('events');
 const { SimpleStore } = require('../electron/simple-store');
 const { License, PersistentQuota, tierFromMeta, FREE_LIMIT } = require('../electron/license');
-const { isNewerVersion, pickAsset } = require('../electron/app-updater');
+const { AppUpdater, isNewerVersion, pickAsset } = require('../electron/app-updater');
 const { isLiveNow, makeWatchItem, MAX_WATCHLIST } = require('../electron/dvr');
 const { readAuthToken, channelsFromResponses } = require('../electron/twitch-follows');
 
@@ -145,4 +145,30 @@ test('twitch follows: token from cookies.txt and merged channel list', () => {
   ]);
   assert.deepEqual(channels.map(c => [c.login, c.isLive]), [['alice', true], ['bob', false]]);
   assert.deepEqual(channelsFromResponses({ errors: [] }), []);
+});
+
+test('the live check never starts yt-dlp on a text that is not a link', async () => {
+  let started = 0;
+  const spawnFn = () => { started++; throw new Error('must not run'); };
+  assert.equal(await isLiveNow('yt-dlp', '--exec', [], spawnFn), false);
+  assert.equal(await isLiveNow('yt-dlp', 'twitch.tv/someone', [], spawnFn), false);
+  assert.equal(started, 0);
+});
+
+test('an update file changed after its download is deleted instead of run', () => {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'update.txt');
+    fs.writeFileSync(file, 'verified installer');
+    const sent = [];
+    const updater = new AppUpdater({ getWindow: () => ({ isDestroyed: () => false, webContents: { send: (channel, payload) => sent.push([channel, payload]) } }) });
+    updater.updateFilePath = file;
+    updater.updateHash = require('crypto').createHash('sha256').update('verified installer').digest('hex');
+    fs.writeFileSync(file, 'something else');
+    updater.install();
+    assert.deepEqual(sent, [['app-update-error', 'UPDATE_CHECKSUM_MISMATCH']]);
+    assert.equal(updater.updateFilePath, null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

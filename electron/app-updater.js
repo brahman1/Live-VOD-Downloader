@@ -140,9 +140,10 @@ class AppUpdater {
     }
 
     const fileName = path.basename(new URL(latest.downloadUrl).pathname) || 'update_file';
-    const target = path.join(os.tmpdir(), fileName);
+    // A folder of its own with an unpredictable name: nothing else writes there.
+    const target = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aval-update-')), fileName);
     this.updateFilePath = target;
-    try { fs.unlinkSync(target); } catch (_) { /* no previous file */ }
+    this.updateHash = expected;
 
     const fail = (message) => {
       fs.unlink(target, () => {});
@@ -188,6 +189,14 @@ class AppUpdater {
     const file = this.updateFilePath;
     if (!file || !fs.existsSync(file)) {
       shell.openExternal(WEBSITE_URL);
+      return;
+    }
+    // The file waited on disk since its download: it is run only if it is still the verified one.
+    const actual = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    if (!this.updateHash || actual !== this.updateHash) {
+      fs.unlink(file, () => {});
+      this.updateFilePath = null;
+      this._send('app-update-error', 'UPDATE_CHECKSUM_MISMATCH');
       return;
     }
     try {
