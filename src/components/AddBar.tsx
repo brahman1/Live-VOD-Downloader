@@ -178,9 +178,18 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
         setIsChecking(false);
         return;
       }
-      const data: VideoMetadata = await window.electronAPI.getVideoInfo(targetUrl, {
+      let data: VideoMetadata = await window.electronAPI.getVideoInfo(targetUrl, {
         useCookies: withCookies, cookieBrowser: browser, cookieFilePath: filePath,
       });
+      // A browser picked for an earlier link stays selected. If its cookies cannot be read,
+      // most links (public videos) work without them: try that before showing an error.
+      if (!data.success && withCookies && data.errorCode === 'COOKIES_UNREADABLE') {
+        const plain: VideoMetadata = await window.electronAPI.getVideoInfo(targetUrl, { useCookies: false, cookieBrowser: 'none', cookieFilePath: '' });
+        if (plain.success) {
+          data = plain;
+          setCookieBrowser('none');
+        }
+      }
       if (data.success) {
         setMetadata(data);
         const type = data.isLive ? 'live' : 'video';
@@ -528,9 +537,6 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
 
           {inferredType === 'live' && metadata.extractor === 'facebook' && (
             <p className="flex gap-2 text-xs text-ink2"><Info className="w-4 h-4 text-accent shrink-0" />{t('FACEBOOK_LIVE_TIP')}</p>
-          )}
-          {!useCookies && ['youtube', 'tiktok', 'facebook'].includes((metadata.extractor || '').toLowerCase()) && (
-            <p className="flex gap-2 text-xs text-ink2"><Info className="w-4 h-4 text-warn shrink-0" />{t('COOKIE_WARNING').replace('{extractor}', String(metadata.extractor))}</p>
           )}
 
           <div className="grid gap-3 sm:grid-cols-2">
