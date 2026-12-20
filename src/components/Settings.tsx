@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Server, KeySquare, Cloud, CheckCircle2, Globe, Gauge, CalendarClock, Puzzle, ListChecks, Trash2, FolderOpen, Plus, UserCheck } from 'lucide-react';
+import { ReactNode, useEffect, useState } from 'react';
+import { FolderOpen, Plus, Trash2 } from 'lucide-react';
 import { Language, Translator } from '../App';
 import { AppSettings, BridgeStatus, SiteRule, AccountStatus } from '../types';
+import { APP_NAME, Button, IconButton, Segmented, Tag, cx } from './ui';
 
 interface SettingsProps {
   language: Language;
@@ -17,7 +18,83 @@ interface SettingsProps {
   appVersion?: string;
 }
 
-function DownloadNetworkSettings({ settings, onUpdateSettings, t }: Pick<SettingsProps, 'settings' | 'onUpdateSettings' | 't'>) {
+type Part = Pick<SettingsProps, 'settings' | 'onUpdateSettings' | 't'>;
+
+const FIELD = 'h-8 px-2.5 rounded-lg bg-surface border border-line text-[13px] text-ink placeholder:text-ink3 focus:outline-none focus:border-accent disabled:opacity-50';
+
+function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section>
+      <h2 className="text-sm font-semibold text-ink">{title}</h2>
+      {hint && <p className="text-xs text-ink2 mt-0.5">{hint}</p>}
+      <div className="mt-2 rounded-xl border border-line bg-panel divide-y divide-line">{children}</div>
+    </section>
+  );
+}
+
+/** One setting: what it is on the left, its control on the right. */
+function Row({ label, hint, error, children, stacked }: { label: string; hint?: string; error?: boolean; children: ReactNode; stacked?: boolean }) {
+  return (
+    <label className={cx('flex gap-x-6 gap-y-2 px-3.5 py-2.5', stacked ? 'flex-col' : 'items-center justify-between')}>
+      <span className="min-w-0">
+        <span className="block font-semibold text-ink">{label}</span>
+        {hint && <span className={cx('block text-xs', error ? 'text-err font-semibold' : 'text-ink2')}>{hint}</span>}
+      </span>
+      <span className={cx('shrink-0', stacked && 'w-full')}>{children}</span>
+    </label>
+  );
+}
+
+function Toggle({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <Row label={label} hint={hint}>
+      <input type="checkbox" role="switch" checked={checked} onChange={event => onChange(event.target.checked)} className="w-4 h-4 accent-accent cursor-pointer" />
+    </Row>
+  );
+}
+
+function GeneralSettings({ language, setLanguage, settings, onUpdateSettings, t, outputFolder, setOutputFolder, defaultFolder }: SettingsProps) {
+  const chooseFolder = async () => {
+    const folder = await window.electronAPI?.selectFolder();
+    if (folder) {
+      setOutputFolder(folder);
+      localStorage.setItem('customOutputFolder', folder);
+    }
+  };
+  return (
+    <Section title={t('SETTINGS_GENERAL')}>
+      {settings && (
+        <div className="flex items-center justify-between gap-6 px-3.5 py-2.5">
+          <span className="min-w-0">
+            <span className="block font-semibold text-ink">{t('THEME')}</span>
+            <span className="block text-xs text-ink2">{t('THEME_HINT')}</span>
+          </span>
+          <Segmented
+            label={t('THEME')}
+            value={settings.theme}
+            onChange={theme => onUpdateSettings({ theme })}
+            options={(['system', 'light', 'dark'] as const).map(value => ({ value, label: t(`THEME_${value}`) }))}
+          />
+        </div>
+      )}
+      <Row label={t('LANGUAGE')}>
+        <select value={language} onChange={event => setLanguage(event.target.value as Language)} className={FIELD}>
+          <option value="en">English</option>
+          <option value="fr">Français</option>
+        </select>
+      </Row>
+      <div className="flex items-center justify-between gap-6 px-3.5 py-2.5">
+        <span className="min-w-0">
+          <span className="block font-semibold text-ink">{t('DOWNLOAD_FOLDER_TITLE')}</span>
+          <span className="block text-xs text-ink2 truncate selectable" title={outputFolder || defaultFolder}>{outputFolder || defaultFolder}</span>
+        </span>
+        <Button onClick={chooseFolder}><FolderOpen className="w-3.5 h-3.5" />{t('CHANGE_FOLDER')}</Button>
+      </div>
+    </Section>
+  );
+}
+
+function DownloadNetworkSettings({ settings, onUpdateSettings, t }: Part) {
   const [speedDraft, setSpeedDraft] = useState('');
   const [proxyDraft, setProxyDraft] = useState('');
   const [proxyRejected, setProxyRejected] = useState(false);
@@ -38,176 +115,86 @@ function DownloadNetworkSettings({ settings, onUpdateSettings, t }: Pick<Setting
     setProxyRejected(Boolean(saved) && saved!.proxy !== proxy);
   };
 
-  const inputClass = 'w-full bg-slate-50 border border-slate-300 rounded-xl py-2.5 px-4 text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all font-semibold text-sm';
 
   return (
-    <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
-      <div className="flex items-start gap-4 mb-5">
-        <div className="p-3 bg-purple-50 rounded-xl border border-purple-100">
-          <Gauge className="w-6 h-6 text-purple-600" />
-        </div>
-        <div className="flex-1">
-          <h3 className="text-lg font-bold text-slate-900">{t('DOWNLOADS_NETWORK_TITLE')}</h3>
-          <p className="text-sm text-slate-500 font-medium">{t('DOWNLOADS_NETWORK_DESC')}</p>
-        </div>
-      </div>
-
-      <div className="grid gap-5 md:grid-cols-3">
-        <label className="block">
-          <span className="text-sm font-bold text-slate-800">{t('MAX_CONCURRENT_LABEL')} : {settings.maxConcurrent}</span>
-          <input
-            type="range"
-            min={1}
-            max={10}
-            value={settings.maxConcurrent}
-            onChange={(e) => onUpdateSettings({ maxConcurrent: Number(e.target.value) })}
-            className="w-full mt-3 accent-indigo-600 cursor-pointer"
-          />
-          <span className="text-xs text-slate-500">{t('MAX_CONCURRENT_HINT')}</span>
-        </label>
-
-        <label className="block">
-          <span className="text-sm font-bold text-slate-800">{t('SPEED_LIMIT_LABEL')}</span>
-          <input
-            type="number"
-            min={0}
-            step={100}
-            inputMode="numeric"
-            value={speedDraft}
-            onChange={(e) => setSpeedDraft(e.target.value)}
-            onBlur={() => onUpdateSettings({ speedLimitKBps: Number(speedDraft) || 0 })}
-            className={`${inputClass} mt-2`}
-          />
-          <span className="text-xs text-slate-500">{t('SPEED_LIMIT_HINT')}</span>
-        </label>
-
-        <label className="block">
-          <span className="text-sm font-bold text-slate-800">{t('PROXY_LABEL')}</span>
-          <input
-            type="text"
-            placeholder="socks5://127.0.0.1:1080"
-            value={proxyDraft}
-            onChange={(e) => { setProxyDraft(e.target.value); setProxyRejected(false); }}
-            onBlur={saveProxy}
-            aria-invalid={proxyRejected}
-            className={`${inputClass} mt-2 ${proxyRejected ? 'border-red-400' : ''}`}
-          />
-          <span className={`text-xs ${proxyRejected ? 'text-red-600 font-semibold' : 'text-slate-500'}`}>
-            {proxyRejected ? t('PROXY_INVALID') : t('PROXY_HINT')}
-          </span>
-        </label>
-      </div>
-
-      <div className="grid gap-5 md:grid-cols-3 mt-6 pt-5 border-t border-slate-200">
-        <label className="block md:col-span-2">
-          <span className="text-sm font-bold text-slate-800">{t('OUTPUT_FORMAT')}</span>
-          <select
-            value={settings.outputProfile}
-            onChange={(e) => onUpdateSettings({ outputProfile: e.target.value as AppSettings['outputProfile'] })}
-            className={`${inputClass} mt-2 cursor-pointer`}
-          >
-            <option value="best">{t('PROFILE_best')}</option>
-            <option value="twitch">{t('PROFILE_twitch')}</option>
-          </select>
-          <span className="text-xs text-slate-500">{t('OUTPUT_FORMAT_HINT')}</span>
-        </label>
-        <label className="block">
-          <span className="text-sm font-bold text-slate-800">{t('TWITCH_BITRATE_LABEL')} : {settings.twitchBitrateKbps} kb/s</span>
-          <input
-            type="range"
-            min={1500}
-            max={6000}
-            step={250}
-            value={settings.twitchBitrateKbps}
-            onChange={(e) => onUpdateSettings({ twitchBitrateKbps: Number(e.target.value) })}
-            className="w-full mt-3 accent-indigo-600 cursor-pointer"
-          />
-          <span className="text-xs text-slate-500">{t('TWITCH_BITRATE_HINT')}</span>
-        </label>
-      </div>
-    </div>
+    <Section title={t('DOWNLOADS_NETWORK_TITLE')}>
+      <Row label={`${t('MAX_CONCURRENT_LABEL')} : ${settings.maxConcurrent}`} hint={t('MAX_CONCURRENT_HINT')}>
+        <input type="range" min={1} max={10} value={settings.maxConcurrent} onChange={event => onUpdateSettings({ maxConcurrent: Number(event.target.value) })} className="w-44 accent-accent cursor-pointer" />
+      </Row>
+      <Row label={t('SPEED_LIMIT_LABEL')} hint={t('SPEED_LIMIT_HINT')}>
+        <input
+          type="number"
+          min={0}
+          step={100}
+          inputMode="numeric"
+          value={speedDraft}
+          onChange={event => setSpeedDraft(event.target.value)}
+          onBlur={() => onUpdateSettings({ speedLimitKBps: Number(speedDraft) || 0 })}
+          className={`${FIELD} w-28 text-right`}
+        />
+      </Row>
+      <Row label={t('PROXY_LABEL')} hint={proxyRejected ? t('PROXY_INVALID') : t('PROXY_HINT')} error={proxyRejected}>
+        <input
+          type="text"
+          placeholder="socks5://127.0.0.1:1080"
+          value={proxyDraft}
+          onChange={event => { setProxyDraft(event.target.value); setProxyRejected(false); }}
+          onBlur={saveProxy}
+          aria-invalid={proxyRejected}
+          spellCheck={false}
+          className={cx(FIELD, 'w-60', proxyRejected && 'border-err')}
+        />
+      </Row>
+      <Row label={t('OUTPUT_FORMAT')} hint={t('OUTPUT_FORMAT_HINT')}>
+        <select value={settings.outputProfile} onChange={event => onUpdateSettings({ outputProfile: event.target.value as AppSettings['outputProfile'] })} className={FIELD}>
+          <option value="best">{t('PROFILE_best')}</option>
+          <option value="twitch">{t('PROFILE_twitch')}</option>
+        </select>
+      </Row>
+      <Row label={`${t('TWITCH_BITRATE_LABEL')} : ${settings.twitchBitrateKbps} kb/s`} hint={t('TWITCH_BITRATE_HINT')}>
+        <input type="range" min={1500} max={6000} step={250} value={settings.twitchBitrateKbps} onChange={event => onUpdateSettings({ twitchBitrateKbps: Number(event.target.value) })} className="w-44 accent-accent cursor-pointer" />
+      </Row>
+    </Section>
   );
 }
 
-function Toggle({ label, hint, checked, onChange }: { label: string; hint: string; checked: boolean; onChange: (value: boolean) => void }) {
-  return (
-    <label className="flex items-start justify-between gap-4 py-3 cursor-pointer">
-      <span>
-        <span className="block text-sm font-bold text-slate-800">{label}</span>
-        <span className="block text-xs text-slate-500">{hint}</span>
-      </span>
-      <input
-        type="checkbox"
-        role="switch"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="mt-1 w-5 h-5 accent-indigo-600 cursor-pointer shrink-0"
-      />
-    </label>
-  );
-}
-
-function AutomationSettings({ settings, onUpdateSettings, t }: Pick<SettingsProps, 'settings' | 'onUpdateSettings' | 't'>) {
+function AutomationSettings({ settings, onUpdateSettings, t }: Part) {
   if (!settings) return null;
-  const inputClass = 'bg-slate-50 border border-slate-300 rounded-xl py-2 px-3 text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 font-semibold text-sm disabled:opacity-50';
-
   return (
-    <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
-      <div className="flex items-start gap-4 mb-2">
-        <div className="p-3 bg-amber-50 rounded-xl border border-amber-100">
-          <CalendarClock className="w-6 h-6 text-amber-600" />
-        </div>
-        <div className="flex-1">
-          <h3 className="text-lg font-bold text-slate-900">{t('AUTOMATION_TITLE')}</h3>
-          <p className="text-sm text-slate-500 font-medium">{t('AUTOMATION_DESC')}</p>
-        </div>
-      </div>
-
-      <div className="divide-y divide-slate-100">
-        <Toggle label={t('ORGANIZE_BY_CATEGORY')} hint={t('ORGANIZE_BY_CATEGORY_HINT')} checked={settings.organizeByCategory} onChange={(v) => onUpdateSettings({ organizeByCategory: v })} />
-        <Toggle label={t('CLIPBOARD_MONITOR')} hint={t('CLIPBOARD_MONITOR_HINT')} checked={settings.clipboardMonitor} onChange={(v) => onUpdateSettings({ clipboardMonitor: v })} />
-        <Toggle label={t('NOTIFICATIONS')} hint={t('NOTIFICATIONS_HINT')} checked={settings.notifications} onChange={(v) => onUpdateSettings({ notifications: v })} />
-        <Toggle label={t('CLOSE_TO_TRAY')} hint={t('CLOSE_TO_TRAY_HINT')} checked={settings.closeToTray} onChange={(v) => onUpdateSettings({ closeToTray: v })} />
-        <Toggle label={t('LAUNCH_AT_STARTUP')} hint={t('LAUNCH_AT_STARTUP_HINT')} checked={settings.launchAtStartup} onChange={(v) => onUpdateSettings({ launchAtStartup: v })} />
-        <Toggle label={t('SCHEDULE_ENABLED')} hint={t('SCHEDULE_ENABLED_HINT')} checked={settings.scheduleEnabled} onChange={(v) => onUpdateSettings({ scheduleEnabled: v })} />
-
-        <div className="flex flex-wrap items-center gap-4 py-3">
-          <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
+    <Section title={t('AUTOMATION_TITLE')}>
+      <Toggle label={t('ORGANIZE_BY_CATEGORY')} hint={t('ORGANIZE_BY_CATEGORY_HINT')} checked={settings.organizeByCategory} onChange={value => onUpdateSettings({ organizeByCategory: value })} />
+      <Toggle label={t('CLIPBOARD_MONITOR')} hint={t('CLIPBOARD_MONITOR_HINT')} checked={settings.clipboardMonitor} onChange={value => onUpdateSettings({ clipboardMonitor: value })} />
+      <Toggle label={t('NOTIFICATIONS')} hint={t('NOTIFICATIONS_HINT')} checked={settings.notifications} onChange={value => onUpdateSettings({ notifications: value })} />
+      <Toggle label={t('CLOSE_TO_TRAY')} hint={t('CLOSE_TO_TRAY_HINT')} checked={settings.closeToTray} onChange={value => onUpdateSettings({ closeToTray: value })} />
+      <Toggle label={t('LAUNCH_AT_STARTUP')} hint={t('LAUNCH_AT_STARTUP_HINT')} checked={settings.launchAtStartup} onChange={value => onUpdateSettings({ launchAtStartup: value })} />
+      <Toggle label={t('SCHEDULE_ENABLED')} hint={t('SCHEDULE_ENABLED_HINT')} checked={settings.scheduleEnabled} onChange={value => onUpdateSettings({ scheduleEnabled: value })} />
+      {settings.scheduleEnabled && (
+        <div className="flex flex-wrap items-center justify-end gap-3 px-3.5 py-2.5">
+          <label className="flex items-center gap-2 text-ink2">
             {t('SCHEDULE_START')}
-            <input type="time" value={settings.scheduleStart} disabled={!settings.scheduleEnabled}
-              onChange={(e) => e.target.value && onUpdateSettings({ scheduleStart: e.target.value })} className={inputClass} />
+            <input type="time" value={settings.scheduleStart} onChange={event => event.target.value && onUpdateSettings({ scheduleStart: event.target.value })} className={FIELD} />
           </label>
-          <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
+          <label className="flex items-center gap-2 text-ink2">
             {t('SCHEDULE_STOP')}
-            <input type="time" value={settings.scheduleStop} disabled={!settings.scheduleEnabled}
-              onChange={(e) => e.target.value && onUpdateSettings({ scheduleStop: e.target.value })} className={inputClass} />
+            <input type="time" value={settings.scheduleStop} onChange={event => event.target.value && onUpdateSettings({ scheduleStop: event.target.value })} className={FIELD} />
           </label>
         </div>
-
-        <label className="flex flex-wrap items-center justify-between gap-4 py-3">
-          <span>
-            <span className="block text-sm font-bold text-slate-800">{t('AFTER_DONE')}</span>
-            <span className="block text-xs text-slate-500">{t('AFTER_DONE_HINT')}</span>
-          </span>
-          <select
-            value={settings.afterDone}
-            onChange={(e) => onUpdateSettings({ afterDone: e.target.value as 'none' | 'sleep' | 'shutdown' })}
-            className={`${inputClass} cursor-pointer`}
-          >
-            <option value="none">{t('AFTER_DONE_NONE')}</option>
-            <option value="sleep">{t('AFTER_DONE_SLEEP')}</option>
-            <option value="shutdown">{t('AFTER_DONE_SHUTDOWN')}</option>
-          </select>
-        </label>
-      </div>
-    </div>
+      )}
+      <Row label={t('AFTER_DONE')} hint={t('AFTER_DONE_HINT')}>
+        <select value={settings.afterDone} onChange={event => onUpdateSettings({ afterDone: event.target.value as 'none' | 'sleep' | 'shutdown' })} className={FIELD}>
+          <option value="none">{t('AFTER_DONE_NONE')}</option>
+          <option value="sleep">{t('AFTER_DONE_SLEEP')}</option>
+          <option value="shutdown">{t('AFTER_DONE_SHUTDOWN')}</option>
+        </select>
+      </Row>
+    </Section>
   );
 }
 
 const RULE_BROWSERS = ['chrome', 'firefox', 'edge', 'brave', 'opera', 'vivaldi'];
 
 /** Per-site rules: download folder, connections per file, browser cookies. */
-function SiteRulesSettings({ settings, onUpdateSettings, t }: Pick<SettingsProps, 'settings' | 'onUpdateSettings' | 't'>) {
+function SiteRulesSettings({ settings, onUpdateSettings, t }: Part) {
   const [domain, setDomain] = useState('');
   const [rejected, setRejected] = useState(false);
   if (!settings) return null;
@@ -228,72 +215,103 @@ function SiteRulesSettings({ settings, onUpdateSettings, t }: Pick<SettingsProps
     const folder = await window.electronAPI?.selectFolder?.();
     if (folder) update(index, { folder });
   };
-  const selectClass = 'bg-slate-50 border border-slate-300 rounded-lg py-1.5 px-2 text-xs font-semibold text-slate-800';
+  const selectClass = 'h-7 px-1.5 rounded-md bg-surface border border-line text-xs text-ink';
 
   return (
-    <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
-      <div className="flex items-start gap-4 mb-4">
-        <div className="p-3 bg-teal-50 rounded-xl border border-teal-100">
-          <ListChecks className="w-6 h-6 text-teal-600" />
+    <Section title={t('RULES_TITLE')} hint={t('RULES_DESC')}>
+      {rules.map((rule, index) => (
+        <div key={rule.domain} className="flex flex-wrap items-center gap-2.5 px-3.5 py-2">
+          <span className="font-semibold text-ink min-w-[140px]">{rule.domain}</span>
+          <Button size="sm" onClick={() => chooseFolder(index)} title={rule.folder || t('RULES_DEFAULT_FOLDER')} className="max-w-[220px]">
+            <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{rule.folder || t('RULES_DEFAULT_FOLDER')}</span>
+          </Button>
+          {rule.folder && <Button size="sm" variant="ghost" onClick={() => update(index, { folder: '' })}>{t('RULES_RESET_FOLDER')}</Button>}
+          <label className="flex items-center gap-1.5 text-xs text-ink2">
+            {t('CONNECTIONS')}
+            <select value={rule.connections} onChange={event => update(index, { connections: Number(event.target.value) })} className={selectClass}>
+              <option value={0}>{t('RULES_AUTO')}</option>
+              {[1, 2, 4, 8, 16].map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 text-xs text-ink2">
+            {t('RULES_COOKIES')}
+            <select value={rule.cookieBrowser} onChange={event => update(index, { cookieBrowser: event.target.value })} className={selectClass}>
+              <option value="">{t('RULES_NO_COOKIES')}</option>
+              {RULE_BROWSERS.map(browser => <option key={browser} value={browser}>{browser.charAt(0).toUpperCase() + browser.slice(1)}</option>)}
+            </select>
+          </label>
+          <IconButton label={t('REMOVE_BTN')} onClick={() => save(rules.filter((_, i) => i !== index))} className="ml-auto"><Trash2 /></IconButton>
         </div>
-        <div className="flex-1">
-          <h3 className="text-lg font-bold text-slate-900">{t('RULES_TITLE')}</h3>
-          <p className="text-sm text-slate-500 font-medium">{t('RULES_DESC')}</p>
+      ))}
+      <div className="px-3.5 py-2.5">
+        <form className="flex flex-wrap gap-2" onSubmit={event => { event.preventDefault(); add(); }}>
+          <input
+            value={domain}
+            onChange={event => { setDomain(event.target.value); setRejected(false); }}
+            placeholder="example.com"
+            aria-label={t('RULES_DOMAIN')}
+            spellCheck={false}
+            className={`flex-1 min-w-[200px] ${FIELD}`}
+          />
+          <Button type="submit" disabled={!domain.trim()}><Plus className="w-3.5 h-3.5" />{t('RULES_ADD')}</Button>
+        </form>
+        {rejected && <p role="alert" className="text-xs font-semibold text-err mt-2">{t('RULES_INVALID')}</p>}
+      </div>
+    </Section>
+  );
+}
+
+/** Accounts signed in from the app: used by yt-dlp for sub-only, members-only and age-gated videos. */
+function AccountsSettings({ t }: Pick<SettingsProps, 't'>) {
+  const [accounts, setAccounts] = useState<AccountStatus[]>([]);
+  const [busy, setBusy] = useState<AccountStatus['site'] | null>(null);
+
+  useEffect(() => { window.electronAPI?.getAccounts?.().then(setAccounts).catch(() => {}); }, []);
+
+  const signIn = async (site: AccountStatus['site']) => {
+    setBusy(site);
+    try {
+      const result = await window.electronAPI.signInAccount(site);
+      setAccounts(result.accounts);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const signOut = async (site: AccountStatus['site']) => {
+    setAccounts(await window.electronAPI.signOutAccount(site));
+  };
+
+  return (
+    <Section title={t('ACCOUNTS_TITLE')} hint={t('ACCOUNTS_DESC')}>
+      {accounts.map(entry => (
+        <div key={entry.site} className="flex flex-wrap items-center gap-3 px-3.5 py-2.5">
+          <span className="font-semibold text-ink w-20">{entry.label}</span>
+          <span role="status">
+            <Tag tone={entry.signedIn ? 'ok' : 'muted'}>
+              {entry.signedIn
+                ? (entry.account ? t('ACCOUNT_SIGNED_IN_AS').replace('{account}', entry.account) : t('ACCOUNT_SIGNED_IN'))
+                : t('ACCOUNT_SIGNED_OUT')}
+            </Tag>
+          </span>
+          <span className="flex-1" />
+          {busy === entry.site && <span className="text-xs text-ink2">{t('SIGN_IN_WAITING')}</span>}
+          {entry.signedIn
+            ? <Button onClick={() => signOut(entry.site)}>{t('ACCOUNT_SIGN_OUT')}</Button>
+            : <Button variant="primary" onClick={() => signIn(entry.site)} disabled={busy !== null}>{t('SIGN_IN_TO').replace('{site}', entry.label)}</Button>}
         </div>
-      </div>
-
-      {rules.length > 0 && (
-        <ul className="divide-y divide-slate-100 border border-slate-200 rounded-xl mb-4">
-          {rules.map((rule, index) => (
-            <li key={rule.domain} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
-              <span className="font-bold text-sm text-slate-900 min-w-[140px]">{rule.domain}</span>
-              <button onClick={() => chooseFolder(index)} title={rule.folder || t('RULES_DEFAULT_FOLDER')}
-                className="flex items-center gap-1.5 max-w-[220px] text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-300 rounded-lg py-1.5 px-2 cursor-pointer hover:bg-slate-100">
-                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{rule.folder || t('RULES_DEFAULT_FOLDER')}</span>
-              </button>
-              {rule.folder && (
-                <button onClick={() => update(index, { folder: '' })} className="text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer">{t('RULES_RESET_FOLDER')}</button>
-              )}
-              <label className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
-                {t('CONNECTIONS')}
-                <select value={rule.connections} onChange={(e) => update(index, { connections: Number(e.target.value) })} className={selectClass}>
-                  <option value={0}>{t('RULES_AUTO')}</option>
-                  {[1, 2, 4, 8, 16].map(n => <option key={n} value={n}>{n}</option>)}
-                </select>
-              </label>
-              <label className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
-                {t('RULES_COOKIES')}
-                <select value={rule.cookieBrowser} onChange={(e) => update(index, { cookieBrowser: e.target.value })} className={selectClass}>
-                  <option value="">{t('RULES_NO_COOKIES')}</option>
-                  {RULE_BROWSERS.map(b => <option key={b} value={b}>{b.charAt(0).toUpperCase() + b.slice(1)}</option>)}
-                </select>
-              </label>
-              <button onClick={() => save(rules.filter((_, i) => i !== index))} aria-label={t('REMOVE_BTN')} title={t('REMOVE_BTN')}
-                className="ml-auto p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer">
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex flex-wrap gap-3">
-        <input
-          value={domain}
-          onChange={(e) => { setDomain(e.target.value); setRejected(false); }}
-          onKeyDown={(e) => { if (e.key === 'Enter') add(); }}
-          placeholder="example.com"
-          aria-label={t('RULES_DOMAIN')}
-          className="flex-1 min-w-[200px] bg-slate-50 border border-slate-300 rounded-xl py-2 px-3 text-sm font-semibold focus:outline-none focus:border-indigo-500"
-        />
-        <button onClick={add} disabled={!domain.trim()}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-black cursor-pointer">
-          <Plus className="w-4 h-4" /> {t('RULES_ADD')}
-        </button>
-      </div>
-      {rejected && <p role="alert" className="text-xs font-bold text-rose-600 mt-2">{t('RULES_INVALID')}</p>}
-    </div>
+      ))}
+      <p className="px-3.5 py-2.5 text-xs text-ink2">{t('ACCOUNTS_PRIVACY')}</p>
+      <details className="px-3.5 py-2.5 text-xs text-ink2">
+        <summary className="font-semibold hover:text-ink">{t('COOKIES_FLOW_TITLE')}</summary>
+        <ol className="list-decimal pl-5 mt-2 space-y-1">
+          <li>{t('COOKIES_FLOW_1')}</li>
+          <li>{t('COOKIES_FLOW_2')}</li>
+          <li>{t('COOKIES_FLOW_3')}</li>
+        </ol>
+        <p className="mt-2">{t('COOKIES_FLOW_PERM')}</p>
+      </details>
+    </Section>
   );
 }
 
@@ -335,266 +353,64 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
   const secondsLeft = pairing ? Math.max(0, Math.ceil((pairing.expiresAt - now) / 1000)) : 0;
 
   return (
-    <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
-      <div className="flex items-start gap-4 mb-4">
-        <div className="p-3 bg-violet-50 rounded-xl border border-violet-100">
-          <Puzzle className="w-6 h-6 text-violet-600" />
-        </div>
-        <div className="flex-1">
-          <h3 className="text-lg font-bold text-slate-900">{t('BRIDGE_TITLE')}</h3>
-          <p className="text-sm text-slate-500 font-medium">{t('BRIDGE_DESC')}</p>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-3 mb-4" role="status">
-        <span className={`px-3 py-1 rounded-lg text-xs font-bold border ${status?.port ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
-          {status?.port ? t('BRIDGE_LISTENING').replace('{port}', String(status.port)) : t('BRIDGE_OFF')}
+    <Section title={t('BRIDGE_TITLE')} hint={t('BRIDGE_DESC')}>
+      <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
+        <span role="status" className="flex flex-wrap gap-2">
+          <Tag tone={status?.port ? 'ok' : 'err'}>{status?.port ? t('BRIDGE_LISTENING').replace('{port}', String(status.port)) : t('BRIDGE_OFF')}</Tag>
+          <Tag tone={status?.paired ? 'accent' : 'muted'}>{status?.paired ? t('BRIDGE_PAIRED') : t('BRIDGE_NOT_PAIRED')}</Tag>
         </span>
-        <span className={`px-3 py-1 rounded-lg text-xs font-bold border ${status?.paired ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>
-          {status?.paired ? t('BRIDGE_PAIRED') : t('BRIDGE_NOT_PAIRED')}
-        </span>
+        <span className="flex-1" />
+        {!pairing && status?.paired && <Button onClick={revoke}>{t('BRIDGE_REVOKE')}</Button>}
+        {!pairing && <Button variant="primary" onClick={generate} disabled={!status?.port}>{status?.paired ? t('BRIDGE_PAIR_ANOTHER') : t('BRIDGE_GENERATE')}</Button>}
       </div>
-
-      {pairing ? (
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-wrap items-center gap-4">
-          <span className="text-3xl font-black tracking-[0.3em] text-slate-900 font-mono select-all" aria-label={t('BRIDGE_CODE')}>{pairing.code}</span>
-          <span className="text-sm text-slate-600 font-medium">
-            {t('BRIDGE_CODE_HINT').replace('{s}', String(secondsLeft))}
-          </span>
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-3">
-          <button
-            onClick={generate}
-            disabled={!status?.port}
-            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-sm font-black cursor-pointer"
-          >
-            {status?.paired ? t('BRIDGE_PAIR_ANOTHER') : t('BRIDGE_GENERATE')}
-          </button>
-          {status?.paired && (
-            <button onClick={revoke} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-bold border border-slate-300 cursor-pointer">
-              {t('BRIDGE_REVOKE')}
-            </button>
-          )}
+      {pairing && (
+        <div className="flex flex-wrap items-center gap-4 px-3.5 py-3">
+          <span className="text-lg font-semibold tracking-[0.3em] text-ink font-mono select-all" aria-label={t('BRIDGE_CODE')}>{pairing.code}</span>
+          <span className="text-xs text-ink2">{t('BRIDGE_CODE_HINT').replace('{s}', String(secondsLeft))}</span>
         </div>
       )}
-    </div>
+    </Section>
   );
 }
 
-/** Accounts signed in from the app: used by yt-dlp for sub-only, members-only and age-gated videos. */
-function AccountsSettings({ t }: Pick<SettingsProps, 't'>) {
-  const [accounts, setAccounts] = useState<AccountStatus[]>([]);
-  const [busy, setBusy] = useState<AccountStatus['site'] | null>(null);
-
-  useEffect(() => { window.electronAPI?.getAccounts?.().then(setAccounts).catch(() => {}); }, []);
-
-  const signIn = async (site: AccountStatus['site']) => {
-    setBusy(site);
-    try {
-      const result = await window.electronAPI.signInAccount(site);
-      setAccounts(result.accounts);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const signOut = async (site: AccountStatus['site']) => {
-    setAccounts(await window.electronAPI.signOutAccount(site));
-  };
-
+function AboutSettings({ appUpdate, setAppUpdate, appVersion, t }: Pick<SettingsProps, 'appUpdate' | 'setAppUpdate' | 'appVersion' | 't'>) {
+  const checked = appUpdate?.notAvailable || appUpdate?.rateLimited;
   return (
-    <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
-      <div className="flex items-start gap-4 mb-4">
-        <div className="p-3 bg-violet-50 rounded-xl border border-violet-100">
-          <UserCheck className="w-6 h-6 text-violet-600" />
-        </div>
-        <div className="flex-1">
-          <h3 className="text-lg font-bold text-slate-900">{t('ACCOUNTS_TITLE')}</h3>
-          <p className="text-sm text-slate-500 font-medium">{t('ACCOUNTS_DESC')}</p>
-        </div>
-      </div>
-      <div className="space-y-3">
-        {accounts.map(entry => (
-          <div key={entry.site} className="flex flex-wrap items-center gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
-            <span className="font-bold text-slate-900 w-24">{entry.label}</span>
-            <span role="status" className={`px-3 py-1 rounded-lg text-xs font-bold border ${entry.signedIn ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>
-              {entry.signedIn
-                ? (entry.account ? t('ACCOUNT_SIGNED_IN_AS').replace('{account}', entry.account) : t('ACCOUNT_SIGNED_IN'))
-                : t('ACCOUNT_SIGNED_OUT')}
-            </span>
-            <div className="flex-1" />
-            {busy === entry.site && <span className="text-xs text-slate-500">{t('SIGN_IN_WAITING')}</span>}
-            {entry.signedIn ? (
-              <button onClick={() => signOut(entry.site)} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-sm font-bold border border-slate-300 cursor-pointer">
-                {t('ACCOUNT_SIGN_OUT')}
-              </button>
-            ) : (
-              <button onClick={() => signIn(entry.site)} disabled={busy !== null} className="px-4 py-2 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white rounded-xl text-sm font-black cursor-pointer">
-                {t('SIGN_IN_TO').replace('{site}', entry.label)}
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-      <p className="text-xs text-slate-500 mt-3">{t('ACCOUNTS_PRIVACY')}</p>
-    </div>
-  );
-}
-
-export default function Settings({ language, setLanguage, settings, onUpdateSettings, t, outputFolder, setOutputFolder, defaultFolder, appUpdate, setAppUpdate, appVersion = '1.2.0' }: SettingsProps) {
-  return (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-500 pb-20">
-      
-      {/* Language & Localisation */}
-      <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
-        <div className="flex items-start gap-4 mb-4">
-          <div className="p-3 bg-indigo-50 rounded-xl border border-indigo-100">
-            <Globe className="w-6 h-6 text-indigo-600" />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-lg font-bold text-slate-900">{t('LANGUAGE')}</h3>
-            <p className="text-sm text-slate-500 font-medium">{t('LANGUAGE_DESC')}</p>
-          </div>
-        </div>
-        <div className="mt-4 max-w-xs">
-           <select 
-              value={language}
-              onChange={(e) => setLanguage(e.target.value as Language)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl py-3 px-4 text-slate-900 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all font-extrabold appearance-none hover:border-indigo-400 shadow-sm cursor-pointer"
-           >
-              <option value="en">🇬🇧 English</option>
-              <option value="fr">🇫🇷 Français</option>
-           </select>
-        </div>
-      </div>
-
-      {/* Download Folder */}
-      <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
-        <div className="flex items-start gap-4 mb-4">
-          <div className="p-3 bg-green-50 rounded-xl border border-green-100">
-            <Cloud className="w-6 h-6 text-green-600" />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-lg font-bold text-slate-900">{t('DOWNLOAD_FOLDER_TITLE')}</h3>
-            <p className="text-sm text-slate-500 font-medium">{t('DOWNLOAD_FOLDER_DESC')}</p>
-          </div>
-        </div>
-        <div className="flex gap-4 items-center">
-          <input 
-            type="text" 
-            readOnly 
-            value={outputFolder || defaultFolder} 
-            className="flex-1 bg-slate-50 border border-slate-300 rounded-xl py-3 px-4 text-slate-900 focus:outline-none transition-all font-medium text-sm"
-          />
-          <button 
-            onClick={async () => {
-               const folder = await window.electronAPI?.selectFolder();
-               if (folder) {
-                  setOutputFolder(folder);
-                  localStorage.setItem('customOutputFolder', folder);
-               }
-            }}
-            className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-600/20 transition-all cursor-pointer"
-          >
-            {t('BROWSE')}
-          </button>
-        </div>
-      </div>
-
-      {/* Cloud Integration */}
-      <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
-        <div className="flex items-start gap-4 mb-4">
-          <div className="p-3 bg-blue-50 rounded-xl border border-blue-100">
-            <Cloud className="w-6 h-6 text-blue-600" />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-lg font-bold text-slate-900">{t('CLOUD_SYNC_TITLE')}</h3>
-            <p className="text-sm text-slate-500 font-medium">{t('CLOUD_SYNC_DESC')}</p>
-          </div>
-        </div>
-        <div className="flex gap-4">
-          <button disabled className="px-4 py-2 bg-slate-100 text-slate-400 rounded-xl text-sm border border-slate-200 font-bold opacity-60 cursor-not-allowed">
-            {t('LINK_GDRIVE')}
-          </button>
-          <button disabled className="px-4 py-2 bg-slate-100 text-slate-400 rounded-xl text-sm border border-slate-200 font-bold opacity-60 cursor-not-allowed">
-            {t('LINK_DROPBOX')}
-          </button>
-        </div>
-      </div>
-
-      {/* Cookies & Auth */}
-      <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
-        <div className="flex items-start gap-4 mb-4">
-          <div className="p-3 bg-cyan-50 rounded-xl border border-cyan-100">
-            <KeySquare className="w-6 h-6 text-cyan-600" />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-lg font-bold text-slate-900">{t('COOKIES_AUTH_TITLE')}</h3>
-            <p className="text-sm text-slate-500 font-medium">{t('COOKIES_AUTH_DESC')}</p>
-          </div>
-        </div>
-        <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-2">
-            <p className="text-sm font-bold text-slate-800">{t('COOKIES_FLOW_TITLE')}</p>
-            <ol className="text-sm text-slate-600 font-medium list-decimal pl-5 space-y-1">
-               <li>{t('COOKIES_FLOW_1')}</li>
-               <li>{t('COOKIES_FLOW_2')}</li>
-               <li>{t('COOKIES_FLOW_3')}</li>
-            </ol>
-            <div className="mt-4 flex items-center text-emerald-700 text-sm font-bold gap-2">
-               <CheckCircle2 className="w-4 h-4 text-emerald-600" /> {t('COOKIES_FLOW_PERM')}
-            </div>
-        </div>
-      </div>
-
-      {/* Downloads & network */}
-      <DownloadNetworkSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
-
-      {/* Organisation & automation */}
-      <AutomationSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
-
-      <SiteRulesSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
-
-      <AccountsSettings t={t} />
-
-      <BrowserExtensionSettings t={t} />
-
-      {/* App Version & Updates */}
-      <div className="bg-white border border-slate-200/90 p-6 rounded-2xl shadow-sm">
-        <div className="flex items-start gap-4 mb-4">
-          <div className="p-3 bg-cyan-50 rounded-xl border border-cyan-100">
-            <Server className="w-6 h-6 text-cyan-600" />
-          </div>
-          <div className="flex-1">
-            <h3 className="text-lg font-bold text-slate-900">À propos de l'application</h3>
-            <p className="text-sm text-slate-500 font-medium">Version actuelle de Live & VOD Downloader</p>
-          </div>
-        </div>
-        <div className="flex items-center justify-between bg-slate-50 p-4 rounded-xl border border-slate-200">
-          <div>
-            <div className="text-sm font-extrabold text-slate-900">Live & VOD Downloader</div>
-            <div className="text-xs text-slate-500 font-medium mb-1">Version {appVersion} (Build 64-bit)</div>
-          </div>
-          <button 
+    <Section title={t('ABOUT_TITLE')}>
+      <div className="flex items-center justify-between gap-6 px-3.5 py-2.5">
+        <span>
+          <span className="block font-semibold text-ink">{APP_NAME}</span>
+          <span className="block text-xs text-ink2">{t('ABOUT_VERSION').replace('{version}', String(appVersion))}</span>
+        </span>
+        <span className="flex items-center gap-3">
+          {checked && <span role="status" className={cx('text-xs font-semibold', appUpdate?.rateLimited ? 'text-warn' : 'text-ok')}>{appUpdate?.rateLimited ? t('UPDATE_RATE_LIMITED') : t('UPDATE_UP_TO_DATE')}</span>}
+          <Button
+            disabled={checked}
             onClick={() => {
-              if (setAppUpdate) {
-                 setAppUpdate((prev: any) => ({ ...prev, notAvailable: false, rateLimited: false }));
-              }
+              setAppUpdate?.((prev: any) => ({ ...prev, notAvailable: false, rateLimited: false }));
               (window.electronAPI as any)?.checkAppUpdate?.(true);
             }}
-            disabled={appUpdate?.notAvailable || appUpdate?.rateLimited}
-            className={`px-4 py-2 rounded-xl text-xs font-bold shadow-md transition-all cursor-pointer ${
-              appUpdate?.rateLimited
-                ? 'bg-amber-500 text-white shadow-amber-500/20 cursor-default'
-                : appUpdate?.notAvailable 
-                ? 'bg-emerald-500 text-white shadow-emerald-500/20 cursor-default'
-                : 'bg-cyan-600 hover:bg-cyan-700 text-white shadow-cyan-600/20'
-            }`}
           >
-            {appUpdate?.rateLimited ? t('UPDATE_RATE_LIMITED') : appUpdate?.notAvailable ? t('UPDATE_UP_TO_DATE') : t('UPDATE_CHECK')}
-          </button>
-        </div>
+            {t('UPDATE_CHECK')}
+          </Button>
+        </span>
       </div>
+    </Section>
+  );
+}
 
+export default function Settings(props: SettingsProps) {
+  const { settings, onUpdateSettings, t } = props;
+  return (
+    <div className="max-w-3xl space-y-6 pb-6">
+      <h1 className="text-lg font-semibold text-ink">{t('SETTINGS_TITLE')}</h1>
+      <GeneralSettings {...props} />
+      <DownloadNetworkSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
+      <AutomationSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
+      <SiteRulesSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
+      <AccountsSettings t={t} />
+      <BrowserExtensionSettings t={t} />
+      <AboutSettings appUpdate={props.appUpdate} setAppUpdate={props.setAppUpdate} appVersion={props.appVersion} t={t} />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Registers a listener and returns a function that removes it, so React
 // effects can unsubscribe on cleanup instead of stacking duplicate handlers.
@@ -62,6 +62,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   installAppUpdate: () => ipcRenderer.invoke('install-app-update'),
   checkAppUpdate: (manual) => ipcRenderer.invoke('check-app-update', manual),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
+  getFreeSpace: (folder) => ipcRenderer.invoke('get-free-space', folder),
+  // Path of a file dropped on the window (File.path no longer exists).
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
   openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
   getTasks: () => ipcRenderer.invoke('get-tasks'),
   probeUrl: (url) => ipcRenderer.invoke('probe-url', url),

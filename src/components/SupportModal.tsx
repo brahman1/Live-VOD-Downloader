@@ -1,6 +1,7 @@
 import { Terminal, Copy, X } from 'lucide-react';
 
 import { Translator } from '../App';
+import { Dialog, IconButton } from './ui';
 
 interface SupportModalProps {
   logs: { id: string | null; message: string }[];
@@ -15,32 +16,24 @@ export default function SupportModal({ logs, onClose, t }: SupportModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-950 border border-slate-800 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[80vh]">
-        <div className="flex items-center justify-between p-4 border-b border-slate-800 bg-slate-900">
-          <h3 className="text-lg font-medium text-white flex items-center gap-2">
-            <Terminal className="w-5 h-5 text-slate-400" /> {t('DIAGNOSTIC_CONSOLE')}
-          </h3>
-          <div className="flex gap-2">
-            <button onClick={handleCopy} className="p-2 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-white transition-colors" title={t('COPY_LOGS')}>
-              <Copy className="w-4 h-4" />
-            </button>
-            <button onClick={onClose} className="p-2 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-white transition-colors">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+    <Dialog title={t('DIAGNOSTIC_CONSOLE')} onClose={onClose} width="max-w-3xl">
+      <div className="flex flex-col h-[70vh]">
+        <div className="flex items-center gap-2 px-4 py-2.5 border-b border-line">
+          <Terminal className="w-4 h-4 text-ink3" />
+          <h2 className="flex-1 text-sm font-semibold text-ink">{t('DIAGNOSTIC_CONSOLE')}</h2>
+          <IconButton label={t('COPY_LOGS')} onClick={handleCopy}><Copy /></IconButton>
+          <IconButton label={t('DETAIL_CLOSE_SHORT')} onClick={onClose}><X /></IconButton>
         </div>
-        
-        <div className="flex-1 p-4 overflow-y-auto font-mono text-xs text-slate-400 space-y-1">
-           {logs.map((log, i) => (
-             <div key={i} className="leading-relaxed hover:bg-white/5 px-2 py-0.5 rounded">
-                <span className="text-slate-600 mr-2">[{log.id || 'SYSTEM'}]</span>
-                <span className={log.message.includes('Erreur') || log.message.includes('ERR') ? 'text-red-400' : 'text-emerald-400/80'}>{log.message}</span>
-             </div>
-           ))}
-           {logs.length === 0 && <div className="text-center mt-10 text-slate-600">{t('NO_LOGS')}</div>}
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 bg-panel font-mono text-xs text-ink2 selectable">
+          {logs.map((log, index) => (
+            <div key={index} className="leading-relaxed break-words">
+              <span className="text-ink3 mr-2">[{log.id || 'SYSTEM'}]</span>
+              <span className={/Erreur|ERR/.test(log.message) ? 'text-err' : undefined}>{log.message}</span>
+            </div>
+          ))}
+          {logs.length === 0 && <p className="text-center mt-10 font-sans text-ink2">{t('NO_LOGS')}</p>}
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

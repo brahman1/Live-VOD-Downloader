@@ -1,16 +1,23 @@
-import { useState, useEffect, useCallback } from 'react';
-import { DownloadCloud, ListVideo, Settings as SettingsIcon, Rss, History, Terminal, ClipboardPaste, X, Power, Wrench } from 'lucide-react';
-import Dashboard from './components/Dashboard';
-import QueueManager from './components/QueueManager';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { ClipboardPaste, X, Power, ArrowUpCircle } from 'lucide-react';
+import AddBar from './components/AddBar';
+import BatchAdd from './components/BatchAdd';
+import DownloadList, { StatusFilter } from './components/DownloadList';
+import DetailPanel from './components/DetailPanel';
+import Sidebar, { View } from './components/Sidebar';
+import StatusBar from './components/StatusBar';
 import Settings from './components/Settings';
 import SupportModal from './components/SupportModal';
 import InterceptModal from './components/InterceptModal';
 import TorrentFilesModal, { TorrentFileChoice } from './components/TorrentFilesModal';
 import LicenseModal from './components/LicenseModal';
-import SocialHub from './components/SocialHub';
-import HistoryManager from './components/HistoryManager';
+import SocialHub, { ChannelSummary } from './components/SocialHub';
+import Watchlist from './components/Watchlist';
 import LinksModal from './components/LinksModal';
 import Tools from './components/Tools';
+import { CategoryChoice } from './categories';
+import { Button, Dialog, IconButton } from './components/ui';
+import { parseRate } from './taskDisplay';
 import { queueLinks } from './queueLinks';
 import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult, AccountStatus, SignInResult, TwitchReport } from './types';
 import locales from './locales.json';
@@ -80,6 +87,10 @@ declare global {
       ffmpegCut: (options: { input: string; start: string; end: string; mode: 'fast' | 'accurate'; outputPath: string }) => Promise<{ success: boolean; dest?: string; error?: string }>;
       removeDownload: (id: string) => void;
       getLicenseStatus: () => Promise<{status: string, key: string, stats: any}>;
+      saveOutputFolder?: (folder: string) => void;
+      /** Path on disk of a file dropped on the window. */
+      pathForFile?: (file: File) => string;
+      getFreeSpace?: (folder: string) => Promise<{ free: number; total: number } | null>;
     }
   }
 }
@@ -103,7 +114,16 @@ export type Translator = (key: string) => string;
 export type Language = 'en' | 'fr';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'queue' | 'history' | 'settings' | 'socialhub' | 'tools'>('dashboard');
+  const [view, setView] = useState<View>('downloads');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [category, setCategory] = useState<CategoryChoice>('all');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showBatch, setShowBatch] = useState(false);
+  const [watchlist, setWatchlist] = useState<WatchItem[]>([]);
+  const [channels, setChannels] = useState<ChannelSummary[]>([]);
+  const [freeSpace, setFreeSpace] = useState<number | null>(null);
+  // Recent speeds of each running download, for the curve of the detail panel.
+  const speedHistory = useRef(new Map<string, number[]>());
   // Video handed from the history to the cutter (nonce re-opens the same file).
   const [cutInput, setCutInput] = useState<{ path: string; nonce: number } | null>(null);
   const [tasks, setTasks] = useState<DownloadTask[]>([]);
@@ -149,7 +169,7 @@ export default function App() {
   const [afterDone, setAfterDone] = useState<AfterDoneState & { deadline?: number }>({ pending: false });
   const [afterDoneLeft, setAfterDoneLeft] = useState(0);
   const [clipboardOffer, setClipboardOffer] = useState<{ url: string; kind: string } | null>(null);
-  // A link handed to the Dashboard from outside (clipboard); nonce re-triggers the same URL.
+  // A link handed to the link bar from outside (clipboard); nonce re-triggers the same URL.
   const [incomingUrl, setIncomingUrl] = useState<{ url: string; nonce: number } | null>(null);
 
   const t: Translator = (key) => (locales[language] as Record<string, string>)[key] || key;
@@ -221,6 +241,10 @@ export default function App() {
       }));
 
       unsubscribers.push(window.electronAPI.onDownloadProgress(({id, percent, speed, eta, size}) => {
+         const samples = speedHistory.current.get(id) || [];
+         samples.push(parseRate(speed));
+         if (samples.length > 60) samples.shift();
+         speedHistory.current.set(id, samples);
          setTasks(prev => prev.map(task => task.id === id ? { ...task, percent, progress: percent, speed, eta, size, status: task.status === 'paused' ? 'paused' : 'downloading' } : task));
       }));
 
@@ -275,7 +299,11 @@ export default function App() {
          setTasks(prev => prev.map(task => task.id === id ? { ...task, segments, connections } : task));
       }));
 
+      window.electronAPI.getWatchlist?.().then((list) => { if (Array.isArray(list)) setWatchlist(list); }).catch(() => {});
+      unsubscribers.push(window.electronAPI.onWatchlistUpdated?.((list) => setWatchlist(Array.isArray(list) ? list : [])));
+
       unsubscribers.push(window.electronAPI.onDownloadComplete(({id}) => {
+         speedHistory.current.delete(id);
          setFileChoices(prev => prev.filter(item => item.id !== id));
          setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'completed', progress: 100 } : task));
       }));
@@ -377,9 +405,9 @@ export default function App() {
       status: 'pending', progress: 0, speed: '', eta: '', size: '', destination: ''
     };
     setTasks(prev => [...prev, newTask]);
-    
+
     const finalFolder = options.outputFolder || outputFolder || defaultFolder;
-    
+
     window.electronAPI?.download(id, url, { ...options, outputFolder: finalFolder, language });
     return id;
   }, [language, outputFolder, defaultFolder]);
@@ -406,31 +434,37 @@ export default function App() {
 
   const handleRemove = (id: string) => {
     window.electronAPI?.cancelDownload(id); // Ensure process stops
-    // We'll call a specific remove IPC to also delete files
-    const api = window.electronAPI as any;
-    api?.removeDownload?.(id);
+    window.electronAPI?.removeDownload?.(id);
+    speedHistory.current.delete(id);
     setTasks(prev => prev.filter(task => task.id !== id));
   };
 
-  const activeTasks = tasks.filter(t => ['pending', 'downloading', 'paused'].includes(t.status));
-  const historyTasks = tasks.filter(t => ['completed', 'error'].includes(t.status));
-  const activeDownloads = activeTasks.length;
+  const showDownloads = (status: StatusFilter = 'all', nextCategory: CategoryChoice = 'all') => {
+    setStatusFilter(status);
+    setCategory(nextCategory);
+    setView('downloads');
+  };
 
   const handleClearHistory = () => {
     window.electronAPI?.clearHistory?.();
-    setTasks(prev => prev.filter(t => !['completed', 'error'].includes(t.status)));
+    setTasks(prev => prev.filter(task => !['completed', 'error'].includes(task.status)));
   };
 
   const handleOpenFile = (id: string) => { window.electronAPI?.openTaskFile?.(id); };
+  const handleShowInFolder = (id: string) => { window.electronAPI?.showTaskInFolder?.(id); };
   const handleMove = (id: string, direction: QueueDirection) => { window.electronAPI?.moveInQueue?.(id, direction); };
   const handleRedownload = (task: DownloadTask) => {
-    handleStartDownload(task.url, { ...task.options });
-    setActiveTab('queue');
+    const id = handleStartDownload(task.url, { ...task.options });
+    showDownloads();
+    setSelectedId(id);
   };
-  /** Re-encodes for Twitch in a separate task; the file and its history line stay as they are. */
+  /** Re-encodes for Twitch in a separate task; the file and its line in the list stay as they are. */
   const handleReencode = async (id: string) => {
     const result = await window.electronAPI?.reencodeTask?.(id);
-    if (result?.success) setActiveTab('queue');
+    if (result?.success) {
+      showDownloads();
+      if (result.id) setSelectedId(result.id);
+    }
     return Boolean(result?.success);
   };
   const confirmBrowserLinks = async (data: BrowserLinks, selected: BrowserLinks['links']) => {
@@ -451,228 +485,129 @@ export default function App() {
       },
     );
     setBrowserLinks(null);
-    setActiveTab('queue');
+    showDownloads();
     if (skipped > 0) setShowLicenseModal(true);
   };
   const handleCut = (task: DownloadTask) => {
     if (!task.destination) return;
     setCutInput({ path: task.destination, nonce: Date.now() });
-    setActiveTab('tools');
+    setView('tools');
   };
   const acceptClipboardOffer = () => {
     if (!clipboardOffer) return;
     setIncomingUrl({ url: clipboardOffer.url, nonce: Date.now() });
-    setActiveTab('dashboard');
     setClipboardOffer(null);
   };
-  const handleShowInFolder = (id: string) => { window.electronAPI?.showTaskInFolder?.(id); };
+
+  // Free space on the drive that receives the downloads, for the status bar.
+  const targetFolder = outputFolder || defaultFolder;
+  useEffect(() => {
+    const read = window.electronAPI?.getFreeSpace;
+    if (!targetFolder || !read) return;
+    let alive = true;
+    const refresh = () => read(targetFolder).then(space => { if (alive) setFreeSpace(space ? space.free : null); }).catch(() => {});
+    refresh();
+    const timer = setInterval(refresh, 30000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [targetFolder]);
+
+  // Both watch lists, for the sidebar: the main one, then the older one kept by the main process.
+  const recordingUrls = tasks.filter(task => task.status === 'downloading' && task.options.isLive).map(task => task.url.toLowerCase());
+  const watchedChannels: ChannelSummary[] = [
+    ...channels,
+    ...watchlist
+      .filter(item => !channels.some(channel => channel.url.toLowerCase() === item.url.toLowerCase()))
+      .map(item => ({ id: item.id || item.url, name: item.name || item.url, url: item.url, live: recordingUrls.includes(item.url.toLowerCase()) })),
+  ];
+
+  const selectedTask = tasks.find(task => task.id === selectedId) || null;
+  const selectedPosition = selectedTask?.status === 'pending' ? queueOrder.indexOf(selectedTask.id) : -1;
 
   return (
-    <div className="flex h-screen bg-[#F1F5F9] text-slate-800 font-sans overflow-hidden selection:bg-cyan-500/20">
-      
-      {/* Sidebar */}
-      <aside className="w-64 bg-white border-r border-slate-200 flex flex-col z-10 shrink-0 shadow-sm">
-         <div className="p-5 flex items-start justify-between">
-            <div>
-              <h1 className="text-xl font-black bg-clip-text text-transparent bg-gradient-to-r from-cyan-600 via-indigo-600 to-purple-600 leading-tight tracking-tighter">
-                Live & VOD <br/>
-                <span className="text-lg">Downloader</span>
-              </h1>
+    <div className="h-full flex flex-col bg-surface text-ink overflow-hidden">
+      <div className="flex-1 min-h-0 flex">
+        <Sidebar
+          view={view}
+          statusFilter={statusFilter}
+          category={category}
+          onShowDownloads={showDownloads}
+          onView={setView}
+          tasks={tasks}
+          channels={watchedChannels}
+          licenseStatus={licenseStatus}
+          remainingDownloads={quota.remainingDownloads}
+          onOpenLicense={() => setShowLicenseModal(true)}
+          t={t}
+        />
+
+        <main className="flex-1 min-w-0 flex flex-col relative">
+          {afterDone.pending && (
+            <div role="alert" className="flex items-center gap-3 px-3.5 py-2 border-b border-line bg-warn/14 text-ink">
+              <Power className="w-4 h-4 text-warn shrink-0" />
+              <span className="flex-1 font-semibold">
+                {(afterDone.action === 'shutdown' ? t('AFTER_DONE_SHUTDOWN_IN') : t('AFTER_DONE_SLEEP_IN')).replace('{s}', String(afterDoneLeft))}
+              </span>
+              <Button size="sm" onClick={() => window.electronAPI?.cancelAfterDone?.()}>{t('CANCEL_BTN')}</Button>
             </div>
-            <span className="text-[10px] font-black text-cyan-700 bg-cyan-50 border border-cyan-200 px-2 py-0.5 rounded-full shadow-xs mt-0.5">
-              v{appVersion}
-            </span>
-         </div>
+          )}
 
-         <nav className="flex-1 px-3 space-y-1.5 mt-2 text-sm font-semibold overflow-y-auto hide-scrollbar">
-            <button 
-              onClick={() => setActiveTab('dashboard')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${activeTab === 'dashboard' ? 'bg-cyan-500/10 text-cyan-700 font-black border-l-4 border-cyan-500 shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
-            >
-              <DownloadCloud className="w-4 h-4 text-cyan-600" /> {t('TAB_DASHBOARD')}
-            </button>
-
-            <button 
-              onClick={() => setActiveTab('queue')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${activeTab === 'queue' ? 'bg-cyan-500/10 text-cyan-700 font-black border-l-4 border-cyan-500 shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
-            >
-              <div className="flex items-center gap-3">
-                <ListVideo className="w-4 h-4 text-indigo-600" /> {t('TAB_QUEUE')}
-              </div>
-              {activeDownloads > 0 && (
-                <span className="bg-cyan-600 text-white w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold shadow-sm">
-                  {activeDownloads}
-                </span>
-              )}
-            </button>
-
-            <button 
-              onClick={() => setActiveTab('history')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl transition-all ${activeTab === 'history' ? 'bg-cyan-500/10 text-cyan-700 font-black border-l-4 border-cyan-500 shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
-            >
-              <div className="flex items-center gap-3">
-                <History className="w-4 h-4 text-purple-600" /> {t('TAB_HISTORY')}
-              </div>
-            </button>
-
-            <button 
-              onClick={() => setActiveTab('socialhub')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${activeTab === 'socialhub' ? 'bg-purple-500/10 text-purple-700 font-black border-l-4 border-purple-500 shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
-            >
-              <Rss className="w-4 h-4 text-amber-500" /> {t('TAB_SITTER')}
-            </button>
-
-            <button 
-              onClick={() => setActiveTab('tools')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${activeTab === 'tools' ? 'bg-cyan-500/10 text-cyan-700 font-black border-l-4 border-cyan-500 shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
-            >
-              <Wrench className="w-4 h-4 text-rose-500" /> {t('TAB_TOOLS')}
-            </button>
-
-            <button 
-              onClick={() => setActiveTab('settings')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${activeTab === 'settings' ? 'bg-cyan-500/10 text-cyan-700 font-black border-l-4 border-cyan-500 shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'}`}
-            >
-              <SettingsIcon className="w-4 h-4 text-slate-600" /> {t('SETTINGS_TITLE')}
-            </button>
-         </nav>
-
-          <div className="p-3 border-t border-slate-200 space-y-2 bg-slate-50/80 shrink-0">
-             <button
-               onClick={() => setShowSupportWindow(true)}
-               className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-xl text-xs transition-all border border-slate-200 shadow-sm cursor-pointer"
-             >
-               <span className="flex items-center gap-2"><Terminal className="w-4 h-4 text-slate-500" /> {t('VIEW_LOGS')}</span>
-               {logs.length > 0 && <span className="min-w-5 h-5 px-1 rounded-full bg-slate-700 text-white flex items-center justify-center text-[10px]">{Math.min(logs.length, 199)}</span>}
-             </button>
-
-            {licenseStatus === 'FREE' && (
-              <button 
-                onClick={() => setShowLicenseModal(true)}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-gradient-to-r from-cyan-600 to-blue-600 hover:brightness-110 text-white font-extrabold rounded-xl text-xs transition-all shadow-md shadow-cyan-600/20 border border-cyan-500/30 cursor-pointer"
-              >
-                {t('ACTIVATE_PRO')}
-              </button>
-            )}
-            
-            <div className="text-center pt-0.5 space-y-1">
-               <div 
-                 onClick={() => licenseStatus === 'FREE' && setShowLicenseModal(true)}
-                 className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full inline-block ${licenseStatus === 'FREE' ? 'bg-slate-200 text-slate-700 cursor-pointer hover:bg-slate-300' : licenseStatus === 'ELITE' ? 'bg-purple-100 text-purple-700 border border-purple-200' : 'bg-cyan-100 text-cyan-800 border border-cyan-200'}`}
-               >
-                 {t(`VERSION_${licenseStatus}` as keyof typeof locales.en)}
-                 {licenseStatus === 'FREE' && ` (${quota.remainingDownloads}/10 restants)`}
-               </div>
-               <div className="text-[10px] text-slate-400 font-bold tracking-tight">
-                 Live & VOD Downloader v{appVersion}
-               </div>
-            </div>
-         </div>
-      </aside>
-
-      {/* Main Content */}
-      <main className="flex-1 relative flex flex-col h-full overflow-hidden">
-        {afterDone.pending && (
-          <div role="alert" className="bg-amber-500 text-white px-6 py-3 flex items-center justify-between gap-4 shrink-0 z-30 shadow-lg">
-            <div className="flex items-center gap-3 font-extrabold text-sm">
-              <Power className="w-5 h-5" />
-              {(afterDone.action === 'shutdown' ? t('AFTER_DONE_SHUTDOWN_IN') : t('AFTER_DONE_SLEEP_IN')).replace('{s}', String(afterDoneLeft))}
-            </div>
-            <button
-              onClick={() => window.electronAPI?.cancelAfterDone?.()}
-              className="px-4 py-1.5 bg-white text-amber-700 font-black text-xs rounded-xl shadow-md cursor-pointer hover:bg-amber-50"
-            >
-              {t('CANCEL_BTN')}
-            </button>
-          </div>
-        )}
-
-        {clipboardOffer && (
-          <div role="status" className="absolute top-4 right-6 z-40 max-w-md bg-white border border-cyan-200 rounded-2xl shadow-xl p-4 flex items-start gap-3 animate-in slide-in-from-top-2">
-            <ClipboardPaste className="w-5 h-5 text-cyan-600 shrink-0 mt-0.5" />
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-extrabold text-slate-900">{t('CLIPBOARD_LINK_DETECTED')}</div>
-              <div className="text-xs text-slate-500 truncate" title={clipboardOffer.url}>{clipboardOffer.url}</div>
-              <button
-                onClick={acceptClipboardOffer}
-                className="mt-2 px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-black rounded-lg cursor-pointer"
-              >
-                {t('DOWNLOAD_THIS_LINK')}
-              </button>
-            </div>
-            <button onClick={() => setClipboardOffer(null)} aria-label={t('DISMISS')} className="text-slate-400 hover:text-slate-700 cursor-pointer">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-        {/* Automatic App Update Banner */}
-        {appUpdate.available && (
-          <div className="bg-gradient-to-r from-cyan-600 to-blue-600 text-white px-6 py-3 shadow-lg flex items-center justify-between z-30 border-b border-cyan-400/30 shrink-0">
-            <div className="flex items-center gap-3">
-              <span className="text-xl animate-bounce">🚀</span>
-              <div>
-                <div className="font-extrabold text-sm">
-                  {t('UPDATE_AVAILABLE_VERSION').replace('{version}', String(appUpdate.version))}
-                </div>
-                <div className="text-xs opacity-90">
+          {appUpdate.available && (
+            <div role="status" className="flex items-center gap-3 px-3.5 py-2 border-b border-line bg-accent-soft text-ink">
+              <ArrowUpCircle className="w-4 h-4 text-accent shrink-0" />
+              <div className="flex-1 min-w-0">
+                <span className="font-semibold">{t('UPDATE_AVAILABLE_VERSION').replace('{version}', String(appUpdate.version))}</span>
+                <span className="ml-2 text-xs text-ink2">
                   {appUpdate.downloaded
                     ? t('UPDATE_READY')
                     : appUpdate.downloading
                     ? t('UPDATE_DOWNLOADING').replace('{percent}', String(appUpdate.percent))
                     : t('UPDATE_CLICK_TO_INSTALL')}
-                </div>
+                </span>
               </div>
-            </div>
-
-            <div className="flex items-center gap-2">
               {appUpdate.downloaded ? (
-                <button
-                  onClick={() => (window.electronAPI as any)?.installAppUpdate?.()}
-                  className="px-4 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white font-black text-xs rounded-xl shadow-md transition-all cursor-pointer transform hover:scale-105"
-                >
-                  {t('UPDATE_RESTART_INSTALL')}
-                </button>
+                <Button size="sm" variant="primary" onClick={() => (window.electronAPI as any)?.installAppUpdate?.()}>{t('UPDATE_RESTART_INSTALL')}</Button>
               ) : appUpdate.downloading ? (
-                <div className="w-32 bg-cyan-950/50 rounded-full h-3 overflow-hidden border border-cyan-300/40">
-                  <div className="bg-emerald-400 h-full transition-all duration-300" style={{ width: `${appUpdate.percent}%` }}></div>
+                <div className="w-32 h-1.5 rounded-full bg-track overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={appUpdate.percent}>
+                  <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${appUpdate.percent}%` }} />
                 </div>
               ) : (
-                <button
+                <Button
+                  size="sm"
+                  variant="primary"
                   onClick={async () => {
                     const api = window.electronAPI as any;
-                    if (api?.startAppUpdate) {
-                      await api.startAppUpdate();
-                    } else if (api?.openExternalUrl) {
-                      await api.openExternalUrl('https://brahman1.github.io/DownloaderWebSite/');
-                    }
+                    if (api?.startAppUpdate) await api.startAppUpdate();
+                    else await api?.openExternalUrl?.('https://brahman1.github.io/DownloaderWebSite/');
                   }}
-                  className="px-4 py-1.5 bg-white text-cyan-900 hover:bg-cyan-50 font-black text-xs rounded-xl shadow-md transition-all cursor-pointer transform hover:scale-105"
                 >
                   {t('UPDATE_NOW')}
-                </button>
+                </Button>
               )}
-
-              <button
-                onClick={() => setAppUpdate(prev => ({ ...prev, available: false }))}
-                className="px-2 py-1 text-xs opacity-75 hover:opacity-100 text-white cursor-pointer"
-              >
-                ✕
-              </button>
+              <IconButton label={t('DISMISS')} onClick={() => setAppUpdate(prev => ({ ...prev, available: false }))}><X /></IconButton>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Dynamic Background Effects */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10">
-          <div className="absolute top-[-20%] right-[10%] w-[50%] h-[50%] bg-purple-600/10 rounded-full blur-[140px] mix-blend-screen"></div>
-          <div className="absolute bottom-[-20%] left-[10%] w-[50%] h-[50%] bg-cyan-600/10 rounded-full blur-[140px] mix-blend-screen"></div>
-        </div>
+          {clipboardOffer && (
+            <div role="status" className="absolute top-3 right-3 z-30 w-80 max-w-[calc(100%-1.5rem)] flex items-start gap-2.5 p-3 rounded-lg border border-line bg-surface shadow-2xl">
+              <ClipboardPaste className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <div className="font-semibold text-ink">{t('CLIPBOARD_LINK_DETECTED')}</div>
+                <div className="text-xs text-ink2 truncate" title={clipboardOffer.url}>{clipboardOffer.url}</div>
+                <Button size="sm" variant="primary" className="mt-2" onClick={acceptClipboardOffer}>{t('DOWNLOAD_THIS_LINK')}</Button>
+              </div>
+              <IconButton label={t('DISMISS')} onClick={() => setClipboardOffer(null)} className="-mt-1 -mr-1"><X /></IconButton>
+            </div>
+          )}
 
-        <div className="flex-1 overflow-auto p-6 sm:p-10 hide-scrollbar">
-          <div className={`h-full ${activeTab === 'dashboard' ? '' : 'hidden'}`}>
-            <Dashboard 
-              onStartDownload={handleStartDownload} 
-              t={t} 
+          {/* The link bar stays mounted so a link being checked survives a visit to another screen. */}
+          <div className={view === 'downloads' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+            <AddBar
+              onStartDownload={handleStartDownload}
+              t={t}
+              language={language}
               outputFolder={outputFolder}
               setOutputFolder={setOutputFolder}
               defaultFolder={defaultFolder}
@@ -681,49 +616,103 @@ export default function App() {
               onOpenLicense={() => setShowLicenseModal(true)}
               incomingUrl={incomingUrl}
               defaultProfile={settings?.outputProfile}
-              onGrabbedLinks={setBrowserLinks}
+              onOpenBatch={() => setShowBatch(true)}
+              onLinkReceived={() => setView('downloads')}
             />
+            <div className="flex-1 min-h-0 flex relative">
+              <DownloadList
+                tasks={tasks}
+                queueOrder={queueOrder}
+                queueHeld={queueHeld}
+                settings={settings}
+                statusFilter={statusFilter}
+                category={category}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                onClearFinished={handleClearHistory}
+                onPause={handlePause}
+                onResume={handleResume}
+                onCancel={handleCancelDownload}
+                onStopLive={handleStopLive}
+                onRemove={handleRemove}
+                onOpenFile={handleOpenFile}
+                onShowInFolder={handleShowInFolder}
+                onRedownload={handleRedownload}
+                t={t}
+                language={language}
+              />
+              {selectedTask && (
+                <DetailPanel
+                  task={selectedTask}
+                  position={selectedPosition >= 0 ? selectedPosition : undefined}
+                  queueLength={queueOrder.length}
+                  speedHistory={speedHistory.current.get(selectedTask.id) || []}
+                  onClose={() => setSelectedId(null)}
+                  onPause={handlePause}
+                  onResume={handleResume}
+                  onCancel={handleCancelDownload}
+                  onStopLive={handleStopLive}
+                  onRemove={handleRemove}
+                  onOpenFile={handleOpenFile}
+                  onShowInFolder={handleShowInFolder}
+                  onRedownload={handleRedownload}
+                  onCut={handleCut}
+                  onMove={handleMove}
+                  onReencode={handleReencode}
+                  t={t}
+                  language={language}
+                />
+              )}
+            </div>
           </div>
-          
-          {activeTab === 'queue' && (
-            <QueueManager 
-              tasks={activeTasks} 
-              onCancel={handleCancelDownload} 
-              onStopLive={handleStopLive}
-              onPause={handlePause} 
-              onResume={handleResume} 
-              onRemove={handleRemove}
-              onMove={handleMove}
-              queueOrder={queueOrder}
-              queueHeld={queueHeld}
-              settings={settings}
-              t={t} 
-            />
-          )}
-          {activeTab === 'history' && (
-            <HistoryManager 
-              tasks={historyTasks}
-              onRemove={handleRemove}
-              onClearAll={handleClearHistory}
-              onOpenFile={handleOpenFile}
-              onShowInFolder={handleShowInFolder}
-              onRedownload={handleRedownload}
-              onCut={handleCut}
-              onReencode={handleReencode}
-              t={t}
-            />
-          )}
-          {/* SocialHub is ALWAYS mounted to preserve state — hidden via CSS when not active */}
-          <div className={activeTab === 'socialhub' ? '' : 'hidden'}>
-            <SocialHub onStartDownload={handleStartDownload} t={t} />
-          </div>
-          {activeTab === 'tools' && (
-            <Tools t={t} outputFolder={outputFolder || defaultFolder} cutInput={cutInput} />
-          )}
-          {activeTab === 'settings' && <Settings language={language} setLanguage={changeLanguage} settings={settings} onUpdateSettings={updateSettings} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} appVersion={appVersion} />}
-        </div>
-      </main>
 
+          {/* The watchlist stays mounted too: it keeps checking the channels. */}
+          <div className={view === 'channels' ? 'flex-1 min-h-0 overflow-auto p-5' : 'hidden'}>
+            <div className="max-w-4xl space-y-6">
+              <SocialHub onStartDownload={handleStartDownload} t={t} onChannels={setChannels} />
+              <Watchlist items={watchlist} onChange={setWatchlist} t={t} />
+            </div>
+          </div>
+          {view === 'tools' && (
+            <div className="flex-1 min-h-0 overflow-auto p-5">
+              <Tools t={t} outputFolder={targetFolder} cutInput={cutInput} onGrabbedLinks={setBrowserLinks} />
+            </div>
+          )}
+          {view === 'settings' && (
+            <div className="flex-1 min-h-0 overflow-auto p-5">
+              <Settings language={language} setLanguage={changeLanguage} settings={settings} onUpdateSettings={updateSettings} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} appVersion={appVersion} />
+            </div>
+          )}
+        </main>
+      </div>
+
+      <StatusBar
+        tasks={tasks}
+        settings={settings}
+        queueHeld={queueHeld}
+        freeSpace={freeSpace}
+        folder={targetFolder}
+        logCount={Math.min(logs.length, 199)}
+        appVersion={appVersion}
+        onOpenLogs={() => setShowSupportWindow(true)}
+        onOpenSettings={() => setView('settings')}
+        t={t}
+        language={language}
+      />
+
+      {showBatch && (
+        <Dialog title={t('BATCH_TITLE')} onClose={() => setShowBatch(false)}>
+          <BatchAdd
+            onStartDownload={handleStartDownload}
+            t={t}
+            outputFolder={outputFolder}
+            licenseStatus={licenseStatus}
+            remainingDownloads={quota.remainingDownloads}
+            onOpenLicense={() => setShowLicenseModal(true)}
+            onDone={() => { setShowBatch(false); showDownloads(); }}
+          />
+        </Dialog>
+      )}
       {showSupportWindow && <SupportModal logs={logs} onClose={() => setShowSupportWindow(false)} t={t} />}
       <TorrentFilesModal
         t={t}
@@ -763,19 +752,18 @@ export default function App() {
           const targetUrl = data.mode === 'direct' ? data.url : (data.pageUrl || data.url);
           window.electronAPI.download(newId, targetUrl, opts);
           setTasks(prev => [{ id: newId, url: targetUrl, options: opts, createdAt: Date.now(), status: 'downloading', progress: 0, speed: '', eta: '', size: '', destination: '' }, ...prev]);
-          setActiveTab('queue');
+          showDownloads();
         }}
       />
       <LinksModal data={browserLinks} onClose={() => setBrowserLinks(null)} onConfirm={confirmBrowserLinks} t={t} />
       {showLicenseModal && (
-        <LicenseModal 
-          onClose={() => setShowLicenseModal(false)} 
-          onSuccess={(st) => { setLicenseStatus(st); setShowLicenseModal(false); }} 
+        <LicenseModal
+          onClose={() => setShowLicenseModal(false)}
+          onSuccess={(st) => { setLicenseStatus(st); setShowLicenseModal(false); }}
           remainingDownloads={quota.remainingDownloads}
-          t={t} 
+          t={t}
         />
       )}
     </div>
   );
 }
-

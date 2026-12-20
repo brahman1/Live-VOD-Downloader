@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### New
+- **New interface**: one list for everything (lives, videos, files, torrents, running or finished) instead of three screens. A panel on the right shows the selected download: connections, speed curve, Twitch control, checksum and every action.
+- **Link bar always in view**: paste a link, a magnet or drop a .torrent file anywhere in the window. Ctrl+V works even when the bar is not focused.
+- **Light and dark themes**, following Windows by default (Settings > General > Appearance).
+- **Sidebar**: filters by state and by category, and the watched channels with their live status.
+- **Status bar**: total speed, downloads in progress and waiting, speed limit, schedule, logs and free disk space.
+- **Thumbnails** of videos in the list.
+- The window now fits small screens (from 960 x 600).
+- Settings, Channels and Tools screens redrawn; the site grabber moved to Tools and batch add to the "+" button of the link bar.
 - **The app keeps running when its window is closed**: an icon next to the clock opens it again, and its right-click menu quits. Downloads, the watchlist and the schedule go on meanwhile. Can be turned off in the settings.
 - **Start with Windows** (off by default): the app starts next to the clock, without opening its window.
 - **Progress on the taskbar button**, and the number of downloads in progress on the icon.
@@ -15,6 +23,14 @@
 ## Non publié (français)
 
 ### Nouveau
+- **Nouvelle interface** : une seule liste pour tout (lives, vidéos, fichiers, torrents, en cours ou terminés) au lieu de trois écrans. Un volet à droite montre le téléchargement sélectionné : connexions, courbe de vitesse, contrôle Twitch, somme de contrôle et toutes les actions.
+- **Barre de lien toujours visible** : collez un lien, un magnet ou déposez un fichier .torrent n'importe où dans la fenêtre. Ctrl+V fonctionne même si la barre n'a pas le focus.
+- **Thèmes clair et sombre**, selon Windows par défaut (Paramètres > Général > Apparence).
+- **Barre latérale** : filtres par état et par catégorie, et les chaînes surveillées avec leur état en direct.
+- **Barre d'état** : vitesse totale, téléchargements en cours et en attente, limite de vitesse, planification, journal et espace disque libre.
+- **Miniatures** des vidéos dans la liste.
+- La fenêtre tient désormais sur les petits écrans (à partir de 960 x 600).
+- Écrans Paramètres, Chaînes et Outils redessinés ; l'aspirateur de site passe dans Outils et l'ajout en lot sur le bouton « + » de la barre de lien.
 - **L'app continue quand sa fenêtre est fermée** : une icône près de l'horloge la rouvre, et son menu (clic droit) permet de quitter. Les téléchargements, la surveillance de chaînes et la planification continuent pendant ce temps. Désactivable dans les réglages.
 - **Démarrage avec Windows** (désactivé par défaut) : l'app démarre près de l'horloge, sans ouvrir sa fenêtre.
 - **Progression sur le bouton de la barre des tâches**, et nombre de téléchargements en cours sur l'icône.

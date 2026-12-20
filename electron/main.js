@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session, Tray, Menu, nativeImage, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, Tray, Menu, nativeImage, Notification, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { randomUUID } = require('crypto');
@@ -106,12 +106,24 @@ function sendToRenderer(channel, payload) {
 
 const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production' && !process.env.ELECTRON_IS_PACKAGED;
 
+/** Window background per theme, so the window never flashes white before the page paints. */
+const WINDOW_BACKGROUND = { light: '#ffffff', dark: '#0c1214' };
+
+function applyTheme() {
+  nativeTheme.themeSource = getSettings().theme;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light);
+  }
+}
+
 function createWindow({ hidden = false } = {}) {
+  nativeTheme.themeSource = getSettings().theme;
   mainWindow = new BrowserWindow({
-    width: 1500,
-    height: 1050,
-    minWidth: 1200,
-    minHeight: 900,
+    width: 1280,
+    height: 800,
+    minWidth: 960,
+    minHeight: 600,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light,
     title: 'Live & VOD Downloader',
     icon: path.join(__dirname, '../build/icon.png'),
     webPreferences: {
@@ -142,6 +154,24 @@ function createWindow({ hidden = false } = {}) {
 }
 
 ipcMain.handle('get-app-version', () => app.getVersion());
+
+// Free space on the drive of a folder, for the status bar.
+ipcMain.handle('get-free-space', async (_event, folder) => {
+  if (typeof folder !== 'string' || !folder) return null;
+  let dir = path.resolve(folder);
+  for (let i = 0; i < 40; i++) {
+    try {
+      const stats = await fs.promises.statfs(dir);
+      return { free: stats.bavail * stats.bsize, total: stats.blocks * stats.bsize };
+    } catch {
+      // The folder may not exist yet: its parent is on the same drive.
+      const parent = path.dirname(dir);
+      if (parent === dir) return null;
+      dir = parent;
+    }
+  }
+  return null;
+});
 
 ipcMain.handle('get-downloads-path', () => app.getPath('downloads'));
 
@@ -190,6 +220,7 @@ ipcMain.handle('set-settings', (_event, patch) => {
   if (dlManager) dlManager.applySettings(next);
   if (desktop) desktop.onSettingsChanged();
   if (background) background.onSettingsChanged();
+  applyTheme();
   return next;
 });
 

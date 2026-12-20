@@ -2,19 +2,16 @@ import { useState } from 'react';
 import { CheckCircle2, AlertTriangle, XOctagon, Loader2, Clapperboard, RefreshCw } from 'lucide-react';
 import { DownloadTask, TwitchCheck } from '../types';
 import { Translator } from '../App';
+import { Button } from './ui';
 
 const ICONS = {
-  ok: <CheckCircle2 className="w-4 h-4 text-emerald-600" />,
-  usable: <CheckCircle2 className="w-4 h-4 text-cyan-600" />,
-  warn: <AlertTriangle className="w-4 h-4 text-amber-600" />,
-  fail: <XOctagon className="w-4 h-4 text-rose-600" />,
+  ok: <CheckCircle2 className="w-3.5 h-3.5 text-ok" />,
+  usable: <CheckCircle2 className="w-3.5 h-3.5 text-accent" />,
+  warn: <AlertTriangle className="w-3.5 h-3.5 text-warn" />,
+  fail: <XOctagon className="w-3.5 h-3.5 text-err" />,
 };
 
-const STATES = {
-  ready: 'bg-emerald-50 border-emerald-200 text-emerald-800',
-  check: 'bg-amber-50 border-amber-200 text-amber-900',
-  incompatible: 'bg-rose-50 border-rose-200 text-rose-800',
-};
+const TONES = { ready: 'text-ok', check: 'text-warn', incompatible: 'text-err' };
 
 export const isTwitchTask = (task: DownloadTask) => Boolean(task.twitchReport) || (task.options.outputProfile === 'twitch' && !task.options.isLive && task.options.engine !== 'aria2' && task.options.format !== 'audio' && task.options.format !== 'video_only');
 
@@ -75,42 +72,42 @@ export default function TwitchReport({ task, onReencode, t }: TwitchPanelProps) 
   };
 
   return (
-    <section aria-label={t('TWITCH_REPORT')} className={`rounded-xl border p-3 space-y-2 ${report ? STATES[report.state] : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+    <section aria-label={t('TWITCH_REPORT')} className="rounded-lg border border-line bg-surface p-2.5 space-y-2">
       {report && (
         <>
-          <h5 className="flex items-center gap-2 text-sm font-black">
-            <Clapperboard className="w-4 h-4" /> {t(`TWITCH_STATE_${report.state}`)}
-          </h5>
+          <h3 className={`flex items-center gap-1.5 text-xs font-semibold ${TONES[report.state]}`}>
+            <Clapperboard className="w-3.5 h-3.5" /> {t(`TWITCH_STATE_${report.state}`)}
+          </h3>
           {reasons.length > 0 && (
-            <ul className="text-xs font-semibold space-y-1">
+            <ul className="text-xs text-ink space-y-1">
               {reasons.map(c => <li key={c.id}>{t(`TWITCH_WHY_${c.id}`).replace('{0}', c.value || '?')}</li>)}
             </ul>
           )}
-          <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-2 bg-white/70 rounded-lg p-2 text-xs text-slate-700">
+          <dl className="space-y-1 text-xs">
             {report.checks.map(c => (
-              <div key={c.id} className="flex items-center gap-2 min-w-0">
-                {ICONS[c.level]}
-                <dt className="font-bold shrink-0">{t(`TWITCH_CHECK_${c.id}`)}</dt>
-                <dd className="truncate" title={checkText(c, t)}>{checkText(c, t)}</dd>
+              <div key={c.id} className="flex items-start gap-1.5 min-w-0">
+                <span className="mt-0.5 shrink-0">{ICONS[c.level]}</span>
+                <dt className="text-ink2 shrink-0">{t(`TWITCH_CHECK_${c.id}`)}</dt>
+                <dd className="flex-1 min-w-0 text-right text-ink break-words">{checkText(c, t)}</dd>
               </div>
             ))}
           </dl>
         </>
       )}
       {canReencode && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button onClick={reencode} disabled={busy} className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold cursor-pointer">
+        <div className="space-y-1.5">
+          <Button size="sm" onClick={reencode} disabled={busy}>
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Clapperboard className="w-3.5 h-3.5" />} {t('TWITCH_REENCODE')}
-          </button>
-          <span className="text-xs text-slate-600">{t('TWITCH_REENCODE_HINT')}</span>
+          </Button>
+          <p className="text-xs text-ink2">{t('TWITCH_REENCODE_HINT')}</p>
         </div>
       )}
       {is403 && (
-        <button onClick={updateTool} disabled={busy} className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold cursor-pointer">
+        <Button size="sm" onClick={updateTool} disabled={busy}>
           {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} {t('YTDLP_UPDATE')}
-        </button>
+        </Button>
       )}
-      {message && <p role="status" className="text-xs font-bold">{message}</p>}
+      {message && <p role="status" className="text-xs font-semibold text-ink">{message}</p>}
     </section>
   );
 }

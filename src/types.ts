@@ -80,6 +80,7 @@ export interface AppSettings {
   organizeByCategory: boolean;
   clipboardMonitor: boolean;
   notifications: boolean;
+  theme: 'system' | 'light' | 'dark';
   closeToTray: boolean;
   launchAtStartup: boolean;
   scheduleEnabled: boolean;
@@ -104,6 +105,8 @@ export interface DownloadOptions {
   relentlessMode: boolean;
   autoCut: boolean;
   outputFolder?: string;
+  /** Picture of the video, shown in the list. */
+  thumbnail?: string;
   language?: 'en' | 'fr';
   /** Display title known when the download was added (e.g. from the preview). */
   title?: string;

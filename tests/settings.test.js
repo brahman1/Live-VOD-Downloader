@@ -29,3 +29,9 @@ test('network settings become yt-dlp arguments', () => {
     ['--limit-rate', '500K', '--proxy', 'http://p:3128']
   );
 });
+
+test('the theme follows the system unless a valid choice is saved', () => {
+  assert.equal(DEFAULT_SETTINGS.theme, 'system');
+  assert.equal(normalizeSettings({ theme: 'dark' }).theme, 'dark');
+  assert.equal(normalizeSettings({ theme: 'pink' }, normalizeSettings({ theme: 'light' })).theme, 'light');
+});

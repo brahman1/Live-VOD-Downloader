@@ -10,6 +10,7 @@ const LANGUAGES = ['en', 'fr'];
 const PROXY_SCHEMES = /^(https?|socks4a?|socks5h?):\/\/[^\s]+$/i;
 const MAX_SPEED_LIMIT_KBPS = 1_000_000;
 const OUTPUT_PROFILES = ['best', 'twitch'];
+const THEMES = ['system', 'light', 'dark'];
 const AFTER_DONE_ACTIONS = ['none', 'sleep', 'shutdown'];
 const BOOLEAN_KEYS = ['organizeByCategory', 'clipboardMonitor', 'notifications', 'scheduleEnabled', 'closeToTray', 'launchAtStartup'];
 
@@ -18,6 +19,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   speedLimitKBps: 0,
   proxy: '',
   language: 'en',
+  /** 'system' follows Windows. */
+  theme: 'system',
   defaultCookieBrowser: 'chrome',
   /** Save each download in a sub-folder per category (Video, Music, Programs...). */
   organizeByCategory: false,
@@ -61,6 +64,7 @@ function normalizeSettings(input, base = DEFAULT_SETTINGS) {
   }
 
   if (LANGUAGES.includes(src.language)) out.language = src.language;
+  if (THEMES.includes(src.theme)) out.theme = src.theme;
   if (COOKIE_BROWSERS.includes(src.defaultCookieBrowser)) out.defaultCookieBrowser = src.defaultCookieBrowser;
   for (const key of BOOLEAN_KEYS) {
     if (typeof src[key] === 'boolean') out[key] = src[key];
