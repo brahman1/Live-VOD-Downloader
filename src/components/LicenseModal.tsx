@@ -42,6 +42,16 @@ export default function LicenseModal({ t, onClose, onSuccess, status, trialDaysL
     }
   };
 
+  // Frees this PC's place on the licence, to use the key on another one.
+  const handleRelease = async () => {
+    setLoading(true);
+    setError('');
+    const result = await (window as any).electronAPI?.releaseLicense?.();
+    setLoading(false);
+    if (result?.success) onClose();
+    else setError(t('ERR_LICENSE_OFFLINE'));
+  };
+
   const handleBuy = () => {
     const api = (window as any).electronAPI;
     if (api && api.buyLicense) {
@@ -96,7 +106,9 @@ export default function LicenseModal({ t, onClose, onSuccess, status, trialDaysL
         </form>
 
         <div className="pt-3 border-t border-line">
-          <Button className="w-full" onClick={handleBuy}>{t('BUY_PRO')} <ExternalLink className="w-3.5 h-3.5" /></Button>
+          {status === 'PRO' || status === 'ELITE'
+            ? <Button className="w-full" onClick={handleRelease} disabled={loading} title={t('LICENSE_RELEASE_HINT')}>{t('LICENSE_RELEASE')}</Button>
+            : <Button className="w-full" onClick={handleBuy}>{t('BUY_PRO')} <ExternalLink className="w-3.5 h-3.5" /></Button>}
         </div>
       </div>
     </Dialog>

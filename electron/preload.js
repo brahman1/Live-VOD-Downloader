@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   removeDownload: (id) => ipcRenderer.send('remove-download', id),
   getLicenseStatus: () => ipcRenderer.invoke('get-license-status'),
   activateLicense: (key) => ipcRenderer.invoke('activate-license', key),
+  releaseLicense: () => ipcRenderer.invoke('release-license'),
   buyLicense: (plan) => ipcRenderer.invoke('buy-license', plan),
   getSavedFolder: () => ipcRenderer.invoke('get-saved-folder'),
   saveOutputFolder: (folder) => ipcRenderer.send('save-output-folder', folder),

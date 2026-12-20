@@ -53,9 +53,9 @@
     "LICENSE_PLACEHOLDER": "Paste the key received by email",
     "VERIFY": "Verify",
     "INVALID_LICENSE": "Invalid license key or network issue.",
-    "VERSION_FREE": "Version: FREE",
-    "VERSION_PRO": "Version: PRO",
-    "VERSION_ELITE": "Version: ELITE",
+    "VERSION_FREE": "Free version",
+    "VERSION_PRO": "Aval Pro",
+    "VERSION_ELITE": "Aval Pro (Elite)",
     "VM_PROCESSING_MODE": "Processing Mode",
     "VM_FAST_CUT": "Fast",
     "VM_ACCURATE_CUT": "Precise",
@@ -494,7 +494,11 @@
     "ERR_PLAN_LIVE_LIMIT": "The free version records one live at a time.",
     "ERR_PLAN_CHANNEL_LIMIT": "The free version watches one channel.",
     "MAX_CONCURRENT_FREE_HINT": "The free version runs 2 downloads at a time; Aval Pro goes up to 10.",
-    "SCHEDULE_FREE_HINT": "Scheduled hours are part of Aval Pro: the free version ignores this setting."
+    "SCHEDULE_FREE_HINT": "Scheduled hours are part of Aval Pro: the free version ignores this setting.",
+    "ERR_LICENSE_LIMIT": "This licence is already used on its 2 PCs. Remove it from one of them (click the version, bottom left) and try again.",
+    "ERR_LICENSE_OFFLINE": "The licence service cannot be reached. Check your connection and try again.",
+    "LICENSE_RELEASE": "Remove the licence from this PC",
+    "LICENSE_RELEASE_HINT": "Frees one of the 2 PCs of your licence, to use the key on another computer."
   },
   "fr": {
     "PAUSE_BTN": "Pause",
@@ -550,9 +554,9 @@
     "LICENSE_PLACEHOLDER": "Collez la clé reçue par e-mail",
     "VERIFY": "Vérifier",
     "INVALID_LICENSE": "Clé invalide ou erreur réseau.",
-    "VERSION_FREE": "Version : Gratuit",
-    "VERSION_PRO": "Version : PRO",
-    "VERSION_ELITE": "Version : ELITE",
+    "VERSION_FREE": "Version gratuite",
+    "VERSION_PRO": "Aval Pro",
+    "VERSION_ELITE": "Aval Pro (Elite)",
     "VM_PROCESSING_MODE": "Mode de Traitement",
     "VM_FAST_CUT": "Rapide",
     "VM_ACCURATE_CUT": "Précise",
@@ -991,6 +995,10 @@
     "ERR_PLAN_LIVE_LIMIT": "La version gratuite enregistre un live à la fois.",
     "ERR_PLAN_CHANNEL_LIMIT": "La version gratuite surveille une chaîne.",
     "MAX_CONCURRENT_FREE_HINT": "La version gratuite lance 2 téléchargements à la fois ; Aval Pro va jusqu'à 10.",
-    "SCHEDULE_FREE_HINT": "La plage horaire fait partie d'Aval Pro : la version gratuite ignore ce réglage."
+    "SCHEDULE_FREE_HINT": "La plage horaire fait partie d'Aval Pro : la version gratuite ignore ce réglage.",
+    "ERR_LICENSE_LIMIT": "Cette licence est déjà utilisée sur ses 2 PC. Retirez-la de l'un d'eux (clic sur la version, en bas à gauche) puis réessayez.",
+    "ERR_LICENSE_OFFLINE": "Le service de licence est injoignable. Vérifiez votre connexion puis réessayez.",
+    "LICENSE_RELEASE": "Retirer la licence de ce PC",
+    "LICENSE_RELEASE_HINT": "Libère l'un des 2 PC de votre licence, pour utiliser la clé sur un autre ordinateur."
   }
 }

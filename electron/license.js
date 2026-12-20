@@ -6,10 +6,9 @@ const os = require('os');
 const path = require('path');
 const { TRIAL_DAYS, limitsFor } = require('./plan');
 
-const LEMON_API = 'https://api.lemonsqueezy.com/v1/licenses/validate';
+const LEMON_API = 'https://api.lemonsqueezy.com/v1/licenses';
 const BUY_URLS = {
   pro: 'https://livestreamsownloadmanager.lemonsqueezy.com/checkout/buy/67d072dd-18ac-456c-827f-0c1f9e7c7c17',
-  elite: 'https://livestreamsownloadmanager.lemonsqueezy.com/checkout/buy/bfb97181-45cb-458f-b80a-9e050dd30a3a',
 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OFFLINE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -145,21 +144,31 @@ class License {
     }
 
     try {
-      const res = await this.fetchFn(LEMON_API, {
-        method: 'POST',
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ license_key: cleanKey }),
-      });
-      const data = await res.json();
-      if (res.ok && data.valid) {
-        const status = tierFromMeta(data.meta);
-        this.store.set('last_validation', Date.now());
-        this.store.set('license_key', cleanKey);
-        this.store.set('license_tier', status);
-        return { valid: true, status, data };
+      // A key is tied to this PC: activating registers it (the licence allows a set number of PCs),
+      // and later checks name the registered PC.
+      let instance = this.store.get('license_key') === cleanKey ? this.store.get('license_instance', '') : '';
+      let data;
+      if (!instance) {
+        data = await this._call('activate', { license_key: cleanKey, instance_name: os.hostname().slice(0, 100) || 'PC' });
+        if (!data.activated) {
+          this._forget();
+          const limit = data.license_key && data.license_key.activation_limit && data.license_key.activation_usage >= data.license_key.activation_limit;
+          return { valid: false, status: 'FREE', error: limit ? 'LICENSE_LIMIT' : 'LICENSE_INVALID' };
+        }
+        instance = data.instance.id;
+      } else {
+        data = await this._call('validate', { license_key: cleanKey, instance_id: instance });
+        if (!data.valid) {
+          this._forget();
+          return { valid: false, status: 'FREE', error: 'LICENSE_INVALID' };
+        }
       }
-      this.store.delete('license_key');
-      return { valid: false, status: 'FREE', error: 'LICENSE_INVALID' };
+      const status = tierFromMeta(data.meta);
+      this.store.set('last_validation', Date.now());
+      this.store.set('license_key', cleanKey);
+      this.store.set('license_instance', instance);
+      this.store.set('license_tier', status);
+      return { valid: true, status };
     } catch (_) {
       // Offline: a key validated in the last 7 days stays valid.
       const lastValid = this.store.get('last_validation');
@@ -167,9 +176,37 @@ class License {
       if (savedKey && savedKey === cleanKey && lastValid && Date.now() - lastValid < OFFLINE_GRACE_MS) {
         return { valid: true, status: this.store.get('license_tier', 'PRO'), offline: true };
       }
-      this.store.delete('license_key');
+      this._forget();
       return { valid: false, status: 'FREE', error: 'LICENSE_OFFLINE_EXPIRED' };
     }
+  }
+
+  /** One call to the licence service; throws when it cannot be reached. */
+  async _call(action, body) {
+    const res = await this.fetchFn(`${LEMON_API}/${action}`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return res.json();
+  }
+
+  _forget() {
+    for (const key of ['license_key', 'license_instance', 'last_validation', 'license_tier']) this.store.delete(key);
+  }
+
+  /** Frees this PC's place on the licence, so the key can be used on another one. */
+  async release() {
+    const key = this.store.get('license_key', '');
+    const instance = this.store.get('license_instance', '');
+    try {
+      if (key && instance) await this._call('deactivate', { license_key: key, instance_id: instance });
+    } catch (_) {
+      return { success: false, error: 'LICENSE_OFFLINE' };
+    }
+    this._forget();
+    this.tier = 'FREE';
+    return { success: true };
   }
 
   /** Re-validates the saved key at startup (master keys are ignored here). */
@@ -182,10 +219,7 @@ class License {
     }
     const result = await this.validate(savedKey, false);
     this.tier = result.valid ? result.status : 'FREE';
-    if (!result.valid) {
-      this.store.delete('license_key');
-      this.store.delete('last_validation');
-    }
+    if (!result.valid) this._forget();
   }
 
   async activate(key) {

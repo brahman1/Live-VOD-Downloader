@@ -333,6 +333,11 @@ app.whenReady().then(async () => {
     followPlan();
     return result;
   });
+  ipcMain.handle('release-license', async () => {
+    const result = await license.release();
+    followPlan();
+    return result;
+  });
   setInterval(followPlan, 10 * 60 * 1000).unref();
 
   // yt-dlp goes through the user's proxy for live checks too (no speed limit there).

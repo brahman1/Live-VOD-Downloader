@@ -124,7 +124,7 @@ export default function Sidebar({ view, statusFilter, category, onShowDownloads,
             <Button variant={licenseStatus === 'TRIAL' ? 'secondary' : 'primary'} size="sm" className="w-full mt-2" onClick={onOpenLicense}>{t('PLAN_ACTIVATE')}</Button>
           </div>
         ) : (
-          <p className="px-2 pt-2 text-[11px] text-ink3">{t(`VERSION_${licenseStatus}`)}</p>
+          <button type="button" onClick={onOpenLicense} className="px-2 pt-2 text-left text-[11px] text-ink3 hover:text-ink2 rounded">{t(`VERSION_${licenseStatus}`)}</button>
         )}
       </div>
     </nav>
