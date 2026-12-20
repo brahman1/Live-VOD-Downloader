@@ -336,7 +336,10 @@ ipcMain.handle('select-cookie-file', async () => {
   return result.filePaths[0];
 });
 
-ipcMain.handle('fetch-twitch-follows', (_event, cookieFilePath) => fetchTwitchFollows(cookieFilePath));
+// No file given: the Twitch account signed in to the app.
+ipcMain.handle('fetch-twitch-follows', (_event, cookieFilePath) => fetchTwitchFollows(
+  cookieFilePath || (siteLogin.cookieFileFor('https://www.twitch.tv/') || {}).file || '',
+));
 
 app.whenReady().then(async () => {
   if (!isFirstInstance) return;

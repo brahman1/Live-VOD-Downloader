@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Plus, Trash2, Radio, FileKey, Loader2, RefreshCw, Search, Video, UserCheck, Square, X } from 'lucide-react';
-import { DownloadOptions } from '../types';
+import { AccountStatus, DownloadOptions } from '../types';
 import { Translator } from '../App';
 import { Button, Dialog, IconButton, Segmented, Tag, cx } from './ui';
 
@@ -87,6 +87,30 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
   const [sitterFilter, setSitterFilter] = useState<'all' | 'active' | 'live'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showCookieModal, setShowCookieModal] = useState(false);
+  // The Twitch account signed in to the app, when there is one: no cookies.txt needed then.
+  const [twitchAccount, setTwitchAccount] = useState<AccountStatus | null>(null);
+  const [useCookieFile, setUseCookieFile] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const readTwitchAccount = (accounts: AccountStatus[]) => {
+    const twitch = accounts.find(entry => entry.site === 'twitch');
+    setTwitchAccount(twitch?.signedIn ? twitch : null);
+  };
+  useEffect(() => {
+    if (!showCookieModal || !window.electronAPI?.getAccounts) return;
+    window.electronAPI.getAccounts().then(readTwitchAccount).catch(() => {});
+  }, [showCookieModal]);
+  const signInToTwitch = async () => {
+    if (!window.electronAPI?.signInAccount) return;
+    setSigningIn(true);
+    try {
+      const result = await window.electronAPI.signInAccount('twitch');
+      readTwitchAccount(result.accounts);
+      if (result.accounts.find(entry => entry.site === 'twitch')?.signedIn) setUseCookieFile(false);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+  const importWithAccount = Boolean(twitchAccount) && !useCookieFile;
   
   const [pollingInterval, setPollingInterval] = useState(() => Number.parseInt(stored('social_interval') || '', 10) || 60);
   const [importLoading, setImportLoading] = useState(false);
@@ -122,7 +146,7 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
   };
 
   const handleImportTwitch = async () => {
-    if (!cookiePath) {
+    if (!importWithAccount && !cookiePath) {
       setImportResult({ success: false, message: t('IMPORT_TWITCH_NO_COOKIE') });
       setTimeout(() => setImportResult(null), 5000);
       return;
@@ -133,13 +157,13 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
 
     try {
       const api = window.electronAPI as any;
-      const result = await api.fetchTwitchFollows(cookiePath);
+      const result = await api.fetchTwitchFollows(importWithAccount ? '' : cookiePath);
       
       if (!result.success) {
         const errorCodeMap: Record<string, string> = {
           'FILE_NOT_FOUND': t('IMPORT_TWITCH_NO_COOKIE'),
           'NO_TOKEN': t('IMPORT_TWITCH_TOKEN_ERROR'),
-          'TOKEN_EXPIRED': t('IMPORT_TWITCH_EXPIRED'),
+          'TOKEN_EXPIRED': importWithAccount ? t('CH_IMPORT_ACCOUNT_EXPIRED') : t('IMPORT_TWITCH_EXPIRED'),
         };
         const msg = (result.errorCode && errorCodeMap[result.errorCode]) || result.error || 'Unknown error';
         setImportResult({ success: false, message: msg });
@@ -559,20 +583,40 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
               <h2 className="flex-1 text-base font-semibold text-ink">{t('IMPORT_TWITCH_BTN')}</h2>
               <IconButton label={t('DETAIL_CLOSE')} onClick={() => setShowCookieModal(false)} className="-mt-1 -mr-1"><X /></IconButton>
             </div>
-            <p className="text-xs text-ink2">{t('CH_IMPORT_INTRO')}</p>
-            <ol className="list-decimal pl-5 space-y-1 text-xs text-ink2">
-              <li>{t('COOKIE_STEP1_DESC')}</li>
-              <li>{t('COOKIE_STEP2_DESC')}</li>
-              <li>{t('CH_IMPORT_STEP3')}</li>
-            </ol>
-            <div className="flex items-center gap-2">
-              <Button onClick={handleSelectCookie}><FileKey className="w-3.5 h-3.5" />{t('CH_CHOOSE_COOKIES')}</Button>
-              <span className="flex-1 min-w-0 truncate text-xs text-ink2" title={cookiePath}>{cookiePath ? cookiePath.split(/[\\/]/).pop() : t('NO_FILE_SELECTED')}</span>
-            </div>
+            {importWithAccount ? (
+              <>
+                <p className="text-xs text-ink2">{t('CH_IMPORT_ACCOUNT_INTRO')}</p>
+                <div className="flex items-center gap-2">
+                  <Tag tone="ok">{twitchAccount?.account ? t('ACCOUNT_SIGNED_IN_AS').replace('{account}', twitchAccount.account) : t('ACCOUNT_SIGNED_IN')}</Tag>
+                  <button type="button" className="ml-auto text-xs text-ink2 underline hover:text-ink" onClick={() => setUseCookieFile(true)}>{t('CH_IMPORT_USE_FILE')}</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-ink2">{twitchAccount ? t('CH_IMPORT_INTRO') : t('CH_IMPORT_SIGNIN_INTRO')}</p>
+                {twitchAccount ? (
+                  <button type="button" className="text-xs text-ink2 underline hover:text-ink" onClick={() => setUseCookieFile(false)}>{t('CH_IMPORT_USE_ACCOUNT')}</button>
+                ) : (
+                  <Button onClick={signInToTwitch} disabled={signingIn}>
+                    {signingIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}{t('CH_IMPORT_SIGN_IN')}
+                  </Button>
+                )}
+                <p className="text-xs text-ink2">{t('CH_IMPORT_FILE_OR')}</p>
+                <ol className="list-decimal pl-5 space-y-1 text-xs text-ink2">
+                  <li>{t('COOKIE_STEP1_DESC')}</li>
+                  <li>{t('COOKIE_STEP2_DESC')}</li>
+                  <li>{t('CH_IMPORT_STEP3')}</li>
+                </ol>
+                <div className="flex items-center gap-2">
+                  <Button onClick={handleSelectCookie}><FileKey className="w-3.5 h-3.5" />{t('CH_CHOOSE_COOKIES')}</Button>
+                  <span className="flex-1 min-w-0 truncate text-xs text-ink2" title={cookiePath}>{cookiePath ? cookiePath.split(/[\\/]/).pop() : t('NO_FILE_SELECTED')}</span>
+                </div>
+              </>
+            )}
             {importResult && <p role="status" className={cx('text-xs font-semibold', importResult.success ? 'text-ok' : 'text-err')}>{importResult.message}</p>}
             <div className="flex justify-end gap-2 pt-1">
               <Button onClick={() => setShowCookieModal(false)}>{t('DETAIL_CLOSE_SHORT')}</Button>
-              <Button variant="primary" onClick={handleImportTwitch} disabled={!cookiePath || importLoading}>
+              <Button variant="primary" onClick={handleImportTwitch} disabled={(!importWithAccount && !cookiePath) || importLoading}>
                 {importLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {importLoading ? t('IMPORT_TWITCH_LOADING') : t('CH_IMPORT_GO')}
               </Button>
