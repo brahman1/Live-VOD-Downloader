@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.6.2
+
+### Fixed
+- **A public video was refused with "The browser's cookies could not be read"** once a browser had been chosen for cookies: the choice stayed for every later link. The link is now checked again without cookies, and the choice is dropped when that works.
+- The advice to turn on Chrome/Firefox cookies, shown under every YouTube, TikTok and Facebook video, is removed: it led to that error. Cookies are only needed for content reserved for a signed-in account.
+
+### Changed
+- The bundled browser extension (3.2.1) has its icon, and its name and description in five languages.
+
+---
+
+## 1.6.2 (français)
+
+### Corrigé
+- **Une vidéo publique était refusée avec « Impossible de lire les cookies du navigateur »** dès qu'un navigateur avait été choisi pour les cookies : ce choix restait pour tous les liens suivants. Le lien est maintenant revérifié sans cookies, et le choix est abandonné quand cela fonctionne.
+- Le conseil d'activer les cookies de Chrome/Firefox, affiché sous chaque vidéo YouTube, TikTok et Facebook, est supprimé : il menait à cette erreur. Les cookies ne servent que pour un contenu réservé à un compte connecté.
+
+### Modifié
+- L'extension navigateur fournie (3.2.1) a son icône, et son nom et sa description en cinq langues.
+
+---
+
 ## 1.6.1
 
 ### New
