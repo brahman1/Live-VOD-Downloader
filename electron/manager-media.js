@@ -1,5 +1,6 @@
 'use strict';
 
+const { ytDlpProcess } = require('./js-runtime');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -47,7 +48,7 @@ class MediaTools {
               }
           }
 
-          const proc = spawn(ytDlpPath, args);
+          const proc = spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, args));
           let output = '';
           let errOutput = '';
           

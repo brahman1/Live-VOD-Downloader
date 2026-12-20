@@ -49,15 +49,11 @@ interface CheckFailure {
   account: AccountStatus['site'] | null;
 }
 
-// Sites the app can sign in to itself (electron/site-login.js).
-const SIGN_IN_SITES: { site: AccountStatus['site']; label: string; hosts: string[] }[] = [
-  { site: 'twitch', label: 'Twitch', hosts: ['twitch.tv'] },
-  { site: 'youtube', label: 'YouTube', hosts: ['youtube.com', 'youtu.be'] },
-];
-const signInSiteFor = (link: string) => {
+// The site of a link, among those the app can sign in to itself (electron/site-login.js).
+const signInSiteFor = (link: string, sites: AccountStatus[]) => {
   try {
     const host = new URL(link).hostname.toLowerCase();
-    return SIGN_IN_SITES.find(entry => entry.hosts.some(h => host === h || host.endsWith(`.${h}`))) || null;
+    return sites.find(entry => entry.hosts.some(h => host === h || host.endsWith(`.${h}`))) || null;
   } catch {
     return null;
   }
@@ -65,12 +61,6 @@ const signInSiteFor = (link: string) => {
 
 // Errors a browser session can solve: the error box then offers to retry with cookies.
 const COOKIE_FIXABLE = ['NEEDS_LOGIN', 'SESSION_EXPIRED', 'BOT_CHECK', 'COOKIES_UNREADABLE'];
-const RETRY_BROWSERS: { id: string; label: string }[] = [
-  { id: 'firefox', label: 'Firefox' },
-  { id: 'chrome', label: 'Chrome' },
-  { id: 'edge', label: 'Edge' },
-  { id: 'brave', label: 'Brave' },
-];
 
 const LINK = /^(https?:\/\/|magnet:\?)\S+$/i;
 type Resolution = 'max' | '1080' | '720' | '480' | '360';
@@ -113,6 +103,14 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
   const [checkError, setCheckError] = useState<CheckFailure | null>(null);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Sites the app can sign in to, and whether Firefox (the only browser whose cookies can
+  // still be read on Windows) is installed.
+  const [signInSites, setSignInSites] = useState<AccountStatus[]>([]);
+  const [firefoxInstalled, setFirefoxInstalled] = useState(false);
+  useEffect(() => {
+    window.electronAPI?.getAccounts?.().then(setSignInSites).catch(() => {});
+    window.electronAPI?.cookieSources?.().then(sources => setFirefoxInstalled(Boolean(sources?.firefox))).catch(() => {});
+  }, []);
 
 
   const handleSelectCookieFile = async () => {
@@ -127,6 +125,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
     setSigningIn(true);
     try {
       const result = await window.electronAPI.signInAccount(site);
+      setSignInSites(result.accounts);
       if (result.accounts.find(entry => entry.site === site)?.signedIn) {
         // No browser chosen any more: the app's account is used for this site.
         setCookieBrowser('none');
@@ -358,7 +357,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
   }, []);
 
   const ready = Boolean(metadata || fileProbe);
-  const signInSite = signInSiteFor(url);
+  const signInSite = signInSiteFor(url, signInSites);
   const canSignIn = Boolean(checkError && signInSite && (!checkError.account || checkError.code === 'SESSION_EXPIRED'));
   const folderShown = outputFolder || defaultFolder;
 
@@ -438,13 +437,15 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
           )}
           {COOKIE_FIXABLE.includes(checkError.code) && (
             <div>
-              <p className="text-xs font-semibold text-ink2 mb-1.5">{canSignIn ? t('PREVIEW_OR_RETRY_WITH_COOKIES') : t('PREVIEW_RETRY_WITH_COOKIES')}</p>
+              <p className="text-xs font-semibold text-ink2 mb-1.5">{firefoxInstalled
+                ? (canSignIn ? t('PREVIEW_OR_RETRY_WITH_COOKIES') : t('PREVIEW_RETRY_WITH_COOKIES'))
+                : (canSignIn ? t('PREVIEW_OR_USE') : t('PREVIEW_USE'))}</p>
               <div className="flex flex-wrap gap-1.5">
-                {RETRY_BROWSERS.map(browser => (
-                  <Button key={browser.id} size="sm" variant={cookieBrowser === browser.id ? 'primary' : 'secondary'} onClick={() => retryWithCookies(browser.id)} disabled={isChecking}>
-                    {browser.label}
+                {firefoxInstalled && (
+                  <Button size="sm" variant={cookieBrowser === 'firefox' ? 'primary' : 'secondary'} onClick={() => retryWithCookies('firefox')} disabled={isChecking}>
+                    Firefox
                   </Button>
-                ))}
+                )}
                 <Button size="sm" onClick={() => retryWithCookies('file')} disabled={isChecking}>{t('PREVIEW_COOKIES_FILE')}</Button>
               </div>
             </div>
@@ -606,10 +607,8 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
                 <div className="flex gap-2">
                   <select id="add-cookies" value={cookieBrowser} onChange={event => setCookieBrowser(event.target.value)} className="flex-1 h-8 px-2 rounded-lg bg-surface border border-line text-xs text-ink">
                     <option value="none">{t('COOKIES_NONE')}</option>
-                    <option value="firefox">Firefox</option>
-                    <option value="chrome">Chrome</option>
-                    <option value="edge">Edge</option>
-                    <option value="brave">Brave</option>
+                    {(firefoxInstalled || cookieBrowser === 'firefox') && <option value="firefox">Firefox</option>}
+                    {['chrome', 'edge', 'brave'].includes(cookieBrowser) && <option value={cookieBrowser}>{cookieBrowser}</option>}
                     <option value="file">cookies.txt</option>
                   </select>
                   {cookieBrowser === 'file' && (

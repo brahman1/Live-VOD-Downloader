@@ -1,3 +1,4 @@
+const { ytDlpProcess } = require('./js-runtime');
 const { app } = require('electron');
 const { spawn, exec, spawnSync } = require('child_process');
 const path = require('path');
@@ -761,7 +762,7 @@ class YtDlpManager {
     this.sendLog(id, `Process: ${ytDlpPath} ${this._redactArgs(args).join(' ')}`);
 
     try {
-      const proc = spawn(ytDlpPath, args);
+      const proc = spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, args));
       this.processes.set(id, proc);
       if (options.isLive) this._startLiveMonitor(id, workDir);
       

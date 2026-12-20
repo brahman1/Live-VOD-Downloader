@@ -154,8 +154,10 @@ export interface BridgeStatus {
 
 /** An account signed in from the app (electron/site-login.js). */
 export interface AccountStatus {
-  site: 'twitch' | 'youtube';
+  site: string;
   label: string;
+  /** Hosts of that site's links. */
+  hosts: string[];
   signedIn: boolean;
   /** Account name when the site exposes it (Twitch). */
   account: string | null;

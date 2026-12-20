@@ -303,7 +303,10 @@ function AccountsSettings({ t }: Pick<SettingsProps, 't'>) {
             : <Button variant="primary" onClick={() => signIn(entry.site)} disabled={busy !== null}>{t('SIGN_IN_TO').replace('{site}', entry.label)}</Button>}
         </div>
       ))}
-      <p className="px-3.5 py-2.5 text-xs text-ink2">{t('ACCOUNTS_PRIVACY')}</p>
+      <div className="px-3.5 py-2.5 text-xs text-ink2 space-y-1">
+        <p>{t('ACCOUNTS_PRIVACY')}</p>
+        <p>{t('ACCOUNTS_SECONDARY')}</p>
+      </div>
       <details className="px-3.5 py-2.5 text-xs text-ink2">
         <summary className="font-semibold hover:text-ink">{t('COOKIES_FLOW_TITLE')}</summary>
         <ol className="list-decimal pl-5 mt-2 space-y-1">

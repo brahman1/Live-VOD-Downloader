@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onTwitchReport: (callback) => subscribe('twitch-report', callback),
   reencodeTask: (id) => ipcRenderer.invoke('reencode-task', id),
   updateYtDlp: () => ipcRenderer.invoke('update-ytdlp'),
+  cookieSources: () => ipcRenderer.invoke('cookie-sources'),
   getFileChoices: () => ipcRenderer.invoke('get-file-choices'),
   selectTorrentFiles: (id, indexes) => ipcRenderer.invoke('select-torrent-files', id, indexes),
   clearHistory: () => ipcRenderer.invoke('clear-history'),

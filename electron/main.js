@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, session, clipboard, Tray, Menu, nativeImage, Notification, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { randomUUID } = require('crypto');
 const YtDlpManager = require('./yt-dlp-manager');
 const { TaskStore } = require('./task-store');
@@ -87,6 +88,22 @@ function createSignInWindow(site, ses) {
 }
 
 const siteLogin = new SiteLogin({ userDataDir: appDataPath, getSession: accountSession, createWindow: createSignInWindow });
+
+/**
+ * Browsers whose cookies yt-dlp can read here. Chrome, Edge and Brave lock and encrypt
+ * theirs (app-bound encryption) on Windows, so only Firefox, when installed, is offered.
+ */
+function cookieSources() {
+  const home = os.homedir();
+  const profiles = process.platform === 'win32'
+    ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Mozilla', 'Firefox', 'Profiles')
+    : process.platform === 'darwin'
+    ? path.join(home, 'Library', 'Application Support', 'Firefox', 'Profiles')
+    : path.join(home, '.mozilla', 'firefox');
+  let firefox = false;
+  try { firefox = fs.readdirSync(profiles).length > 0; } catch (_) { /* not installed */ }
+  return { firefox };
+}
 
 /**
  * yt-dlp uses the account signed in from the app for that site, unless the user
@@ -452,6 +469,7 @@ app.whenReady().then(async () => {
 
   updater.registerIpc(ipcMain);
   siteLogin.registerIpc(ipcMain);
+  ipcMain.handle('cookie-sources', () => cookieSources());
 
   // --- LOCAL BRIDGE FOR THE BROWSER EXTENSION ---
   const focusMainWindow = () => {

@@ -120,3 +120,33 @@ test('closing the window without signing in changes nothing', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('links of Kick, Instagram, Facebook, TikTok and X find their sign-in', () => {
+  assert.equal(siteForUrl('https://kick.com/somebody/videos/1'), 'kick');
+  assert.equal(siteForUrl('https://www.instagram.com/reel/abc/'), 'instagram');
+  assert.equal(siteForUrl('https://www.facebook.com/watch/?v=1'), 'facebook');
+  assert.equal(siteForUrl('https://fb.watch/abc/'), 'facebook');
+  assert.equal(siteForUrl('https://vm.tiktok.com/xyz/'), 'tiktok');
+  assert.equal(siteForUrl('https://x.com/someone/status/1'), 'x');
+  assert.equal(siteForUrl('https://twitter.com/someone/status/1'), 'x');
+  assert.equal(siteForUrl('https://instagram.com.evil.net/'), null);
+  assert.equal(isSignedIn('instagram', [{ domain: '.instagram.com', name: 'csrftoken', value: 'x' }]), false);
+  assert.equal(isSignedIn('instagram', [{ domain: '.instagram.com', name: 'sessionid', value: 'x' }]), true);
+  assert.equal(isSignedIn('facebook', [{ domain: '.facebook.com', name: 'c_user', value: '1' }]), true);
+  assert.equal(isSignedIn('x', [{ domain: '.x.com', name: 'guest_id', value: '1' }]), false);
+});
+
+test('each account tells the interface which links it covers', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'site-login-'));
+  try {
+    const login = new SiteLogin({ userDataDir: dir, getSession: () => null, createWindow: () => null });
+    const byId = Object.fromEntries(login.status().map(entry => [entry.site, entry]));
+    assert.deepEqual(Object.keys(byId), ['twitch', 'youtube', 'kick', 'instagram', 'facebook', 'tiktok', 'x']);
+    assert.ok(byId.youtube.hosts.includes('youtu.be'));
+    assert.ok(byId.facebook.hosts.includes('fb.watch'));
+    assert.ok(byId.x.hosts.includes('twitter.com'));
+    assert.ok(Object.values(byId).every(entry => entry.signedIn === false));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,6 @@
 'use strict';
 
+const { ytDlpProcess } = require('./js-runtime');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -107,7 +108,7 @@ class TikTokPhotoTasks {
 
   _runProcessAsync(id, bin, args, context) {
       return new Promise((resolve, reject) => {
-          const proc = spawn(bin, args);
+          const proc = spawn(bin, ...ytDlpProcess(bin, args));
           this.processes.set(id, proc);
           
           proc.stdout.on('data', (data) => {

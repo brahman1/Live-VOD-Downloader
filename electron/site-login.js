@@ -5,7 +5,8 @@ const path = require('path');
 
 /**
  * In-app sign-in for sites whose content needs an account (Twitch sub-only VODs,
- * YouTube members/age-gated videos). The user signs in on the site's own page in a
+ * YouTube members/age-gated videos, private or login-walled Instagram, Facebook, TikTok,
+ * X and Kick posts), and for YouTube's "confirm you are not a bot" check. The user signs in on the site's own page in a
  * separate window with its own session; the app never sees the password. Once signed
  * in, that session's cookies are exported to a private cookies.txt that yt-dlp uses.
  * This works whatever the user's browser is (Chromium on Windows no longer lets other
@@ -26,6 +27,43 @@ const SITES = {
     signedIn: ['LOGIN_INFO', 'SAPISID', '__Secure-3PAPISID'],
     accountCookie: null,
   },
+  // signedIn: cookies these sites only set once signed in (checked absent on their sign-in pages).
+  kick: {
+    label: 'Kick',
+    domains: ['kick.com'],
+    loginUrl: 'https://kick.com/',
+    signedIn: ['session_token'],
+    accountCookie: null,
+  },
+  instagram: {
+    label: 'Instagram',
+    domains: ['instagram.com'],
+    loginUrl: 'https://www.instagram.com/accounts/login/',
+    signedIn: ['sessionid'],
+    accountCookie: null,
+  },
+  facebook: {
+    label: 'Facebook',
+    domains: ['facebook.com'],
+    aliases: ['fb.watch', 'fb.com'],
+    loginUrl: 'https://www.facebook.com/login/',
+    signedIn: ['c_user'],
+    accountCookie: null,
+  },
+  tiktok: {
+    label: 'TikTok',
+    domains: ['tiktok.com'],
+    loginUrl: 'https://www.tiktok.com/login',
+    signedIn: ['sessionid', 'sid_tt'],
+    accountCookie: null,
+  },
+  x: {
+    label: 'X (Twitter)',
+    domains: ['x.com', 'twitter.com'],
+    loginUrl: 'https://x.com/i/flow/login',
+    signedIn: ['auth_token'],
+    accountCookie: null,
+  },
 };
 
 const domainMatches = (cookieDomain, domains) => {
@@ -38,7 +76,7 @@ function siteForUrl(url) {
   let host;
   try { host = new URL(url).hostname.toLowerCase(); } catch { return null; }
   if (host === 'youtu.be') return 'youtube';
-  return Object.keys(SITES).find(site => domainMatches(host, SITES[site].domains)) || null;
+  return Object.keys(SITES).find(site => domainMatches(host, [...SITES[site].domains, ...(SITES[site].aliases || [])])) || null;
 }
 
 function siteCookies(site, cookies) {
@@ -108,7 +146,8 @@ class SiteLogin {
       const cookies = this._readFileCookies(site);
       const signedIn = isSignedIn(site, cookies);
       const account = signedIn && def.accountCookie ? (cookies.find(c => c.name === def.accountCookie) || {}).value || null : null;
-      return { site, label: def.label, signedIn, account };
+      const hosts = [...def.domains, ...(def.aliases || []), ...(site === 'youtube' ? ['youtu.be'] : [])];
+      return { site, label: def.label, hosts, signedIn, account };
     });
   }
 
