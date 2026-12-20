@@ -18,7 +18,7 @@ const TEXT = FR ? {
   useSessionHint: 'Pour le contenu réservé aux abonnés ou aux membres.',
   hideVideo: 'Masquer pour cette vidéo',
   hideSite: 'Masquer sur ce site',
-  appClosed: 'Ouvrez Live & VOD Downloader, puis réessayez.',
+  appClosed: 'Ouvrez Aval, puis réessayez.',
   notPaired: 'Extension non associée : cliquez sur son icône et entrez le code affiché dans l’app.',
   failed: 'Échec de l’envoi : ',
   confirmInApp: 'Choisissez la qualité dans l’app.',
@@ -36,7 +36,7 @@ const TEXT = FR ? {
   useSessionHint: 'For subscriber-only or members-only content.',
   hideVideo: 'Hide for this video',
   hideSite: 'Hide on this site',
-  appClosed: 'Open Live & VOD Downloader, then try again.',
+  appClosed: 'Open Aval, then try again.',
   notPaired: 'Extension not paired: click its icon and enter the code shown in the app.',
   failed: 'Could not send: ',
   confirmInApp: 'Pick the quality in the app.',
@@ -229,7 +229,7 @@ function renderMain() {
   if (state === 'sending') ui.main.innerHTML = `<span class="spin"></span>${TEXT.sending}`;
   else if (state === 'done') ui.main.innerHTML = `${ICON_CHECK}${TEXT.added}`;
   else ui.main.innerHTML = live ? `<span class="live"></span>${TEXT.record}` : `${ICON_DOWNLOAD}${TEXT.download}`;
-  ui.main.setAttribute('aria-label', `${live ? TEXT.record : TEXT.download} — Live & VOD Downloader`);
+  ui.main.setAttribute('aria-label', `${live ? TEXT.record : TEXT.download} — Aval`);
 }
 
 function renderMenu() {

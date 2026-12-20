@@ -1,4 +1,4 @@
-// Live & VOD Downloader — browser extension background.
+// Aval — browser extension background.
 // Talks to the desktop app over a local HTTP bridge (127.0.0.1:9090-9099),
 // authenticated with a token obtained by pairing with a code shown in the app.
 
@@ -83,12 +83,12 @@ function flagError(error) {
   const message = String(error?.message || error);
   chrome.action.setBadgeBackgroundColor({ color: '#dc2626' });
   chrome.action.setBadgeText({ text: '!' });
-  chrome.action.setTitle({ title: `Live & VOD Downloader — ${message === 'NOT_PAIRED' ? 'appairage requis (cliquez ici)' : message === 'APP_NOT_RUNNING' ? 'application fermée' : message}` });
+  chrome.action.setTitle({ title: `Aval — ${message === 'NOT_PAIRED' ? 'appairage requis (cliquez ici)' : message === 'APP_NOT_RUNNING' ? 'application fermée' : message}` });
 }
 
 function clearError() {
   chrome.action.setBadgeText({ text: '' });
-  chrome.action.setTitle({ title: 'Live & VOD Downloader' });
+  chrome.action.setTitle({ title: 'Aval' });
 }
 
 async function getCookies(url) {
@@ -256,8 +256,8 @@ chrome.downloads.onCreated.addListener(async (item) => {
 
 function createMenus() {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'lvdl-link', title: 'Télécharger le lien avec Live & VOD Downloader', contexts: ['link'] });
-    chrome.contextMenus.create({ id: 'lvdl-media', title: 'Télécharger ce média avec Live & VOD Downloader', contexts: ['video', 'audio'] });
+    chrome.contextMenus.create({ id: 'lvdl-link', title: 'Télécharger le lien avec Aval', contexts: ['link'] });
+    chrome.contextMenus.create({ id: 'lvdl-media', title: 'Télécharger ce média avec Aval', contexts: ['video', 'audio'] });
     chrome.contextMenus.create({ id: 'lvdl-page', title: 'Télécharger la vidéo de cette page', contexts: ['page'] });
     chrome.contextMenus.create({ id: 'lvdl-all', title: 'Tout télécharger sur cette page…', contexts: ['page'] });
   });

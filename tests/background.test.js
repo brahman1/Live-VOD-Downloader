@@ -6,11 +6,12 @@ const { EventEmitter } = require('events');
 const { setupBackground, summarize, tooltip, HIDDEN_FLAG } = require('../electron/background');
 
 function setup({ settings = {}, records = [], packaged = true, noticeShown = false } = {}) {
-  const state = { settings: { language: 'en', closeToTray: true, launchAtStartup: false, ...settings }, records, notices: [], loginItems: [], quits: 0, trays: [] };
+  // The entry of the old app name is cleared on every start: not what these tests look at.
+  const state = { settings: { language: 'en', closeToTray: true, launchAtStartup: false, ...settings }, records, notices: [], loginItems: [], oldLoginItems: [], quits: 0, trays: [] };
   const app = Object.assign(new EventEmitter(), {
     isPackaged: packaged,
     quit() { state.quits++; this.emit('before-quit'); },
-    setLoginItemSettings: (value) => state.loginItems.push(value),
+    setLoginItemSettings: (value) => { if (value.name) state.oldLoginItems.push(value); else state.loginItems.push(value); },
   });
   const image = { resize: () => image, toPNG: () => Buffer.alloc(0), addRepresentation() {} };
   class Tray extends EventEmitter {
@@ -50,7 +51,7 @@ test('with the setting off, closing the window closes it', () => {
 
 test('Quit in the icon menu, or any real quit, is never held back', () => {
   const { tray, state, close, win, background } = setup();
-  assert.equal(tray.menu[0].label, 'Open Live & VOD Downloader');
+  assert.equal(tray.menu[0].label, 'Open Aval');
   tray.menu[tray.menu.length - 1].click();
   assert.equal(state.quits, 1);
   assert.equal(close(), false, 'the window may close once the app is quitting');
@@ -87,15 +88,15 @@ test('taskbar and tooltip follow the downloads in progress', () => {
   const file = (progress, extra = {}) => ({ status: 'downloading', progress, options: {}, ...extra });
   assert.deepEqual(summarize([file(20), file(60), { status: 'paused', progress: 90 }, { status: 'completed', progress: 100 }]), { active: 2, lives: 0, fraction: 0.4 });
   assert.equal(summarize([file(100, { options: { isLive: true } })]).fraction, null);
-  assert.equal(tooltip(summarize([]), true), 'Live & VOD Downloader');
-  assert.equal(tooltip(summarize([file(20), file(60)]), true), 'Live & VOD Downloader · 2 en cours · 40 %');
+  assert.equal(tooltip(summarize([]), true), 'Aval');
+  assert.equal(tooltip(summarize([file(20), file(60)]), true), 'Aval · 2 en cours · 40 %');
 
   const idle = setup();
   assert.deepEqual(idle.win.progress, [[-1, undefined]]);
   idle.background.stop();
   const busy = setup({ records: [file(50)] });
   assert.deepEqual(busy.win.progress, [[0.5, undefined]]);
-  assert.equal(busy.tray.tooltip, 'Live & VOD Downloader · 1 active · 50 %');
+  assert.equal(busy.tray.tooltip, 'Aval · 1 active · 50 %');
   busy.background.stop();
   const live = setup({ records: [file(100, { options: { isLive: true } })] });
   assert.deepEqual(live.win.progress, [[2, { mode: 'indeterminate' }]]);
@@ -106,6 +107,6 @@ test('the menu follows the language', () => {
   const { tray, state, background } = setup();
   state.settings.language = 'fr';
   background.onSettingsChanged();
-  assert.deepEqual(tray.menu.filter(item => item.label).map(item => item.label), ['Ouvrir Live & VOD Downloader', 'Quitter']);
+  assert.deepEqual(tray.menu.filter(item => item.label).map(item => item.label), ['Ouvrir Aval', 'Quitter']);
   background.stop();
 });

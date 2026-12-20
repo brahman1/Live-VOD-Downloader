@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### New
+- **The app is now called Aval**, with a new icon. The update replaces Live & VOD Downloader and keeps the download list, the settings and the licence. The installer is named `Aval_Setup.exe`; the browser extension (3.2.0) carries the new name too.
 - **New interface**: one list for everything (lives, videos, files, torrents, running or finished) instead of three screens. A panel on the right shows the selected download: connections, speed curve, Twitch control, checksum and every action.
 - **Link bar always in view**: paste a link, a magnet or drop a .torrent file anywhere in the window. Ctrl+V works even when the bar is not focused.
 - **Light and dark themes**, following Windows by default (Settings > General > Appearance).
@@ -23,6 +24,7 @@
 ## Non publié (français)
 
 ### Nouveau
+- **L'app s'appelle désormais Aval**, avec une nouvelle icône. La mise à jour remplace Live & VOD Downloader et conserve la liste des téléchargements, les réglages et la licence. L'installeur se nomme `Aval_Setup.exe` ; l'extension navigateur (3.2.0) porte aussi le nouveau nom.
 - **Nouvelle interface** : une seule liste pour tout (lives, vidéos, fichiers, torrents, en cours ou terminés) au lieu de trois écrans. Un volet à droite montre le téléchargement sélectionné : connexions, courbe de vitesse, contrôle Twitch, somme de contrôle et toutes les actions.
 - **Barre de lien toujours visible** : collez un lien, un magnet ou déposez un fichier .torrent n'importe où dans la fenêtre. Ctrl+V fonctionne même si la barre n'a pas le focus.
 - **Thèmes clair et sombre**, selon Windows par défaut (Paramètres > Général > Apparence).

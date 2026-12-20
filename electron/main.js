@@ -124,7 +124,7 @@ function createWindow({ hidden = false } = {}) {
     minWidth: 960,
     minHeight: 600,
     backgroundColor: nativeTheme.shouldUseDarkColors ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light,
-    title: 'Live & VOD Downloader',
+    title: 'Aval',
     icon: path.join(__dirname, '../build/icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

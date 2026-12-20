@@ -3,7 +3,9 @@
 // Keeps the app alive without its window: notification-area icon, closing the
 // window hides it, start with the computer, progress on the taskbar button.
 
-const APP_NAME = 'Live & VOD Downloader';
+const APP_NAME = 'Aval';
+/** Start-up entry written under the name the app had until 1.5.3. */
+const OLD_LOGIN_NAME = 'electron.app.Live & VOD Downloader';
 /** Passed by the login item: start in the notification area, without showing the window. */
 const HIDDEN_FLAG = '--hidden';
 const REFRESH_MS = 1000;
@@ -78,6 +80,8 @@ function setupBackground({ electron, getWindow, showWindow, getSettings, getReco
   const applyLoginItem = () => {
     // A development build would register electron.exe itself.
     if (!app.isPackaged) return;
+    // The old entry points to a program file that no longer exists after the update.
+    app.setLoginItemSettings({ openAtLogin: false, name: OLD_LOGIN_NAME });
     app.setLoginItemSettings({ openAtLogin: Boolean(getSettings().launchAtStartup), args: [HIDDEN_FLAG] });
   };
   applyLoginItem();

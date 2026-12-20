@@ -51,7 +51,7 @@ function isSignedIn(site, cookies) {
 
 /** Electron cookies -> Netscape cookies.txt, the format yt-dlp reads. */
 function toNetscape(cookies) {
-  const lines = ['# Netscape HTTP Cookie File', '# Written by Live & VOD Downloader for yt-dlp. Do not share this file.', ''];
+  const lines = ['# Netscape HTTP Cookie File', '# Written by Aval for yt-dlp. Do not share this file.', ''];
   for (const cookie of cookies) {
     const fields = [cookie.domain, cookie.path || '/', cookie.name, cookie.value];
     if (!cookie.domain || !cookie.name || fields.some(field => /[\t\r\n]/.test(String(field)))) continue;

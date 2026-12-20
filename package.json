@@ -17,7 +17,7 @@
   },
   "build": {
     "appId": "com.brahim.liveandvoddownloader",
-    "productName": "Live & VOD Downloader",
+    "productName": "Aval",
     "directories": {
       "output": "release"
     },
@@ -34,7 +34,7 @@
     ],
     "mac": {
       "icon": "build/icon.png",
-      "artifactName": "Live_and_VOD_Downloader_macOS_${arch}.${ext}",
+      "artifactName": "Aval_macOS_${arch}.${ext}",
       "target": [
         "dmg"
       ],
@@ -55,7 +55,7 @@
     },
     "win": {
       "icon": "build/icon.png",
-      "artifactName": "Live_and_VOD_Downloader_Setup.${ext}",
+      "artifactName": "Aval_Setup.${ext}",
       "target": "nsis",
       "extraResources": [
         {
@@ -80,7 +80,7 @@
     },
     "linux": {
       "icon": "build/icon.png",
-      "artifactName": "Live_and_VOD_Downloader_Linux.${ext}",
+      "artifactName": "Aval_Linux.${ext}",
       "target": [
         "zip"
       ],
@@ -96,7 +96,7 @@
       ]
     },
     "nsis": {
-      "artifactName": "Live_and_VOD_Downloader_Setup.${ext}",
+      "artifactName": "Aval_Setup.${ext}",
       "oneClick": false,
       "perMachine": true,
       "allowToChangeInstallationDirectory": true,
@@ -113,7 +113,7 @@
   "keywords": [],
   "author": "Brahim <brahim-arab@outlook.fr>",
   "license": "ISC",
-  "description": "Live & VOD Downloader",
+  "description": "Aval: download manager for lives, videos, files and torrents",
   "dependencies": {
     "clsx": "^2.1.1",
     "electron-store": "^8.2.0",
