@@ -116,8 +116,6 @@
   "description": "Aval: download manager for lives, videos, files and torrents",
   "dependencies": {
     "clsx": "^2.1.1",
-    "electron-store": "^8.2.0",
-    "electron-updater": "^6.8.9",
     "ffmpeg-static": "^5.3.0",
     "ffprobe-static": "^3.1.0",
     "lucide-react": "^1.7.0",
@@ -133,7 +131,7 @@
     "autoprefixer": "^10.4.27",
     "concurrently": "^9.2.1",
     "cross-env": "^10.1.0",
-    "electron": "^31.2.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.8.1",
     "postcss": "^8.5.8",
     "tailwindcss": "^4.2.2",
