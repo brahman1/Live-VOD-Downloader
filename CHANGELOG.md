@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.6.1
+
+### New
+- **14-day Pro trial**: everything is unlocked for the first 14 days, with no key and no account.
+- **Free version without a download count**: the limit of 10 downloads is gone, and free live recordings are no longer cut after 30 minutes. After the trial the free version keeps working with these limits: up to 1080p, 2 downloads at a time, 1 live recording at a time, 1 channel recorded automatically. MP3 extraction and video without sound are now free.
+- **Aval Pro**: original quality with a new "Max" choice (4K and beyond), 10 downloads at a time, unlimited lives and channels, Twitch-ready mode, batch add, site grabber and scheduled hours. One paid version only; Elite keys keep working.
+- **A licence is tied to your PCs**: a key works on the number of PCs it was sold for, and "Remove the licence from this PC" (click the version, bottom left) frees a place to move it to another computer.
+- **The browser extension comes with the app**: Settings > Browser extension shows how to add it to Chrome, Edge or Brave in a minute. It updates with the app.
+
+### Security
+- A text that is not a link is refused before it reaches the download engines.
+- The window only runs the app's own code, loads nothing from the network but thumbnails, and cannot be led to another page.
+- The update installer is checked again right before it is run.
+- Electron 45 (the previous version no longer received security fixes); two unused components removed.
+
+---
+
+## 1.6.1 (français)
+
+### Nouveau
+- **Essai Pro de 14 jours** : tout est débloqué pendant les 14 premiers jours, sans clé ni compte.
+- **Version gratuite sans compteur** : la limite de 10 téléchargements disparaît, et les lives gratuits ne sont plus coupés au bout de 30 minutes. Après l'essai, la version gratuite continue de fonctionner avec ces limites : jusqu'en 1080p, 2 téléchargements à la fois, 1 live enregistré à la fois, 1 chaîne enregistrée automatiquement. L'extraction MP3 et la vidéo sans son deviennent gratuites.
+- **Aval Pro** : qualité d'origine avec un nouveau choix « Max » (4K et plus), 10 téléchargements à la fois, lives et chaînes sans limite, mode Prêt pour Twitch, ajout en lot, aspirateur de site et plage horaire. Une seule version payante ; les clés Elite continuent de fonctionner.
+- **Une licence est liée à vos PC** : une clé fonctionne sur le nombre de PC pour lequel elle a été vendue, et « Retirer la licence de ce PC » (clic sur la version, en bas à gauche) libère une place pour la déplacer sur un autre ordinateur.
+- **L'extension navigateur est fournie avec l'app** : Paramètres > Extension navigateur montre comment l'ajouter à Chrome, Edge ou Brave en une minute. Elle se met à jour avec l'app.
+
+### Sécurité
+- Un texte qui n'est pas un lien est refusé avant d'atteindre les moteurs de téléchargement.
+- La fenêtre n'exécute que le code de l'app, ne charge rien du réseau à part les miniatures, et ne peut pas être conduite vers une autre page.
+- L'installeur de mise à jour est revérifié juste avant son lancement.
+- Electron 45 (la version précédente ne recevait plus de correctifs de sécurité) ; deux composants inutilisés retirés.
+
+---
+
 ## 1.6.0
 
 ### New
