@@ -1,0 +1,8 @@
+{
+  "name": {
+    "message": "Aval: send downloads to the app"
+  },
+  "description": {
+    "message": "Sends videos, lives and files to the Aval desktop app: download capture, right-click menu, download everything on a page."
+  }
+}

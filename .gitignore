@@ -22,3 +22,6 @@ twitch_following.html
 
 # Built browser extension
 dist-extension/
+
+# Store packages are built from dist-extension
+store/*.zip

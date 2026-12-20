@@ -9,6 +9,8 @@ const path = require('path');
 const SRC = path.join(__dirname, '..', 'browser-extension');
 const OUT = path.join(__dirname, '..', 'dist-extension');
 const FILES = ['background.js', 'content.js', 'popup.html', 'popup.js'];
+// Icons and the name and description in each language (required by the stores).
+const FOLDERS = ['icons', '_locales'];
 const FIREFOX_ID = 'live-vod-downloader@livevault.app';
 
 function firefoxManifest(manifest) {
@@ -28,6 +30,7 @@ function build() {
     const dir = path.join(OUT, name);
     fs.mkdirSync(dir, { recursive: true });
     for (const file of FILES) fs.copyFileSync(path.join(SRC, file), path.join(dir, file));
+    for (const folder of FOLDERS) fs.cpSync(path.join(SRC, folder), path.join(dir, folder), { recursive: true });
     fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(targetManifest, null, 2) + '\n');
     console.log(`[extension] ${name} -> ${path.relative(process.cwd(), dir)}`);
   }
