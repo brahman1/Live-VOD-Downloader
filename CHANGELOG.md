@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.7.4
+
+### Security
+- Closed several ways to use Aval Pro features without a licence. The free version's limits now hold everywhere: Twitch-ready mode, one live at a time, 1080p, and adding many links at once.
+- Aval now refuses to start if its files have been modified, and no longer opens developer tools.
+- Your licence is checked again every 12 hours while Aval runs. After this update, Aval needs one connection to the internet to keep Pro working offline.
+
+### Changed
+- In the free version, a live sent as a video is now recorded as your live.
+
+---
+
+## 1.7.4 (français)
+
+### Sécurité
+- Plusieurs façons d'utiliser les fonctions d'Aval Pro sans licence sont fermées. Les limites de la version gratuite s'appliquent maintenant partout : mode Prêt pour Twitch, un live à la fois, 1080p et l'ajout de nombreux liens d'un coup.
+- Aval refuse de démarrer si ses fichiers ont été modifiés, et n'ouvre plus les outils de développement.
+- Votre licence est revérifiée toutes les 12 heures pendant qu'Aval tourne. Après cette mise à jour, Aval a besoin d'une connexion à Internet une fois pour garder Pro hors ligne.
+
+### Modifié
+- Dans la version gratuite, un live envoyé comme vidéo est désormais enregistré comme votre live.
+
+---
+
 ## 1.7.3
 
 ### Fixed
