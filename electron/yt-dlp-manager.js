@@ -752,10 +752,12 @@ class YtDlpManager {
 
         args.push('--merge-output-format', 'mp4', '--remux-video', 'mp4');
         
+        // best${fit} before plain best: a site that only serves video and sound together (a plain
+        // HLS playlist...) has no "bestvideo", and the chosen resolution must still apply there.
         if (options.format === 'video_only') {
-           args.push('-f', `bestvideo[ext=mp4]${fit}/bestvideo${fit}/best`);
+           args.push('-f', `bestvideo[ext=mp4]${fit}/bestvideo${fit}/best${fit}/best`);
         } else {
-           args.push('-f', `bestvideo[ext=mp4]${fit}+bestaudio[ext=m4a]/bestvideo${fit}+bestaudio/best`);
+           args.push('-f', `bestvideo[ext=mp4]${fit}+bestaudio[ext=m4a]/bestvideo${fit}+bestaudio/best${fit}/best`);
         }
       } else {
         // default optimized
