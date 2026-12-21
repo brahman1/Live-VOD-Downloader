@@ -52,3 +52,28 @@ test('the free plan refuses a second live and the Twitch-ready mode, whatever sc
   assert.equal(refusal(FREE, 'b', { outputProfile: 'twitch' }), 'PLAN_PRO_ONLY');
   assert.equal(refusal(PRO, 'b', { isLive: true, outputProfile: 'twitch' }, { a: live }), null);
 });
+
+test('a waiting, paused or restored task is checked again when it really starts', () => {
+  const { FREE } = require('../electron/plan');
+  const { DownloadQueue } = require('../electron/download-queue');
+  const finished = [];
+  const started = [];
+  const manager = Object.assign(Object.create(Manager.prototype), {
+    language: 'en', held: false, queue: new DownloadQueue(2), processes: new Map(), destinations: new Map(), gidToTask: new Map(),
+    tasks: new Map([
+      ['rec', { id: 'rec', state: 'running', options: { isLive: true } }],
+      ['twitch', { id: 'twitch', state: 'queued', options: { outputProfile: 'twitch' } }],
+      ['live', { id: 'live', state: 'queued', options: { isLive: true } }],
+      ['video', { id: 'video', state: 'queued', options: {} }],
+    ]),
+    planLimits: () => FREE,
+    sendLog() {}, sendToWindow() {}, _emitQueueOrder() {}, _checkIdle() {},
+    _executeYtDlp: (id) => started.push(id),
+    onFinished: (id, status, error) => finished.push([id, error]),
+  });
+  manager.queue.setMaxConcurrent(5);
+  for (const id of ['twitch', 'live', 'video']) manager.queue.enqueue(id);
+  manager._processQueue();
+  assert.deepEqual(started, ['video']);
+  assert.deepEqual(finished, [['twitch', 'PLAN_PRO_ONLY'], ['live', 'PLAN_LIVE_LIMIT']]);
+});

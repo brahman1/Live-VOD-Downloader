@@ -491,6 +491,11 @@ export default function App() {
     return Boolean(result?.success);
   };
   const confirmBrowserLinks = async (data: BrowserLinks, selected: BrowserLinks['links']) => {
+    // Several links of a page at once is batch add, part of Pro (a caught download stays free).
+    if (licenseStatus === 'FREE' && data.source !== 'download' && selected.length > 1) {
+      setShowLicenseModal(true);
+      return;
+    }
     const { skipped } = await queueLinks(
       selected.map(link => ({ url: link.url, fileName: link.fileName || undefined, knownFile: data.source === 'download' })),
       {

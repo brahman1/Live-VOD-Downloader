@@ -1,6 +1,9 @@
 const { ytDlpProcess } = require('./js-runtime');
 const { trackRun } = require('./yt-dlp-runs');
 const { ownGroup, signalTree } = require('./process-tree');
+
+/** Printed by yt-dlp just before it downloads, on the free plan: tells a live from a video. */
+const LIVE_MARK = 'AVAL_LIVE=';
 const { app } = require('electron');
 const { spawn, exec, spawnSync } = require('child_process');
 const path = require('path');
@@ -472,12 +475,38 @@ class YtDlpManager {
     });
   }
 
+  /**
+   * Reads (and removes) the live marker yt-dlp prints before downloading. A live sent as a video
+   * on the free plan stops there: it starts again as a live, or is refused if one already records.
+   */
+  _readLiveMark(id, text) {
+    if (!text.includes(LIVE_MARK)) return text;
+    const task = this.tasks.get(id);
+    if (task && !task.liveFound && text.includes(`${LIVE_MARK}True`)) {
+      task.liveFound = this._planRefusal(id, { ...task.options, isLive: true }, { activeOnly: true }) || true;
+      const proc = this.processes.get(id);
+      if (proc) {
+        if (os.platform() === 'win32') exec(`taskkill /pid ${proc.pid} /T /F`, () => {});
+        else signalTree(proc, 'SIGINT');
+      }
+    }
+    return text.split(/\r?\n/).filter(line => !line.startsWith(LIVE_MARK)).join('\n');
+  }
+
   _processQueue() {
     let id;
     while (!this.held && (id = this.queue.startNext()) !== null) {
       const task = this.tasks.get(id);
       if (!task || task.state !== 'queued') {
         this.queue.release(id);
+        continue;
+      }
+      // Checked again when the task really starts: a paused, restored or waiting task may come
+      // from a time the plan allowed more (the trial, a licence since removed).
+      const refusal = this._planRefusal(id, task.options, { activeOnly: true });
+      if (refusal) {
+        this.sendLog(id, this.language === 'fr' ? 'Non lancé : réservé à Aval Pro.' : 'Not started: part of Aval Pro.');
+        this._finishTask(id, 'failed', refusal);
         continue;
       }
       task.state = 'running';
@@ -514,12 +543,16 @@ class YtDlpManager {
     this._processQueue();
   }
 
-  /** The plan's refusal for a new download, or null. Checked here so no screen can go around it. */
-  _planRefusal(id, options) {
+  /**
+   * The plan's refusal for a download, or null. Checked here so no screen can go around it.
+   * `activeOnly`: only lives being recorded count, not paused or waiting ones (when a task starts).
+   */
+  _planRefusal(id, options, { activeOnly = false } = {}) {
     const limits = this.planLimits();
     if (!limits.proFeatures && twitchReady.isTwitchReady(options)) return 'PLAN_PRO_ONLY';
     if (limits.maxLives && options.isLive) {
-      const lives = [...this.tasks].filter(([other, task]) => other !== id && task.options?.isLive).length;
+      const counts = (task) => !activeOnly || task.state === 'running' || task.state === 'retrying';
+      const lives = [...this.tasks].filter(([other, task]) => other !== id && task.options?.isLive && counts(task)).length;
       if (lives >= limits.maxLives) return 'PLAN_LIVE_LIMIT';
     }
     return null;
@@ -574,7 +607,8 @@ class YtDlpManager {
     const baseFolder = options.baseFolder || options.outputFolder || app.getPath('downloads');
     options = {
       ...options,
-      outputProfile: options.outputProfile || settings.outputProfile,
+      // The default profile set in Settings (Twitch-ready is Pro) only applies when the plan allows it.
+      outputProfile: options.outputProfile || (this.planLimits().proFeatures ? settings.outputProfile : 'best'),
       namesVersion: NAMES_VERSION,
       category,
       baseFolder,
@@ -732,6 +766,12 @@ class YtDlpManager {
     // The free plan stops at 1080p; 0 means the plan sets no limit.
     const planHeight = this.planLimits().maxHeight;
     const capped = (height) => (planHeight ? Math.min(height, planHeight) : height);
+    // Last choice when nothing matches: any format, but never above the plan (an unknown height passes).
+    const lastResort = planHeight ? `/best[height<=?${planHeight}]` : '/best';
+
+    // The free plan records one live at a time. A live sent as a video (Type set to "Video", a
+    // stream link from the extension) is told apart by yt-dlp just before it downloads.
+    if (this.planLimits().maxLives && !options.isLive) args.push('--print', `before_dl:${LIVE_MARK}%(is_live)s`);
 
     if (twitchMode) {
       // A missing fragment must stop the download, not leave a hole in the video.
@@ -739,13 +779,16 @@ class YtDlpManager {
     }
     if (twitchMode && !useRawStream) {
       args.push(...twitchReady.formatArguments({ maxHeight: this._twitchMaxHeight(), reencode: options.reencode === true }));
+    } else if (useRawStream && planHeight) {
+      // A stream link from the extension: yt-dlp would take its best variant, whatever its size.
+      args.push('-f', `bv*[height<=?${planHeight}]+ba/b[height<=?${planHeight}]`);
     } else if (!useRawStream) {
       if (options.format === 'audio') {
         args.push('-x', '--audio-format', 'mp3');
       } else if (options.format === 'eco') {
-        args.push('-f', 'bestvideo[height<=480]+bestaudio/best[height<=480]/best');
+        args.push('-f', `bestvideo[height<=480]+bestaudio/best[height<=480]${lastResort}`);
       } else if (options.format === 'master') {
-        args.push('-f', planHeight ? `bestvideo[height<=${planHeight}]+bestaudio/best[height<=${planHeight}]/best` : 'bestvideo+bestaudio/best');
+        args.push('-f', planHeight ? `bestvideo[height<=${planHeight}]+bestaudio/best[height<=${planHeight}]${lastResort}` : 'bestvideo+bestaudio/best');
       } else if (options.format === 'video_all' || options.format === 'video_only') {
         // 'max' is the original picture: no limit but the plan's.
         const res = options.resolution === 'max' ? planHeight : capped(parseInt(options.resolution, 10) || 1080);
@@ -756,14 +799,14 @@ class YtDlpManager {
         // best${fit} before plain best: a site that only serves video and sound together (a plain
         // HLS playlist...) has no "bestvideo", and the chosen resolution must still apply there.
         if (options.format === 'video_only') {
-           args.push('-f', `bestvideo[ext=mp4]${fit}/bestvideo${fit}/best${fit}/best`);
+           args.push('-f', `bestvideo[ext=mp4]${fit}/bestvideo${fit}/best${fit}${lastResort}`);
         } else {
-           args.push('-f', `bestvideo[ext=mp4]${fit}+bestaudio[ext=m4a]/bestvideo${fit}+bestaudio/best${fit}/best`);
+           args.push('-f', `bestvideo[ext=mp4]${fit}+bestaudio[ext=m4a]/bestvideo${fit}+bestaudio/best${fit}${lastResort}`);
         }
       } else {
         // default optimized
         const maxRes = capped(1080);
-        args.push('-f', `bestvideo[height<=${maxRes}]+bestaudio/best[height<=${maxRes}]/best`);
+        args.push('-f', `bestvideo[height<=${maxRes}]+bestaudio/best[height<=${maxRes}]${lastResort}`);
       }
     }
 
@@ -788,7 +831,8 @@ class YtDlpManager {
       });
 
       proc.stdout.on('data', (data) => {
-        const output = twitchMode ? this._readTwitchInfo(id, data.toString(), workDir) : data.toString();
+        const text = this._readLiveMark(id, data.toString());
+        const output = twitchMode ? this._readTwitchInfo(id, text, workDir) : text;
         if (!output.trim()) return;
 
         const movedPath = output.trim();
@@ -954,6 +998,21 @@ class YtDlpManager {
         if (task && task.isCancelled) {
              this._finishTask(id, 'cancelled');
              return;
+        }
+
+        // Sent as a video but it is a live: recorded as a live if the plan allows one more.
+        if (task.liveFound) {
+          const refusal = task.liveFound === true ? null : task.liveFound;
+          task.liveFound = null;
+          if (refusal) {
+            this._finishTask(id, 'failed', refusal);
+            return;
+          }
+          task.options = { ...task.options, isLive: true };
+          if (this.taskStore) this.taskStore.update(id, { options: task.options });
+          this.sendLog(id, this.language === 'fr' ? 'C\'est un live : enregistrement en direct.' : 'This is a live: recording it live.');
+          this._executeYtDlp(id, task.url, task.options);
+          return;
         }
 
         if (code !== 0) {
