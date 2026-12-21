@@ -6,6 +6,7 @@
 - **Aval for Linux** (64-bit): an AppImage that runs on every distribution and updates itself, and a .deb for Ubuntu, Debian and Mint. Everything is included (ffmpeg, aria2, yt-dlp): nothing else to install. Aval can start with your session, stays in the notification area, and the browser extension links to it by itself, as on Windows and Mac.
 
 ### Fixed
+- **Aval could fill your disk.** yt-dlp unpacks itself into a temporary folder each time it starts (tens of MB), and leaves it behind when it is stopped early: when you pause or stop a download, or when a channel check takes too long. With many watched channels, these folders piled up by the thousands. Aval now checks at most four channels at a time, and removes the folders yt-dlp left behind when it starts and every hour, without touching those of downloads still running. Already affected? Simply update: the space is freed in the minutes after the first start.
 - On some sites that serve video and sound together, the resolution you chose was ignored and Aval downloaded the best one (1080p instead of 360p, for example). Your choice now applies everywhere.
 - The extension installed from the Chrome Web Store links to the app by itself too, like the copy installed by hand.
 - The app's links lead to the new website address, avaldownloader.com.
@@ -18,6 +19,7 @@
 - **Aval pour Linux** (64 bits) : une AppImage qui fonctionne sur toutes les distributions et se met à jour seule, et un .deb pour Ubuntu, Debian et Mint. Tout est inclus (ffmpeg, aria2, yt-dlp) : rien d'autre à installer. Aval peut se lancer avec votre session, reste dans la zone de notification, et l'extension du navigateur s'y relie toute seule, comme sous Windows et Mac.
 
 ### Corrigé
+- **Aval pouvait remplir votre disque.** yt-dlp se décompresse dans un dossier temporaire à chaque lancement (quelques dizaines de Mo), et le laisse derrière lui quand il est arrêté avant la fin : pause ou arrêt d'un téléchargement, ou vérification de chaîne trop longue. Avec beaucoup de chaînes surveillées, ces dossiers s'accumulaient par milliers. Aval vérifie maintenant au plus quatre chaînes à la fois, et supprime les dossiers laissés par yt-dlp au démarrage puis toutes les heures, sans toucher à ceux des téléchargements en cours. Déjà touché ? Il suffit de mettre à jour : la place se libère dans les minutes qui suivent le premier lancement.
 - Sur certains sites qui fournissent l'image et le son ensemble, la résolution choisie était ignorée et Aval téléchargeait la meilleure (du 1080p au lieu de 360p, par exemple). Votre choix s'applique maintenant partout.
 - L'extension installée depuis le Chrome Web Store se relie elle aussi toute seule à l'app, comme la copie installée à la main.
 - Les liens de l'app mènent à la nouvelle adresse du site, avaldownloader.com.
