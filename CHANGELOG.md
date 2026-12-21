@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.7.0
+
+### New
+- **The browser extension links to the app by itself**: no pairing code to type any more. The app declares itself to Chrome, Edge, Brave and Firefox (for your Windows account only, no administrator rights), and the extension finds it.
+- **Your browser's sign-in, with your OK**: when a link needs an account, Aval asks the extension for your sign-in on that site. A small window in the browser asks you first: this time, always for this site, or refuse. Only that site's cookies are given to the app, which deletes them when it closes. No cookies.txt, no signing in again in the app.
+- The extension window lists the sites whose sign-in you share, with a button to remove each one.
+
+### Fixed
+- "Up to date" stayed on screen and the "Check for updates" button stayed disabled until the app restarted. The message now goes away after a few seconds.
+
+### Security
+- The app and the extension's relay prove to each other that they share a secret, without ever sending it, and only Aval's own extensions are accepted.
+
+Extension 3.4.0: update it in your browser (reload it from the folder shown in the app, or from the store once published). It asks for one new permission, to talk to the Aval app.
+
+---
+
+## 1.7.0 (français)
+
+### Nouveau
+- **L'extension du navigateur se relie toute seule à l'app** : plus de code d'association à saisir. L'app se déclare à Chrome, Edge, Brave et Firefox (pour votre compte Windows uniquement, sans droits administrateur), et l'extension la trouve.
+- **La connexion de votre navigateur, avec votre accord** : quand un lien demande un compte, Aval demande à l'extension votre connexion à ce site. Une petite fenêtre dans le navigateur vous demande d'abord : cette fois, toujours pour ce site, ou refuser. Seuls les cookies de ce site sont donnés à l'app, qui les supprime à sa fermeture. Plus de cookies.txt, plus besoin de se reconnecter dans l'app.
+- La fenêtre de l'extension liste les sites dont vous partagez la connexion, avec un bouton pour retirer chacun.
+
+### Corrigé
+- « À jour » restait affiché et le bouton « Vérifier les mises à jour » restait désactivé jusqu'au redémarrage de l'app. Le message disparaît maintenant au bout de quelques secondes.
+
+### Sécurité
+- L'app et le relais de l'extension se prouvent mutuellement qu'ils partagent un secret, sans jamais l'envoyer, et seules les extensions d'Aval sont acceptées.
+
+Extension 3.4.0 : mettez-la à jour dans votre navigateur (rechargez-la depuis le dossier indiqué dans l'app, ou depuis la boutique une fois publiée). Elle demande une nouvelle autorisation, pour parler à l'app Aval.
+
+---
+
 ## 1.6.5
 
 ### New
