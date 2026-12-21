@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.7.1
+
+### New
+- **Aval for Linux** (64-bit): an AppImage that runs on every distribution and updates itself, and a .deb for Ubuntu, Debian and Mint. Everything is included (ffmpeg, aria2, yt-dlp): nothing else to install. Aval can start with your session, stays in the notification area, and the browser extension links to it by itself, as on Windows and Mac.
+
+### Fixed
+- On some sites that serve video and sound together, the resolution you chose was ignored and Aval downloaded the best one (1080p instead of 360p, for example). Your choice now applies everywhere.
+- The extension installed from the Chrome Web Store links to the app by itself too, like the copy installed by hand.
+- The app's links lead to the new website address, avaldownloader.com.
+
+---
+
+## 1.7.1 (français)
+
+### Nouveau
+- **Aval pour Linux** (64 bits) : une AppImage qui fonctionne sur toutes les distributions et se met à jour seule, et un .deb pour Ubuntu, Debian et Mint. Tout est inclus (ffmpeg, aria2, yt-dlp) : rien d'autre à installer. Aval peut se lancer avec votre session, reste dans la zone de notification, et l'extension du navigateur s'y relie toute seule, comme sous Windows et Mac.
+
+### Corrigé
+- Sur certains sites qui fournissent l'image et le son ensemble, la résolution choisie était ignorée et Aval téléchargeait la meilleure (du 1080p au lieu de 360p, par exemple). Votre choix s'applique maintenant partout.
+- L'extension installée depuis le Chrome Web Store se relie elle aussi toute seule à l'app, comme la copie installée à la main.
+- Les liens de l'app mènent à la nouvelle adresse du site, avaldownloader.com.
+
+---
+
 ## 1.7.0
 
 ### New
