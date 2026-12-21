@@ -1,6 +1,7 @@
 'use strict';
 
 const { ytDlpProcess } = require('./js-runtime');
+const { ownGroup, signalTree } = require('./process-tree');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -89,7 +90,7 @@ class TwitchTasks {
   _killTree(proc) {
     if (!proc?.pid) return;
     if (os.platform() === 'win32') execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
-    else proc.kill('SIGINT');
+    else signalTree(proc, 'SIGINT');
   }
 
   /** Errors that mean something else in this mode. Returns true when the line is dealt with. */
@@ -161,7 +162,7 @@ class TwitchTasks {
         if (this.processes.get(task.id) === proc) this.processes.delete(task.id);
         resolve({ code, errors });
       };
-      const proc = spawn(bin, ...ytDlpProcess(bin, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }));
+      const proc = spawn(bin, ...ytDlpProcess(bin, args, ownGroup({ windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })));
       this.processes.set(task.id, proc);
       proc.stdout.on('data', onOutput);
       proc.stderr.on('data', (data) => { errors = (errors + data).slice(-4000); });

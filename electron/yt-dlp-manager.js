@@ -1,4 +1,5 @@
 const { ytDlpProcess } = require('./js-runtime');
+const { ownGroup, signalTree } = require('./process-tree');
 const { app } = require('electron');
 const { spawn, exec, spawnSync } = require('child_process');
 const path = require('path');
@@ -762,7 +763,8 @@ class YtDlpManager {
     this.sendLog(id, `Process: ${ytDlpPath} ${this._redactArgs(args).join(' ')}`);
 
     try {
-      const proc = spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, args));
+      // Its own process group on macOS/Linux: stopping it also stops the ffmpeg it runs.
+      const proc = spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, args, ownGroup()));
       this.processes.set(id, proc);
       if (options.isLive) this._startLiveMonitor(id, workDir);
       
@@ -1017,7 +1019,7 @@ class YtDlpManager {
     if (os.platform() === 'win32') {
        exec(`taskkill /pid ${proc.pid} /T /F`);
     } else {
-       proc.kill('SIGINT');
+       signalTree(proc, 'SIGINT');
     }
   }
 
@@ -1033,7 +1035,7 @@ class YtDlpManager {
     task.state = 'finalizing';
     this.sendLog(id, 'Arrêt demandé : le live sera finalisé en MP4.');
     if (os.platform() === 'win32') exec(`taskkill /pid ${proc.pid} /T /F`);
-    else proc.kill('SIGINT');
+    else signalTree(proc, 'SIGINT');
   }
 
   shutdown() {
@@ -1047,7 +1049,7 @@ class YtDlpManager {
       if (os.platform() === 'win32' && proc?.pid) {
         try { spawnSync('taskkill.exe', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }); } catch (_) {}
       } else {
-        try { proc?.kill('SIGTERM'); } catch (_) {}
+        signalTree(proc, 'SIGTERM');
       }
     }
     this.processes.clear();
@@ -1098,7 +1100,7 @@ class YtDlpManager {
         this.sendLog(id, 'Téléchargement suspendu. Le fichier partiel est conservé.');
       });
     } else {
-      try { proc.kill('SIGINT'); } catch(e) {}
+      signalTree(proc, 'SIGINT');
     }
   }
 
