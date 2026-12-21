@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.7.2
+
+### New
+- **Aval Pro is now on sale.** "Buy Aval Pro" opens the Aval Pro page, with two choices: 1 year (19 €) or lifetime (39 €), for 2 PCs. Your licence key arrives right after purchase, by email and on the confirmation page: paste it in Aval, under "Enter your licence".
+
+### Fixed
+- "Buy Aval Pro" led to a test payment page.
+
+### Security
+- Only keys bought for Aval Pro unlock Pro. A refunded purchase stops unlocking it, and a 1-year licence ends one year after purchase, even offline.
+
+---
+
+## 1.7.2 (français)
+
+### Nouveau
+- **Aval Pro est en vente.** « Acheter Aval Pro » ouvre la page d'Aval Pro, avec deux choix : 1 an (19 €) ou à vie (39 €), pour 2 PC. La clé de licence arrive juste après l'achat, par e-mail et sur la page de confirmation : collez-la dans Aval, sous « Saisir votre licence ».
+
+### Corrigé
+- « Acheter Aval Pro » menait à une page de paiement de test.
+
+### Sécurité
+- Seules les clés achetées pour Aval Pro débloquent Pro. Un achat remboursé ne débloque plus rien, et une licence d'un an s'arrête un an après l'achat, même hors ligne.
+
+---
+
 ## 1.7.1
 
 ### New
