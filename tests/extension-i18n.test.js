@@ -18,7 +18,7 @@ test('the extension speaks the app language, else the browser one', () => {
 test('every text the extension asks for exists', () => {
   const dir = path.join(__dirname, '../browser-extension');
   const used = new Set();
-  for (const file of ['content.js', 'background.js', 'popup.js']) {
+  for (const file of ['content.js', 'background.js', 'popup.js', 'consent.js']) {
     for (const match of fs.readFileSync(path.join(dir, file), 'utf8').matchAll(/\b(?:TEXT|T)\.(\w+)/g)) used.add(match[1]);
   }
   for (const match of fs.readFileSync(path.join(dir, 'popup.html'), 'utf8').matchAll(/data-t="(\w+)"/g)) used.add(match[1]);

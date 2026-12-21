@@ -21,6 +21,9 @@
     .row { display: flex; gap: 6px; }
     .hint { color: #9aa1ad; font-size: 12px; margin: 0; }
     .error { color: #f87171; font-size: 12px; margin: 0; min-height: 1em; }
+    .sites { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+    .sites li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 6px; background: #1a1d24; }
+    .sites button { padding: 3px 8px; font-size: 12px; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -46,6 +49,11 @@
       <p class="hint" data-t="cookiesHint"></p>
     </section>
 
+    <section id="sessions" hidden>
+      <strong data-t="sessionsTitle"></strong>
+      <p class="hint" data-t="sessionsHint"></p>
+      <ul id="sessionSites" class="sites"></ul>
+    </section>
     <p id="error" class="error"></p>
     <button id="unpairBtn" class="secondary" hidden data-t="unpair"></button>
   </main>

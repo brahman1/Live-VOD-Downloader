@@ -52,7 +52,7 @@
           ]
         },
         {
-          "from": "dist-extension/chrome",
+          "from": "dist-extension/app",
           "to": "extension"
         }
       ]
@@ -71,7 +71,7 @@
           ]
         },
         {
-          "from": "dist-extension/chrome",
+          "from": "dist-extension/app",
           "to": "extension"
         }
       ],
@@ -102,7 +102,7 @@
           ]
         },
         {
-          "from": "dist-extension/chrome",
+          "from": "dist-extension/app",
           "to": "extension"
         }
       ]

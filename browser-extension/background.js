@@ -1,6 +1,7 @@
 // Aval — browser extension background.
-// Talks to the desktop app over a local HTTP bridge (127.0.0.1:9090-9099),
-// authenticated with a token obtained by pairing with a code shown in the app.
+// Talks to the desktop app over a local HTTP bridge (127.0.0.1:9090-9099), authenticated
+// with a token. The token comes by itself through the native channel the app declares to
+// the browser (no code to type); a pairing code shown in the app remains the fallback.
 
 // Chrome loads i18n.js here; Firefox lists it before this script in the manifest.
 if (typeof avalTexts === 'undefined') importScripts('i18n.js');
@@ -71,10 +72,16 @@ async function findApp() {
   return found;
 }
 
-async function appPost(path, body) {
+async function appPost(path, body, retried = false) {
   const app = await findApp();
   if (!app) throw new Error('APP_NOT_RUNNING');
   const { token } = await getStored();
+  // Token refused while the native channel is up: ask it for the current one, then try again.
+  if (!retried && nativePort && !app.paired) {
+    nativePort.postMessage({ type: 'hello_again' });
+    await new Promise(resolve => setTimeout(resolve, 600));
+    return appPost(path, body, true);
+  }
   const response = await fetch(`http://127.0.0.1:${app.port}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -331,6 +338,128 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 // ---------------------------------------------------------------------------
+// Native channel with the app: pairing without a code, and the browser's sessions
+// ---------------------------------------------------------------------------
+
+const NATIVE_HOST = 'com.aval.bridge';
+let nativePort = null;
+let nativeApp = false;
+let nativeRetry = null;
+
+function connectNative() {
+  if (nativePort || !chrome.runtime.connectNative) return;
+  let port;
+  try {
+    port = chrome.runtime.connectNative(NATIVE_HOST);
+  } catch {
+    scheduleNative();
+    return;
+  }
+  nativePort = port;
+  port.onMessage.addListener(onNativeMessage);
+  port.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError; // host not installed (no app, or an old one): the code stays
+    nativePort = null;
+    nativeApp = false;
+    scheduleNative();
+  });
+}
+
+function scheduleNative(ms = 60_000) {
+  if (!nativeRetry) nativeRetry = setTimeout(() => { nativeRetry = null; connectNative(); }, ms);
+}
+
+async function onNativeMessage(message) {
+  if (!message || typeof message !== 'object') return;
+  if (message.type === 'paired' && typeof message.token === 'string' && /^[0-9a-f]{64}$/.test(message.token)) {
+    nativeApp = true;
+    const update = { token: message.token };
+    if (Number.isInteger(message.port)) update.port = message.port;
+    if (message.language === 'fr' || message.language === 'en') update.appLanguage = message.language;
+    await chrome.storage.local.set(update);
+    clearError();
+  }
+  if (message.type === 'app') nativeApp = message.running === true;
+  if (message.type === 'cookies_request' && typeof message.id === 'string') answerCookieRequest(message.id, message.url);
+}
+
+// --- Sessions: one site's cookies for the app, with the user's consent ---------------------
+
+// Sites whose sign-in lives on several domains (one group = one consent).
+const SITE_GROUPS = [
+  ['x.com', 'twitter.com'],
+  ['youtube.com', 'youtu.be'],
+  ['facebook.com', 'fb.watch', 'fb.com'],
+];
+const TWO_PART_SUFFIXES = /\.(co|com|org|net|gov|ac|edu|ne|or)\.[a-z]{2}$/;
+
+/** The site a host belongs to: its registrable domain (www.instagram.com -> instagram.com). */
+function siteOf(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  const parts = host.split('.');
+  const site = parts.slice(TWO_PART_SUFFIXES.test(host) ? -3 : -2).join('.');
+  const group = SITE_GROUPS.find(domains => domains.includes(site));
+  return group ? group[0] : site;
+}
+
+const domainsOf = (site) => SITE_GROUPS.find(domains => domains[0] === site) || [site];
+
+const consents = new Map();
+
+/** Asks the user in a small window; resolves to 'once', 'always' or 'deny'. */
+function askConsent(id, site) {
+  return new Promise((resolve) => {
+    const finish = (answer) => {
+      const waiting = consents.get(id);
+      if (!waiting) return;
+      consents.delete(id);
+      clearTimeout(waiting.timer);
+      if (waiting.windowId) chrome.windows.remove(waiting.windowId).catch(() => {});
+      resolve(answer);
+    };
+    consents.set(id, { finish, timer: setTimeout(() => finish('deny'), 110_000), windowId: null });
+    const url = chrome.runtime.getURL(`consent.html?id=${encodeURIComponent(id)}&site=${encodeURIComponent(site)}`);
+    chrome.windows.create({ url, type: 'popup', width: 460, height: 330, focused: true })
+      .then((win) => { const waiting = consents.get(id); if (waiting) waiting.windowId = win.id; })
+      .catch(() => finish('deny'));
+  });
+}
+
+chrome.windows.onRemoved.addListener((windowId) => {
+  for (const waiting of consents.values()) if (waiting.windowId === windowId) { waiting.windowId = null; waiting.finish('deny'); }
+});
+
+async function answerCookieRequest(id, url) {
+  const respond = (payload) => { if (nativePort) nativePort.postMessage({ type: 'cookies_response', id, ...payload }); };
+  let site;
+  try {
+    const parsed = new URL(String(url));
+    if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('scheme');
+    site = siteOf(parsed.hostname);
+  } catch {
+    respond({ error: 'INVALID_URL' });
+    return;
+  }
+  const { sessionSites = {} } = await chrome.storage.local.get('sessionSites');
+  if (sessionSites[site] !== true) {
+    const answer = await askConsent(id, site);
+    if (answer === 'deny') { respond({ error: 'DENIED' }); return; }
+    if (answer === 'always') await chrome.storage.local.set({ sessionSites: { ...sessionSites, [site]: true } });
+  }
+  const cookies = [];
+  for (const domain of domainsOf(site)) {
+    try { cookies.push(...await chrome.cookies.getAll({ domain })); } catch { /* none */ }
+  }
+  // Only what a cookies.txt holds; nothing from other sites.
+  respond({
+    cookies: cookies.map(({ domain, name, value, path, secure, httpOnly, hostOnly, expirationDate }) =>
+      ({ domain, name, value, path, secure, httpOnly, hostOnly, expirationDate })),
+  });
+}
+
+connectNative();
+
+// ---------------------------------------------------------------------------
 // Messages from the in-page panel and the popup
 // ---------------------------------------------------------------------------
 
@@ -349,9 +478,29 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'download_image') return reply(sendImage(request).then(clearError));
   if (request.action === 'status') {
     return reply((async () => {
+      connectNative();
       const app = await findApp();
-      const { settings } = await getStored();
-      return { running: Boolean(app), paired: Boolean(app?.paired), port: app?.port || null, version: app?.version || '', settings };
+      const { settings, } = await getStored();
+      const { sessionSites = {} } = await chrome.storage.local.get('sessionSites');
+      return {
+        running: Boolean(app), paired: Boolean(app?.paired), port: app?.port || null, version: app?.version || '', settings,
+        native: Boolean(nativePort && nativeApp), sessionSites: Object.keys(sessionSites).filter(site => sessionSites[site] === true),
+      };
+    })());
+  }
+  // The consent window's answer (only that page of the extension can give it).
+  if (request.action === 'consent_answer') {
+    if (!String(sender.url || '').startsWith(chrome.runtime.getURL('consent.html'))) return;
+    const waiting = consents.get(String(request.id || ''));
+    if (waiting) waiting.finish(['once', 'always'].includes(request.answer) ? request.answer : 'deny');
+    return;
+  }
+  if (request.action === 'forget_session_site') {
+    return reply((async () => {
+      const { sessionSites = {} } = await chrome.storage.local.get('sessionSites');
+      delete sessionSites[String(request.site || '')];
+      await chrome.storage.local.set({ sessionSites });
+      return {};
     })());
   }
   if (request.action === 'pair') return reply(pair(request.code).then(clearError));

@@ -100,6 +100,8 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
   const [ghostMode, setGhostMode] = useState(false);
   const [relentlessMode, setRelentlessMode] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
+  // Waiting for the user's OK in the browser (sign-in shared by the extension).
+  const [askingBrowser, setAskingBrowser] = useState(false);
   const [checkError, setCheckError] = useState<CheckFailure | null>(null);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -187,6 +189,25 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
         if (plain.success) {
           data = plain;
           setCookieBrowser('none');
+        }
+      }
+      // A link that needs an account: first the session of a browser where the user is signed in,
+      // through the extension (the user says yes in the browser, once or for good).
+      if (!data.success && COOKIE_FIXABLE.includes(data.errorCode || '') && browser !== 'file' && window.electronAPI.browserSession) {
+        const linked = await window.electronAPI.nativeStatus?.().catch(() => null);
+        if (linked && linked.browsers > 0) {
+          setAskingBrowser(true);
+          const session: { file?: string; error?: string } = await window.electronAPI.browserSession(targetUrl).catch(() => ({ error: 'FAILED' }));
+          setAskingBrowser(false);
+          if (session.file) {
+            const withSession: VideoMetadata = await window.electronAPI.getVideoInfo(targetUrl, { useCookies: true, cookieBrowser: 'file', cookieFilePath: session.file });
+            if (withSession.success) {
+              data = withSession;
+              // The download uses the same session.
+              setCookieBrowser('file');
+              setCookieFilePath(session.file);
+            }
+          }
         }
       }
       if (data.success) {
@@ -407,7 +428,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
         </Button>
       </form>
 
-      {isChecking && <p role="status" className="mt-2 text-xs text-ink2">{t('ADD_CHECKING')}</p>}
+      {isChecking && <p role="status" className="mt-2 text-xs text-ink2">{askingBrowser ? t('ADD_ASKING_BROWSER') : t('ADD_CHECKING')}</p>}
 
       {checkError && (
         <div role="alert" className="mt-2.5 p-3 rounded-lg border border-err/30 bg-err/8 space-y-2.5">

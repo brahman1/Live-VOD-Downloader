@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Aval</title>
+  <style>
+    body { margin: 0; font: 13px/1.45 system-ui, sans-serif; background: #0f1115; color: #e6e8ee; }
+    main { padding: 18px; display: grid; gap: 12px; }
+    h1 { margin: 0; font-size: 15px; }
+    p { margin: 0; color: #c4c9d4; }
+    .note { color: #9aa1ad; font-size: 12px; }
+    .actions { display: grid; gap: 8px; margin-top: 4px; }
+    button { background: #6366f1; color: #fff; border: 0; border-radius: 6px; padding: 8px 10px; font: inherit; cursor: pointer; }
+    button.secondary { background: #2b303b; }
+    button:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 id="title"></h1>
+    <p id="body"></p>
+    <div class="actions">
+      <button id="once" type="button"></button>
+      <button id="always" type="button" class="secondary"></button>
+      <button id="deny" type="button" class="secondary"></button>
+    </div>
+    <p class="note" id="note"></p>
+  </main>
+  <script src="i18n.js"></script>
+  <script src="consent.js"></script>
+</body>
+</html>

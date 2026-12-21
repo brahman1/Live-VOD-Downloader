@@ -1,7 +1,11 @@
-# Chrome Web Store listing: Aval
+# Store listings: Aval
 
-What is typed in the developer console. Package: `store/aval-extension-<version>.zip`
-(`npm run build:extension`, then zip the content of `dist-extension/chrome`).
+What is typed in the developer consoles (Chrome Web Store, Microsoft Edge Add-ons, Firefox Add-ons).
+Packages: `store/aval-extension-<version>.zip` for Chrome and Edge (content of `dist-extension/chrome`),
+`store/aval-extension-firefox-<version>.zip` for Firefox (content of `dist-extension/firefox`).
+
+Once a store gives the extension its id, write it in `electron/native-setup.js` (`STORE_IDS`) and
+publish an app update: the app only links by itself to the extension ids it knows.
 
 ## Store listing
 
@@ -17,20 +21,19 @@ Aval is a free download manager for Windows. This extension is its link with you
 The extension needs the Aval desktop app, installed and running on the same computer. Without the app it does nothing.
 
 What it does
-• Download button on videos: hover a video or a live stream, click, and the page is sent to Aval.
+• Download button on what you point at: a video or a live, a video thumbnail (YouTube home, channel pages), a video in a feed (X, Instagram, Facebook) or a large image. One click sends it to Aval.
 • Download capture: files you download in the browser can be handed to Aval, which downloads them over several connections and resumes them after a cut.
 • Right-click menu: send a link, or every link of a page, to Aval.
-• Your session when you ask for it: for content reserved for subscribers or members, "Use my session on this site" passes that site's cookies to the app for this download.
+• Your sign-in, with your OK: when a link needs an account, Aval can use your sign-in on that site in this browser. A window asks you first (this time, always for this site, or refuse); only that site's cookies are given to the app.
 
 Private by design
 • The extension talks to one place only: the Aval app on your own computer (127.0.0.1). It sends nothing to any server, ours included.
-• It only answers the app you paired it with, using a one-time code shown in the app.
+• It links by itself to the Aval app installed on your computer, through the browser's channel for local apps: no code to type. (A one-time code shown in the app remains possible.)
 • No account, no analytics, no advertising.
 
 How to start
-1. Install Aval from https://brahman1.github.io/DownloaderWebSite/
-2. In Aval, open Settings > Browser extension and generate a pairing code.
-3. Click the extension's icon and type the code.
+1. Install Aval from https://brahman1.github.io/DownloaderWebSite/ and open it once.
+2. Add this extension. It finds the app by itself.
 
 Only download content you have the right to download.
 
@@ -41,20 +44,19 @@ Aval est un gestionnaire de téléchargement gratuit pour Windows. Cette extensi
 L'extension a besoin de l'app Aval, installée et lancée sur le même ordinateur. Sans l'app, elle ne fait rien.
 
 Ce qu'elle fait
-• Bouton de téléchargement sur les vidéos : survolez une vidéo ou un live, cliquez, la page est envoyée à Aval.
+• Bouton de téléchargement sur ce que vous survolez : une vidéo ou un live, une miniature de vidéo (accueil et chaînes YouTube), une vidéo dans un fil (X, Instagram, Facebook) ou une grande image. Un clic l'envoie à Aval.
 • Capture des téléchargements : les fichiers téléchargés dans le navigateur peuvent être confiés à Aval, qui les télécharge sur plusieurs connexions et les reprend après une coupure.
 • Menu clic droit : envoyez un lien, ou tous les liens d'une page, à Aval.
-• Votre session quand vous le demandez : pour un contenu réservé aux abonnés ou aux membres, « Utiliser ma session sur ce site » transmet les cookies de ce site à l'app pour ce téléchargement.
+• Votre connexion, avec votre accord : quand un lien demande un compte, Aval peut utiliser votre connexion à ce site dans ce navigateur. Une fenêtre vous demande d'abord (cette fois, toujours pour ce site, ou refuser) ; seuls les cookies de ce site sont donnés à l'app.
 
 Privée par conception
 • L'extension ne parle qu'à un seul endroit : l'app Aval sur votre propre ordinateur (127.0.0.1). Elle n'envoie rien à aucun serveur, pas même aux nôtres.
-• Elle ne répond qu'à l'app avec laquelle vous l'avez associée, par un code à usage unique affiché dans l'app.
+• Elle se relie toute seule à l'app Aval installée sur votre ordinateur, par le canal du navigateur réservé aux applications locales : aucun code à saisir. (Un code à usage unique affiché dans l'app reste possible.)
 • Pas de compte, pas de mesure d'audience, pas de publicité.
 
 Pour commencer
-1. Installez Aval depuis https://brahman1.github.io/DownloaderWebSite/
-2. Dans Aval, ouvrez Paramètres > Extension navigateur et générez un code d'association.
-3. Cliquez sur l'icône de l'extension et saisissez le code.
+1. Installez Aval depuis https://brahman1.github.io/DownloaderWebSite/ et ouvrez-le une fois.
+2. Ajoutez cette extension. Elle trouve l'app toute seule.
 
 Ne téléchargez que les contenus que vous avez le droit de télécharger.
 
@@ -70,14 +72,15 @@ Send the downloads, links and media the user chooses in the browser to the Aval 
 - **contextMenus**: adds "Download with Aval" and "Download all links of this page" to the right-click menu.
 - **tabs**: reads the address and title of the tab the user acts on, to send that page to the app and to name the download.
 - **webRequest**: observes the media requests of the current tab (HLS/DASH manifests and media files) to list the direct streams of a page in the button's menu. Requests are only read, never blocked or modified.
-- **cookies**: only when the user picks "Use my session on this site", or for a download the user hands over: the cookies of that one site are passed to the local app so it can download content the user is signed in to. They go to 127.0.0.1 only.
-- **storage**: keeps the pairing token of the local app and the user's choices (sites where the button is hidden).
+- **cookies**: only for one site at a time, and only after the user agrees in a window of the extension (this time, always for this site, or refuse), or when the user picks "Use my session on this site": that site's cookies are passed to the local app so it can download content the user is signed in to. They never leave the computer. The sites allowed for good are listed in the extension's window and can be removed there.
+- **nativeMessaging**: connects to the Aval desktop app installed on the same computer (host `com.aval.bridge`, declared by the app for this user). It replaces typing a pairing code and carries the app's requests for one site's sign-in, which the user approves.
+- **storage**: keeps the token of the local app and the user's choices (sites where the button is hidden, sites whose sign-in may be shared).
 - **Host permission (all sites)**: the download button and the "download all links" action work on whatever page the user is on; the list of sites cannot be known in advance.
 - **Remote code**: none. All code is in the package.
 
 ### Data usage
 
-The extension transmits data to no remote server. Page addresses, link lists and, on the user's request, a site's cookies are sent to the Aval app on the same computer over 127.0.0.1, after pairing with a one-time code.
+The extension transmits data to no remote server. Page addresses, link lists and, with the user's consent, one site's cookies are sent to the Aval app on the same computer (over 127.0.0.1 or the browser's native messaging channel).
 
 Declared in the form, because the extension handles them even though they stay on the device:
 - Authentication information (site cookies, on request)
@@ -89,3 +92,15 @@ Certifications: data is not sold or transferred to third parties, not used for p
 ### Privacy policy URL
 
 https://brahman1.github.io/DownloaderWebSite/privacy.html
+
+## Microsoft Edge Add-ons
+
+Same package as Chrome (`store/aval-extension-<version>.zip`), same texts and justifications.
+Console: https://partner.microsoft.com/dashboard/microsoftedge (free developer account).
+Category: Productivity.
+
+## Firefox Add-ons (AMO)
+
+Package: `store/aval-extension-firefox-<version>.zip`. Add-on id: `live-vod-downloader@livevault.app`
+(fixed in the package, so the app already accepts it). Console: https://addons.mozilla.org/developers/
+Source code: none needed (no minified or generated code in the package). Same texts.

@@ -370,19 +370,28 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
     }
   };
   const secondsLeft = pairing ? Math.max(0, Math.ceil((pairing.expiresAt - now) / 1000)) : 0;
+  // Browsers linked by themselves through the native channel (no code needed).
+  const [linkedBrowsers, setLinkedBrowsers] = useState(0);
+  useEffect(() => {
+    window.electronAPI?.nativeStatus?.().then(result => setLinkedBrowsers(result.browsers)).catch(() => {});
+    return window.electronAPI?.onNativeStatus?.(result => setLinkedBrowsers(result.browsers));
+  }, []);
 
   return (
     <Section title={t('BRIDGE_TITLE')} hint={t('BRIDGE_DESC')}>
       <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
         <span role="status" className="flex flex-wrap gap-2">
           <Tag tone={status?.port ? 'ok' : 'err'}>{status?.port ? t('BRIDGE_LISTENING').replace('{port}', String(status.port)) : t('BRIDGE_OFF')}</Tag>
-          <Tag tone={status?.paired ? 'accent' : 'muted'}>{status?.paired ? t('BRIDGE_PAIRED') : t('BRIDGE_NOT_PAIRED')}</Tag>
+          {linkedBrowsers > 0
+            ? <Tag tone="accent">{t('BRIDGE_LINKED').replace('{n}', String(linkedBrowsers))}</Tag>
+            : <Tag tone={status?.paired ? 'accent' : 'muted'}>{status?.paired ? t('BRIDGE_PAIRED') : t('BRIDGE_NOT_PAIRED')}</Tag>}
         </span>
         <span className="flex-1" />
-        {!pairing && status?.paired && <Button onClick={revoke}>{t('BRIDGE_REVOKE')}</Button>}
-        {!pairing && <Button variant="primary" onClick={generate} disabled={!status?.port}>{status?.paired ? t('BRIDGE_PAIR_ANOTHER') : t('BRIDGE_GENERATE')}</Button>}
+        {!pairing && status?.paired && linkedBrowsers === 0 && <Button onClick={revoke}>{t('BRIDGE_REVOKE')}</Button>}
+        {!pairing && linkedBrowsers === 0 && <Button variant="primary" onClick={generate} disabled={!status?.port}>{status?.paired ? t('BRIDGE_PAIR_ANOTHER') : t('BRIDGE_GENERATE')}</Button>}
       </div>
-      {!status?.paired && folder && (
+      {linkedBrowsers > 0 && <p className="px-3.5 pb-2.5 text-xs text-ink2">{t('BRIDGE_LINKED_DESC')}</p>}
+      {!status?.paired && linkedBrowsers === 0 && folder && (
         <div className="px-3.5 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <p className="flex-1 min-w-48 text-xs text-ink2">{t('EXT_INSTALL_DESC')}</p>

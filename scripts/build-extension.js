@@ -8,10 +8,13 @@ const path = require('path');
 
 const SRC = path.join(__dirname, '..', 'browser-extension');
 const OUT = path.join(__dirname, '..', 'dist-extension');
-const FILES = ['i18n.js', 'background.js', 'content.js', 'popup.html', 'popup.js'];
+const FILES = ['i18n.js', 'background.js', 'content.js', 'popup.html', 'popup.js', 'consent.html', 'consent.js'];
 // Icons and the name and description in each language (required by the stores).
 const FOLDERS = ['icons', '_locales'];
 const FIREFOX_ID = 'live-vod-downloader@livevault.app';
+// The copy shipped with the app carries a public key: a fixed id, so the app's native host
+// accepts it wherever it is loaded from. The store copies get their id from the store.
+const APP_KEY = fs.readFileSync(path.join(__dirname, '..', 'electron', 'extension-key.pub'), 'utf8').trim();
 
 function firefoxManifest(manifest) {
   const { service_worker: worker, ...background } = manifest.background;
@@ -24,7 +27,7 @@ function firefoxManifest(manifest) {
 
 function build() {
   const manifest = JSON.parse(fs.readFileSync(path.join(SRC, 'manifest.json'), 'utf8'));
-  const targets = { chrome: manifest, firefox: firefoxManifest(manifest) };
+  const targets = { chrome: manifest, app: { ...manifest, key: APP_KEY }, firefox: firefoxManifest(manifest) };
   fs.rmSync(OUT, { recursive: true, force: true });
   for (const [name, targetManifest] of Object.entries(targets)) {
     const dir = path.join(OUT, name);

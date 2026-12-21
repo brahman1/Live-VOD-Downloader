@@ -63,6 +63,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   startAppUpdate: () => ipcRenderer.invoke('start-app-update'),
   installAppUpdate: () => ipcRenderer.invoke('install-app-update'),
   checkAppUpdate: (manual) => ipcRenderer.invoke('check-app-update', manual),
+  nativeStatus: () => ipcRenderer.invoke('native-status'),
+  onNativeStatus: (callback) => subscribe('native-status', callback),
+  browserSession: (url) => ipcRenderer.invoke('browser-session', url),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   getFreeSpace: (folder) => ipcRenderer.invoke('get-free-space', folder),
   // Path of a file dropped on the window (File.path no longer exists).

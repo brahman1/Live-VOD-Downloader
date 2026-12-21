@@ -12,6 +12,8 @@ const { probeUrl } = require('./url-router');
 const { verifyFile } = require('./checksum');
 const { grabSite } = require('./site-grabber');
 const { BridgeServer, sanitizeLinks } = require('./bridge-server');
+const { NativeBridge, toNetscape } = require('./native-bridge');
+const { installNativeHost, isAllowedCaller } = require('./native-setup');
 const { setupDesktopIntegration } = require('./desktop-integration');
 const { License } = require('./license');
 const { AppUpdater } = require('./app-updater');
@@ -43,6 +45,11 @@ let mainWindow;
 let dlManager = null;
 let desktop = null;
 let bridge = null;
+// Native channel with the extension: pairing without a code, and the browser's sessions.
+let nativeBridge = null;
+// One site's browser cookies, kept only while the app runs (deleted at start and at quit).
+const browserSessionDir = path.join(appDataPath, 'browser-sessions');
+const forgetBrowserSessions = () => { try { fs.rmSync(browserSessionDir, { recursive: true, force: true }); } catch (_) { /* in use */ } };
 let dvr = null;
 let background = null;
 
@@ -247,7 +254,7 @@ ipcMain.handle('get-settings', () => getSettings());
 
 // The browser extension ships with the app (Chrome, Edge, Brave). A browser only installs it
 // on the user's own action, so the app shows where it is and how to load it.
-const extensionDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '../dist-extension/chrome'));
+const extensionDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '../dist-extension/app'));
 ipcMain.handle('extension-folder', (_event, action) => {
   const dir = extensionDir();
   if (!fs.existsSync(path.join(dir, 'manifest.json'))) return { success: false, error: 'EXTENSION_MISSING' };
@@ -263,8 +270,27 @@ ipcMain.handle('bridge-status', () => ({
   paired: bridge ? bridge.isPaired() : false,
 }));
 ipcMain.handle('bridge-pairing-code', () => (bridge ? bridge.createPairingCode() : null));
+ipcMain.handle('native-status', () => ({ browsers: nativeBridge ? nativeBridge.connected().length : 0 }));
+
+// When a link needs an account: the session of a browser where the user is signed in,
+// for that site only and with the user's consent in the browser. Written for yt-dlp.
+ipcMain.handle('browser-session', async (_event, url) => {
+  if (!nativeBridge) return { error: 'NO_EXTENSION' };
+  const answer = await nativeBridge.cookiesFor(String(url || ''));
+  if (!answer.cookies) return { error: answer.error || 'NO_SESSION' };
+  if (!answer.cookies.length) return { error: 'NO_SESSION' };
+  const host = new URL(String(url)).hostname.replace(/[^a-z0-9.-]/gi, '_');
+  fs.mkdirSync(browserSessionDir, { recursive: true });
+  const file = path.join(browserSessionDir, `${host}.cookies.txt`);
+  fs.writeFileSync(file, toNetscape(answer.cookies), { mode: 0o600 });
+  console.log(`[Native] browser session for ${host} (${answer.cookies.length} cookies)`);
+  return { file };
+});
+
 ipcMain.handle('bridge-revoke', () => {
   if (bridge) bridge.revoke();
+  // Extensions on the native channel are Aval's own: they get the new token at once.
+  if (nativeBridge) nativeBridge.refresh();
   return { port: bridge ? bridge.port : null, paired: false };
 });
 
@@ -274,6 +300,7 @@ ipcMain.handle('set-settings', (_event, patch) => {
   if (dlManager) dlManager.applySettings(next);
   if (desktop) desktop.onSettingsChanged();
   if (background) background.onSettingsChanged();
+  if (nativeBridge) nativeBridge.refresh();
   applyTheme();
   return next;
 });
@@ -539,7 +566,21 @@ app.whenReady().then(async () => {
       focusMainWindow();
     },
   });
-  bridge.listen().catch((error) => console.error('[Bridge] not started:', error.message));
+  forgetBrowserSessions();
+  bridge.listen()
+    .catch((error) => console.error('[Bridge] not started:', error.message))
+    .then(async () => {
+      const dir = path.join(appDataPath, 'native-host');
+      nativeBridge = new NativeBridge({
+        dir,
+        isAllowedCaller,
+        getPairing: () => ({ token: bridge.tokenForExtension(), port: bridge.port, version: app.getVersion(), language: getSettings().language }),
+        log: (message) => console.log(`[Native] ${message}`),
+        onChange: () => sendToRenderer('native-status', { browsers: nativeBridge.connected().length }),
+      });
+      await nativeBridge.start();
+      await installNativeHost({ dir }).catch((error) => console.error('[Native] host not declared:', error.message));
+    });
 
   const aria2 = new Aria2Engine({ binPath: binaries.aria2Path(), dataDir: appDataPath, log: (message) => console.log(message) });
   dlManager = new YtDlpManager({ getWindow: () => mainWindow, getLicenseStatus: () => license.status, taskStore, getSettings, aria2 });
@@ -555,6 +596,8 @@ app.whenReady().then(async () => {
     if (dvr) dvr.stop();
     if (dlManager) dlManager.shutdown();
     if (bridge) bridge.close();
+    if (nativeBridge) nativeBridge.stop();
+    forgetBrowserSessions();
   });
 
   app.on('activate', function () {

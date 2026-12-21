@@ -132,6 +132,16 @@ class BridgeServer {
     this.pairing = null;
   }
 
+  /** The token given to an extension trusted another way (the native channel), created if needed. */
+  tokenForExtension() {
+    let token = this.getToken();
+    if (!token) {
+      token = crypto.randomBytes(32).toString('hex');
+      this.setToken(token);
+    }
+    return token;
+  }
+
   isPaired() {
     return Boolean(this.getToken());
   }

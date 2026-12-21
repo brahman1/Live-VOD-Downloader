@@ -19,11 +19,27 @@ function render(state) {
   status.className = 'status ' + (!state.running ? 'bad' : state.paired ? 'ok' : 'warn');
   $('statusText').textContent = !state.running
     ? T.statusNotFound
-    : state.paired
+    : state.native && state.paired
+      ? T.statusLinked.replace('{version}', state.version ? ` v${state.version}` : '')
+      : state.paired
       ? T.statusConnected.replace('{version}', state.version ? ` v${state.version}` : '').replace('{port}', state.port)
       : T.statusNeedsPairing;
-  $('pairing').hidden = !state.running || state.paired;
-  $('unpairBtn').hidden = !state.paired;
+  $('pairing').hidden = !state.running || state.paired || state.native;
+  // Linked through the native channel: unpairing would only pair again at once.
+  $('unpairBtn').hidden = !state.paired || state.native;
+  const sites = state.sessionSites || [];
+  $('sessions').hidden = sites.length === 0;
+  $('sessionSites').replaceChildren(...sites.map((site) => {
+    const item = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = site;
+    const forget = document.createElement('button');
+    forget.className = 'secondary';
+    forget.textContent = T.forget;
+    forget.addEventListener('click', async () => { await send({ action: 'forget_session_site', site }); refresh(); });
+    item.append(name, forget);
+    return item;
+  }));
   if (state.settings) {
     $('captureDownloads').checked = state.settings.captureDownloads;
     $('sendCookies').checked = state.settings.sendCookies;

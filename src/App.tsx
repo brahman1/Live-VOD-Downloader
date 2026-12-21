@@ -64,6 +64,9 @@ declare global {
       extensionFolder: (action?: 'open' | 'copy' | 'copy-address') => Promise<{ success: boolean; path?: string; error?: string }>;
       revokeBridge: () => Promise<BridgeStatus>;
       getAccounts: () => Promise<AccountStatus[]>;
+      nativeStatus?: () => Promise<{ browsers: number }>;
+      onNativeStatus?: (callback: (status: { browsers: number }) => void) => () => void;
+      browserSession?: (url: string) => Promise<{ file?: string; error?: string }>;
       cookieSources?: () => Promise<{ firefox: boolean }>;
       signInAccount: (site: AccountStatus['site']) => Promise<SignInResult>;
       signOutAccount: (site: AccountStatus['site']) => Promise<AccountStatus[]>;

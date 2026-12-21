@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_name__",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "description": "__MSG_description__",
   "default_locale": "en",
   "icons": {
@@ -16,7 +16,8 @@
     "tabs",
     "downloads",
     "contextMenus",
-    "storage"
+    "storage",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "<all_urls>"
