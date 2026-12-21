@@ -6,6 +6,7 @@
 - **The browser extension (3.3.0) offers a download on what you point at**: a video thumbnail (YouTube home and channel pages) sends that video, a video in a feed (X, Instagram, Facebook) sends its post, without opening it first.
 - **Images**: a "Download image" button on large images, and the right-click menu works on images too. On X, the image is taken in its original size.
 - **Import Twitch follows with the Twitch account signed in to the app**: no cookies.txt to export any more.
+- **Updates are announced on their own**: the app looks for a new version at startup and every 6 hours while it runs, shows the banner, and sends a Windows notification when it sits in the tray. No need to click "Check for updates".
 
 ### Changed
 - The extension speaks the app's language (English or French).
@@ -21,6 +22,7 @@ To get the new extension, update it in your browser: reload it from the folder s
 - **L'extension du navigateur (3.3.0) propose le téléchargement de ce que vous survolez** : une miniature de vidéo (accueil et pages de chaînes YouTube) envoie cette vidéo, une vidéo dans un fil (X, Instagram, Facebook) envoie son post, sans avoir à l'ouvrir.
 - **Images** : un bouton « Télécharger l'image » sur les grandes images, et le menu du clic droit fonctionne aussi sur les images. Sur X, l'image est prise en taille d'origine.
 - **Import des suivis Twitch avec le compte Twitch connecté dans l'app** : plus de fichier cookies.txt à exporter.
+- **Les mises à jour sont signalées toutes seules** : l'app cherche une nouvelle version au démarrage puis toutes les 6 heures tant qu'elle tourne, affiche le bandeau, et envoie une notification Windows quand elle est dans la zone de notification. Plus besoin de cliquer sur « Rechercher les mises à jour ».
 
 ### Modifié
 - L'extension parle la langue de l'app (anglais ou français).

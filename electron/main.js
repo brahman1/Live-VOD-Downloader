@@ -52,7 +52,26 @@ const license = new License({
   userDataDir: appDataPath,
   masterKeys: (process.env.LIVEVOD_MASTER_KEYS || '').split(',').map(key => key.trim()).filter(Boolean),
 });
-const updater = new AppUpdater({ getWindow: () => mainWindow });
+const updater = new AppUpdater({
+  getWindow: () => mainWindow,
+  // The banner shows in the window; a notification tells it when the app sits in the tray.
+  onNewVersion: (version) => {
+    if (!getSettings().notifications || !Notification.isSupported()) return;
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) return;
+    const fr = getSettings().language === 'fr';
+    const notification = new Notification({
+      title: fr ? `Aval ${version} est disponible` : `Aval ${version} is available`,
+      body: fr ? 'Ouvrez l\'app pour installer la mise à jour.' : 'Open the app to install the update.',
+    });
+    notification.on('click', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    });
+    notification.show();
+  },
+});
 
 // Accounts signed in from the app (Twitch, YouTube): each has its own session, apart from the app's.
 const configuredSessions = new Set();
@@ -527,9 +546,10 @@ app.whenReady().then(async () => {
   dlManager.restore();
   desktop = setupDesktopIntegration({ manager: dlManager, getSettings, getWindow: () => mainWindow, taskStore });
   dlManager.checkForUpdates();
-  updater.check(false);
+  updater.start();
 
   app.once('before-quit', () => {
+    updater.stop();
     if (background) background.stop();
     if (desktop) desktop.stop();
     if (dvr) dvr.stop();

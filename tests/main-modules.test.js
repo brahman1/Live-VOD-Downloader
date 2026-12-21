@@ -9,7 +9,7 @@ const { EventEmitter } = require('events');
 const { SimpleStore } = require('../electron/simple-store');
 const { License, TrialClock, tierFromMeta } = require('../electron/license');
 const { limitsFor, TRIAL_DAYS } = require('../electron/plan');
-const { AppUpdater, isNewerVersion, pickAsset } = require('../electron/app-updater');
+const { AppUpdater, isNewerVersion, pickAsset, releaseFromPage } = require('../electron/app-updater');
 const { isLiveNow, makeWatchItem, MAX_WATCHLIST } = require('../electron/dvr');
 const { readAuthToken, channelsFromResponses } = require('../electron/twitch-follows');
 
@@ -266,4 +266,34 @@ test('an installer that cannot be started reports it instead of crashing the app
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('without the GitHub API, the update is found from the release page and notified once', async () => {
+  const sent = [];
+  const notified = [];
+  const fetchFn = async (url, options = {}) => {
+    if (url.includes('api.github.com')) return { ok: false, status: 403 };
+    assert.equal(options.redirect, 'manual');
+    return { ok: false, status: 302, headers: { get: (name) => (name === 'location' ? 'https://github.com/brahman1/DownloaderWebSite/releases/tag/v99.0.0' : null) } };
+  };
+  const updater = new AppUpdater({
+    getWindow: () => ({ isDestroyed: () => false, webContents: { send: (channel, payload) => sent.push([channel, payload]) } }),
+    fetchFn,
+    onNewVersion: (version) => notified.push(version),
+    getVersion: () => '1.6.5',
+  });
+  await updater.check(true);
+  await updater.check(true);
+  const found = sent.filter(([channel]) => channel === 'app-update-available').map(([, payload]) => payload);
+  assert.equal(found[0].version, '99.0.0');
+  assert.equal(found[0].isDirectDownload, process.platform === 'win32');
+  if (process.platform === 'win32') {
+    assert.equal(found[0].downloadUrl, 'https://github.com/brahman1/DownloaderWebSite/releases/download/v99.0.0/Aval_Setup.exe');
+    assert.equal(found[0].checksumUrl, 'https://github.com/brahman1/DownloaderWebSite/releases/download/v99.0.0/Aval_Setup.exe.sha256');
+  }
+  assert.deepEqual(notified, ['99.0.0']);
+});
+
+test('a release page without a tag gives no update', async () => {
+  assert.equal(await releaseFromPage(async () => ({ status: 200, headers: { get: () => null } })), null);
 });

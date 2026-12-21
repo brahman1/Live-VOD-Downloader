@@ -9,7 +9,13 @@ const path = require('path');
 
 const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
 const RELEASES_API = 'https://api.github.com/repos/brahman1/DownloaderWebSite/releases/latest';
+// Without the API (limited to 60 requests an hour per address): the release page redirects to its tag.
+const RELEASES_PAGE = 'https://github.com/brahman1/DownloaderWebSite/releases/latest';
+const RELEASE_FILES = 'https://github.com/brahman1/DownloaderWebSite/releases/download';
+const INSTALLER_NAME = 'Aval_Setup.exe';
 const AUTO_COOLDOWN = 5 * 60 * 1000;
+// The app often stays in the tray for days: it looks again this often.
+const CHECK_EVERY = 6 * 60 * 60 * 1000;
 const MANUAL_COOLDOWN = 15 * 1000;
 
 function isNewerVersion(latest, current) {
@@ -43,9 +49,24 @@ function pickAsset(assets = [], platform = os.platform(), arch = os.arch()) {
  * App self-update from GitHub releases. A download is only offered when the
  * release publishes a SHA-256 file; the installer is checked against it.
  */
+/** The latest release from its page's redirect, when the API refuses: same files, no notes. */
+async function releaseFromPage(fetchFn) {
+  const res = await fetchFn(RELEASES_PAGE, { method: 'HEAD', redirect: 'manual', headers: { 'User-Agent': 'Aval-App' } });
+  const location = res.headers && res.headers.get ? res.headers.get('location') || '' : '';
+  const tag = (location.match(/\/releases\/tag\/([^/?#]+)/) || [])[1];
+  if (!tag) return null;
+  const file = (name) => ({ name, browser_download_url: `${RELEASE_FILES}/${tag}/${name}` });
+  return { tag_name: decodeURIComponent(tag), body: '', assets: [file(INSTALLER_NAME), file(`${INSTALLER_NAME}.sha256`)] };
+}
+
 class AppUpdater {
-  constructor({ getWindow, fetchFn = globalThis.fetch, launch }) {
+  constructor({ getWindow, fetchFn = globalThis.fetch, launch, onNewVersion = () => {}, getVersion = () => app.getVersion() }) {
     this.getWindow = getWindow;
+    this.getVersion = getVersion;
+    // Called once per new version found (a desktop notification while the window is hidden).
+    this.onNewVersion = onNewVersion;
+    this.notifiedVersion = null;
+    this.timer = null;
     // Opens a file the way Explorer does; resolves to '' when it started.
     this.launch = launch || (file => shell.openPath(file));
     this.fetchFn = fetchFn;
@@ -72,28 +93,28 @@ class AppUpdater {
       if (elapsed < cooldown) {
         this._log(`Skipped: cooldown, ${Math.round((cooldown - elapsed) / 1000)}s left`);
         if (this.latest) this._send('app-update-available', this.latest);
-        else if (manual) this._send('app-update-not-available', { version: app.getVersion() });
+        else if (manual) this._send('app-update-not-available', { version: this.getVersion() });
         return;
       }
 
       const res = await this.fetchFn(RELEASES_API, {
         headers: { 'User-Agent': 'Live-VOD-Downloader-App', Accept: 'application/vnd.github.v3+json' },
-      });
-      if (res.status === 403) {
-        this._log('GitHub rate limit (403)');
-        if (manual) this._send('app-update-rate-limited');
-        return;
+      }).catch(() => null);
+      let data = null;
+      if (res && res.ok) {
+        data = await res.json();
+      } else {
+        this._log(`API: ${res ? `HTTP ${res.status}` : 'no answer'}, trying the release page`);
+        data = await releaseFromPage(this.fetchFn).catch(() => null);
       }
-      if (!res.ok) {
-        this._log(`HTTP ${res.status}`);
-        if (manual) this._send('app-update-not-available', { version: app.getVersion() });
+      if (!data) {
+        if (manual) this._send(res && res.status === 403 ? 'app-update-rate-limited' : 'app-update-not-available', { version: this.getVersion() });
         return;
       }
 
       this.lastCheckTime = Date.now();
-      const data = await res.json();
       const latestVersion = String(data.tag_name || '').replace(/^[^\d]*/, '').trim();
-      const currentVersion = app.getVersion();
+      const currentVersion = this.getVersion();
       this._log(`Remote ${latestVersion} / local ${currentVersion}`);
       if (!latestVersion || !isNewerVersion(latestVersion, currentVersion)) {
         if (manual) this._send('app-update-not-available', { version: currentVersion });
@@ -110,9 +131,13 @@ class AppUpdater {
         isDirectDownload: Boolean(asset && checksum),
       };
       this._send('app-update-available', this.latest);
+      if (this.notifiedVersion !== latestVersion) {
+        this.notifiedVersion = latestVersion;
+        try { this.onNewVersion(latestVersion); } catch (_) { /* a notification is optional */ }
+      }
     } catch (error) {
       this._log(`Unexpected error: ${error.message}`);
-      if (manual) this._send('app-update-not-available', { version: app.getVersion() });
+      if (manual) this._send('app-update-not-available', { version: this.getVersion() });
     }
   }
 
@@ -217,6 +242,19 @@ class AppUpdater {
       });
   }
 
+  /** Checks now, then every few hours while the app runs. */
+  start(every = CHECK_EVERY) {
+    this.stop();
+    this.check(false);
+    this.timer = setInterval(() => this.check(false), every);
+    if (this.timer.unref) this.timer.unref();
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
   registerIpc(ipcMain) {
     ipcMain.handle('start-app-update', () => this.download());
     ipcMain.handle('install-app-update', () => this.install());
@@ -232,4 +270,4 @@ class AppUpdater {
   }
 }
 
-module.exports = { AppUpdater, isNewerVersion, pickAsset, WEBSITE_URL };
+module.exports = { AppUpdater, isNewerVersion, pickAsset, releaseFromPage, WEBSITE_URL };
