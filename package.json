@@ -12,6 +12,7 @@
     "build:win": "npm run build:base && npm run build:extension && electron-builder --win",
     "build:mac-x64": "node scripts/download-bins.js && npm run build:base && npm run build:extension && electron-builder --mac --x64",
     "build:mac-arm64": "node scripts/download-bins.js && npm run build:base && npm run build:extension && electron-builder --mac --arm64",
+    "release:mac": "node scripts/release-mac.js",
     "build:linux": "npm run build:base && npm run build:extension && electron-builder --linux",
     "build:all": "npm run build:base && npm run build:extension && electron-builder -wml",
     "build:aria2-mac": "node scripts/build-aria2-mac.js"
@@ -72,6 +73,9 @@
         "NSAppleEventsUsageDescription": "Aval asks System Events to shut down the Mac when your downloads are finished, only if you chose that in Settings."
       },
       "minimumSystemVersion": "12.0"
+    },
+    "dmg": {
+      "sign": true
     },
     "win": {
       "icon": "build/icon.png",
