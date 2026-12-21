@@ -598,7 +598,7 @@ export default function App() {
                   onClick={async () => {
                     const api = window.electronAPI as any;
                     if (api?.startAppUpdate) await api.startAppUpdate();
-                    else await api?.openExternalUrl?.('https://brahman1.github.io/DownloaderWebSite/');
+                    else await api?.openExternalUrl?.('https://avaldownloader.com/');
                   }}
                 >
                   {t('UPDATE_NOW')}
