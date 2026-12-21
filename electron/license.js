@@ -17,8 +17,9 @@ const GUMROAD_PRODUCT_ID = '67UAGcvNDYAVHVnVel0bQg==';
 const PCS_PER_LICENCE = 2;
 const MAX_ACTIVATIONS = PCS_PER_LICENCE + 1;
 const YEAR_MS = 365 * DAY_MS;
+// Our own address, which forwards to the shop: the shop page can move without an app update.
 const BUY_URLS = {
-  pro: 'https://brahimarabe.gumroad.com/l/aval-pro',
+  pro: 'https://avaldownloader.com/buy/',
 };
 const OFFLINE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 const REGISTRY_KEY = 'HKCU\\Software\\LiveAndVODDownloader';
