@@ -7,7 +7,7 @@ const https = require('https');
 const os = require('os');
 const path = require('path');
 
-const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
+const WEBSITE_URL = 'https://avaldownloader.com/';
 const RELEASES_API = 'https://api.github.com/repos/brahman1/DownloaderWebSite/releases/latest';
 // Without the API (limited to 60 requests an hour per address): the release page redirects to its tag.
 const RELEASES_PAGE = 'https://github.com/brahman1/DownloaderWebSite/releases/latest';

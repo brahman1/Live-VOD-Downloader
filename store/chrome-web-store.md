@@ -12,7 +12,7 @@ Chrome Web Store id: `kkkdbigafnabpocggnodbleaomhhejli` (in the app since 1.7.0)
 
 - **Category**: Workflow & Planning (Productivity)
 - **Language**: English (default); name and short description are localized in the package (en, fr, de, es, pt_BR).
-- **Homepage**: https://brahman1.github.io/DownloaderWebSite/
+- **Homepage**: https://avaldownloader.com/
 - **Support**: https://github.com/brahman1/DownloaderWebSite/issues
 
 ### Detailed description (English)
@@ -33,7 +33,7 @@ Private by design
 • No account, no analytics, no advertising.
 
 How to start
-1. Install Aval from https://brahman1.github.io/DownloaderWebSite/ and open it once.
+1. Install Aval from https://avaldownloader.com/ and open it once.
 2. Add this extension. It finds the app by itself.
 
 Only download content you have the right to download.
@@ -56,7 +56,7 @@ Privée par conception
 • Pas de compte, pas de mesure d'audience, pas de publicité.
 
 Pour commencer
-1. Installez Aval depuis https://brahman1.github.io/DownloaderWebSite/ et ouvrez-le une fois.
+1. Installez Aval depuis https://avaldownloader.com/ et ouvrez-le une fois.
 2. Ajoutez cette extension. Elle trouve l'app toute seule.
 
 Ne téléchargez que les contenus que vous avez le droit de télécharger.
@@ -92,7 +92,7 @@ Certifications: data is not sold or transferred to third parties, not used for p
 
 ### Privacy policy URL
 
-https://brahman1.github.io/DownloaderWebSite/privacy.html
+https://avaldownloader.com/privacy.html
 
 ## Microsoft Edge Add-ons
 
