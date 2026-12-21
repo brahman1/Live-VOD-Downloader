@@ -95,6 +95,13 @@ function verify(arch, app, dmg) {
     const first = out(run[0], run[1], { timeout: 60000 }).text.split('\n')[0];
     say(`  ${path.basename(tool)}: ${first.slice(0, 70)}`);
   }
+  // Safari's extension: there, from the same team, in its sandbox with the shared App Group.
+  const appex = path.join(app, 'Contents', 'PlugIns', 'AvalSafari.appex');
+  out('/usr/bin/codesign', ['--verify', '--strict', appex]);
+  if (!out('/usr/bin/codesign', ['-dv', appex]).text.includes(`TeamIdentifier=${TEAM_ID}`)) fail('AvalSafari.appex: not signed by the team.');
+  const rights = out('/usr/bin/codesign', ['-d', '--entitlements', '-', '--xml', appex]).text;
+  if (!rights.includes('com.apple.security.app-sandbox') || !rights.includes(`${TEAM_ID}.com.aval.shared`)) fail('AvalSafari.appex: sandbox or App Group missing.');
+  say('  Safari extension: signed, sandboxed, App Group shared with Aval.');
   if (notarize) {
     out('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]);
     out('/usr/sbin/spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', dmg]);

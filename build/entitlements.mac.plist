@@ -13,5 +13,10 @@
     <!-- "Shut down when done": System Events is asked to shut the Mac down. -->
     <key>com.apple.security.automation.apple-events</key>
     <true/>
+    <!-- Safari: the folder Aval shares with its Safari extension, where it leaves the pairing. -->
+    <key>com.apple.security.application-groups</key>
+    <array>
+        <string>85S9R3PNJT.com.aval.shared</string>
+    </array>
 </dict>
 </plist>

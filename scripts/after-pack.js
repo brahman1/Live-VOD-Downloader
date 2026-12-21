@@ -27,6 +27,8 @@ const TOOL_SHA256 = {
 };
 const CACHE = path.join(__dirname, '..', 'node_modules', '.cache', 'aval-mac-bin');
 const ARCH_NAMES = { 1: 'x64', 3: 'arm64', 4: 'universal' };
+const SAFARI_APPEX = path.join(__dirname, '..', 'dist-safari', 'AvalSafari.appex');
+const SAFARI_ENTITLEMENTS = path.join(__dirname, '..', 'safari', 'entitlements.plist');
 
 const sha256Of = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
@@ -83,12 +85,42 @@ function prepareMac(appPath, arch) {
   }
 }
 
+/**
+ * The identity electron-builder will sign the app with: the same one signs the Safari extension
+ * (an app extension must be signed before its app). Ad hoc ('-') for an unsigned test build.
+ */
+function signingIdentity(env = process.env) {
+  if (env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') return '-';
+  if (env.CSC_NAME) return env.CSC_NAME.startsWith('Developer ID Application:') ? env.CSC_NAME : `Developer ID Application: ${env.CSC_NAME}`;
+  const identities = execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' });
+  const found = /"(Developer ID Application: [^"]+\(85S9R3PNJT\))"/.exec(identities);
+  return found ? found[1] : '-';
+}
+
+/** Safari: AvalSafari.appex (scripts/build-safari.js) in Contents/PlugIns, signed for the sandbox. */
+function addSafariExtension(appPath, { appex = SAFARI_APPEX, identity = signingIdentity() } = {}) {
+  if (!fs.existsSync(path.join(appex, 'Contents', 'Info.plist'))) {
+    throw new Error('Missing dist-safari/AvalSafari.appex: run `node scripts/build-safari.js` (the build:mac-* scripts do).');
+  }
+  const target = path.join(appPath, 'Contents', 'PlugIns', 'AvalSafari.appex');
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  execFileSync('/usr/bin/ditto', [appex, target]);
+  const adHoc = identity === '-';
+  execFileSync('/usr/bin/codesign', ['--force', '--sign', identity, '--options', 'runtime',
+    adHoc ? '--timestamp=none' : '--timestamp', '--entitlements', SAFARI_ENTITLEMENTS, target], { stdio: 'inherit' });
+  console.log(`  • Safari extension signed (${adHoc ? 'ad hoc: Safari loads it only with unsigned extensions allowed' : identity})`);
+}
+
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return;
   const arch = ARCH_NAMES[context.arch] || String(context.arch);
   const appPath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
   prepareMac(appPath, arch);
+  addSafariExtension(appPath);
 };
 
 exports.prepareMac = prepareMac;
+exports.addSafariExtension = addSafariExtension;
+exports.signingIdentity = signingIdentity;
 exports.TOOL_SHA256 = TOOL_SHA256;

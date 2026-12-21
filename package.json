@@ -10,12 +10,13 @@
     "prebuild": "node scripts/download-bins.js",
     "build:base": "vite build",
     "build:win": "npm run build:base && npm run build:extension && electron-builder --win",
-    "build:mac-x64": "node scripts/download-bins.js && npm run build:base && npm run build:extension && electron-builder --mac --x64",
-    "build:mac-arm64": "node scripts/download-bins.js && npm run build:base && npm run build:extension && electron-builder --mac --arm64",
+    "build:mac-x64": "node scripts/download-bins.js && npm run build:base && npm run build:extension && node scripts/build-safari.js && electron-builder --mac --x64",
+    "build:mac-arm64": "node scripts/download-bins.js && npm run build:base && npm run build:extension && node scripts/build-safari.js && electron-builder --mac --arm64",
     "release:mac": "node scripts/release-mac.js",
     "build:linux": "npm run build:base && npm run build:extension && electron-builder --linux",
     "build:all": "npm run build:base && npm run build:extension && electron-builder -wml",
-    "build:aria2-mac": "node scripts/build-aria2-mac.js"
+    "build:aria2-mac": "node scripts/build-aria2-mac.js",
+    "build:safari": "node scripts/build-safari.js"
   },
   "build": {
     "appId": "com.brahim.liveandvoddownloader",
@@ -44,7 +45,7 @@
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.inherit.plist",
       "extraResources": [
         {
           "from": "bin",

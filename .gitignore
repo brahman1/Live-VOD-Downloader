@@ -25,3 +25,4 @@ dist-extension/
 
 # Store packages are built from dist-extension
 store/*.zip
+dist-safari/
