@@ -25,7 +25,8 @@ const binaries = require('./binaries');
 const { setupBackground, HIDDEN_FLAG } = require('./background');
 const { SiteLogin, SITES, browserUserAgent } = require('./site-login');
 const { applyMacMenu, windowChrome, offerMoveToApplications } = require('./mac-app');
-const { removeYtDlpLeftovers } = require('./temp-cleanup');
+const { scheduleLeftoverCleanup } = require('./temp-cleanup');
+const { oldestRunStart } = require('./yt-dlp-runs');
 
 // Force the same consistent userData path across all environments
 const appDataPath = path.join(app.getPath('appData'), 'LiveAndVODDownloader');
@@ -454,12 +455,9 @@ app.whenReady().then(async () => {
   // macOS: run from Applications, not from the disk image (the app quits and starts again there).
   if (await offerMoveToApplications({ app, dialog, store, language: getSettings().language })) return;
   refreshMacMenu();
-  // Temporary folders that stopped yt-dlp runs left behind (tens of MB each), cleared in the background.
-  setTimeout(() => {
-    removeYtDlpLeftovers()
-      .then(({ removed, failed }) => { if (removed || failed) console.log(`[Cleanup] yt-dlp temporary folders: ${removed} removed, ${failed} left.`); })
-      .catch(() => {});
-  }, 15000).unref();
+  // Temporary folders that stopped yt-dlp runs left behind (tens of MB each): cleared in the
+  // background soon after startup, then every hour without touching those of running downloads.
+  scheduleLeftoverCleanup({ oldestRunStart, log: (line) => console.log(line) });
   await license.init();
   license.registerIpc(ipcMain, (url) => shell.openExternal(url));
 

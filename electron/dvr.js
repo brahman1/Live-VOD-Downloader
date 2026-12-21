@@ -1,6 +1,7 @@
 'use strict';
 
 const { ytDlpProcess } = require('./js-runtime');
+const { trackRun } = require('./yt-dlp-runs');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const { isDownloadLink } = require('./url-router');
@@ -47,7 +48,7 @@ function isLiveNow(ytDlpPath, url, extraArgs = [], spawnFn = spawn) {
     };
     let proc;
     try {
-      proc = spawnFn(ytDlpPath, ...ytDlpProcess(ytDlpPath, [url, '--simulate', '--no-playlist', '--print', 'is_live', '--quiet', ...extraArgs], { windowsHide: true }));
+      proc = trackRun(spawnFn(ytDlpPath, ...ytDlpProcess(ytDlpPath, [url, '--simulate', '--no-playlist', '--print', 'is_live', '--quiet', ...extraArgs], { windowsHide: true })));
     } catch (_) {
       resolve(false);
       return;

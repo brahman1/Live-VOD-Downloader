@@ -1,6 +1,7 @@
 'use strict';
 
 const { ytDlpProcess } = require('./js-runtime');
+const { trackRun } = require('./yt-dlp-runs');
 const { ownGroup, signalTree } = require('./process-tree');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
@@ -119,8 +120,8 @@ class TwitchTasks {
 
   _capture(bin, args, timeout) {
     return new Promise((resolve) => {
-      execFile(bin, ...ytDlpProcess(bin, args, { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024 }),
-        (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout || ''), stderr: String(stderr || '') }));
+      trackRun(execFile(bin, ...ytDlpProcess(bin, args, { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024 }),
+        (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout || ''), stderr: String(stderr || '') })));
     });
   }
 
@@ -162,7 +163,7 @@ class TwitchTasks {
         if (this.processes.get(task.id) === proc) this.processes.delete(task.id);
         resolve({ code, errors });
       };
-      const proc = spawn(bin, ...ytDlpProcess(bin, args, ownGroup({ windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })));
+      const proc = trackRun(spawn(bin, ...ytDlpProcess(bin, args, ownGroup({ windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }))));
       this.processes.set(task.id, proc);
       proc.stdout.on('data', onOutput);
       proc.stderr.on('data', (data) => { errors = (errors + data).slice(-4000); });

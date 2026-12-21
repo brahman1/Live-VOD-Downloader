@@ -1,4 +1,5 @@
 const { ytDlpProcess } = require('./js-runtime');
+const { trackRun } = require('./yt-dlp-runs');
 const { ownGroup, signalTree } = require('./process-tree');
 const { app } = require('electron');
 const { spawn, exec, spawnSync } = require('child_process');
@@ -457,7 +458,7 @@ class YtDlpManager {
     
     const ytDlpPath = this.getYtDlpPath();
         
-    const proc = spawn(ytDlpPath, ['-U']);
+    const proc = trackRun(spawn(ytDlpPath, ['-U']));
     
     proc.stdout.on('data', (data) => this.sendLog(null, data));
     proc.stderr.on('data', (data) => this.sendLog(null, `[UPDATE ERR] ${data}`));
@@ -777,7 +778,7 @@ class YtDlpManager {
 
     try {
       // Its own process group on macOS/Linux: stopping it also stops the ffmpeg it runs.
-      const proc = spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, args, ownGroup()));
+      const proc = trackRun(spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, args, ownGroup())));
       this.processes.set(id, proc);
       if (options.isLive) this._startLiveMonitor(id, workDir);
       
