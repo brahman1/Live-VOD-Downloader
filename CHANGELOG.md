@@ -10,6 +10,7 @@
 
 ### Changed
 - The extension speaks the app's language (English or French).
+- The licence window says which plan you are on. With an active licence, it shows "Aval Pro is active on this PC" instead of asking for a key.
 - cookies.txt files are now under "Other methods (advanced)" where the app offers its own sign-in.
 
 To get the new extension, update it in your browser: reload it from the folder shown in the app, or wait for the Chrome Web Store update.
@@ -26,6 +27,7 @@ To get the new extension, update it in your browser: reload it from the folder s
 
 ### Modifié
 - L'extension parle la langue de l'app (anglais ou français).
+- La fenêtre de licence indique votre plan. Avec une licence active, elle affiche « Aval Pro est active sur ce PC » au lieu de demander une clé.
 - Les fichiers cookies.txt sont rangés sous « Autres méthodes (avancé) » là où l'app propose sa propre connexion.
 
 Pour avoir la nouvelle extension, mettez-la à jour dans votre navigateur : rechargez-la depuis le dossier indiqué dans l'app, ou attendez la mise à jour du Chrome Web Store.
