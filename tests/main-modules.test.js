@@ -9,7 +9,7 @@ const { EventEmitter } = require('events');
 const { SimpleStore } = require('../electron/simple-store');
 const { License, TrialClock, tierFromMeta } = require('../electron/license');
 const { limitsFor, TRIAL_DAYS } = require('../electron/plan');
-const { AppUpdater, isNewerVersion, pickAsset, releaseFromPage } = require('../electron/app-updater');
+const { AppUpdater, isNewerVersion, pickAsset, releaseFromPage, installerName } = require('../electron/app-updater');
 const { isLiveNow, makeWatchItem, MAX_WATCHLIST } = require('../electron/dvr');
 const { readAuthToken, channelsFromResponses } = require('../electron/twitch-follows');
 
@@ -172,6 +172,14 @@ test('update versions and release assets', () => {
   ];
   assert.deepEqual(pickAsset(assets, 'win32', 'x64'), { asset: assets[2], checksum: assets[3] });
   assert.deepEqual(pickAsset(assets, 'darwin', 'arm64'), { asset: assets[1], checksum: null });
+  // An Intel Mac never gets the Apple Silicon image, whatever the order of the files.
+  const macs = [{ name: 'Aval_macOS_arm64.dmg' }, { name: 'Aval_macOS_arm64.dmg.sha256' }, { name: 'Aval_macOS_x64.dmg' }, { name: 'Aval_macOS_x64.dmg.sha256' }];
+  assert.deepEqual(pickAsset(macs, 'darwin', 'x64'), { asset: macs[2], checksum: macs[3] });
+  assert.deepEqual(pickAsset(macs, 'darwin', 'arm64'), { asset: macs[0], checksum: macs[1] });
+  assert.deepEqual(pickAsset([macs[0], macs[1]], 'darwin', 'x64'), { asset: null, checksum: null }, 'no Intel image: the website');
+  assert.equal(installerName('darwin', 'arm64'), 'Aval_macOS_arm64.dmg');
+  assert.equal(installerName('darwin', 'x64'), 'Aval_macOS_x64.dmg');
+  assert.equal(installerName('win32', 'x64'), 'Aval_Setup.exe');
   const windowsOnly = [{ name: 'App_Setup.exe' }, { name: 'App_Setup.exe.sha256' }];
   assert.deepEqual(pickAsset(windowsOnly, 'darwin', 'arm64'), { asset: null, checksum: null }, 'a Mac is never offered the Windows installer');
   assert.deepEqual(pickAsset(windowsOnly, 'linux', 'x64'), { asset: null, checksum: null });
@@ -286,10 +294,12 @@ test('without the GitHub API, the update is found from the release page and noti
   await updater.check(true);
   const found = sent.filter(([channel]) => channel === 'app-update-available').map(([, payload]) => payload);
   assert.equal(found[0].version, '99.0.0');
-  assert.equal(found[0].isDirectDownload, process.platform === 'win32');
-  if (process.platform === 'win32') {
-    assert.equal(found[0].downloadUrl, 'https://github.com/brahman1/DownloaderWebSite/releases/download/v99.0.0/Aval_Setup.exe');
-    assert.equal(found[0].checksumUrl, 'https://github.com/brahman1/DownloaderWebSite/releases/download/v99.0.0/Aval_Setup.exe.sha256');
+  // This system's own installer and its .sha256 (Aval_Setup.exe on Windows, the Mac's own .dmg).
+  const name = installerName();
+  assert.equal(found[0].isDirectDownload, process.platform === 'win32' || process.platform === 'darwin');
+  if (found[0].isDirectDownload) {
+    assert.equal(found[0].downloadUrl, `https://github.com/brahman1/DownloaderWebSite/releases/download/v99.0.0/${name}`);
+    assert.equal(found[0].checksumUrl, `https://github.com/brahman1/DownloaderWebSite/releases/download/v99.0.0/${name}.sha256`);
   }
   assert.deepEqual(notified, ['99.0.0']);
 });

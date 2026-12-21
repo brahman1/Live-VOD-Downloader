@@ -13,6 +13,14 @@ const RELEASES_API = 'https://api.github.com/repos/brahman1/DownloaderWebSite/re
 const RELEASES_PAGE = 'https://github.com/brahman1/DownloaderWebSite/releases/latest';
 const RELEASE_FILES = 'https://github.com/brahman1/DownloaderWebSite/releases/download';
 const INSTALLER_NAME = 'Aval_Setup.exe';
+/** The installer each system downloads, as published with every release. */
+function installerName(platform = os.platform(), arch = os.arch()) {
+  if (platform === 'darwin') return `Aval_macOS_${arch === 'arm64' ? 'arm64' : 'x64'}.dmg`;
+  if (platform === 'win32') return INSTALLER_NAME;
+  return 'Aval_Linux.zip';
+}
+// A Mac's architecture in file names; a file naming the other one is never offered.
+const MAC_ARCH_WORDS = { arm64: ['arm64', 'aarch64', 'apple-silicon'], x64: ['x64', 'x86_64', 'intel'] };
 const AUTO_COOLDOWN = 5 * 60 * 1000;
 // The app often stays in the tray for days: it looks again this often.
 const CHECK_EVERY = 6 * 60 * 60 * 1000;
@@ -32,14 +40,20 @@ function isNewerVersion(latest, current) {
 /** Release asset for this platform (+ its .sha256 file), as published on GitHub. */
 function pickAsset(assets = [], platform = os.platform(), arch = os.arch()) {
   const ext = platform === 'win32' ? '.exe' : platform === 'darwin' ? '.dmg' : '.zip';
-  const archKeywords = arch === 'arm64' ? ['arm64', 'aarch64', 'm1'] : ['x64', 'intel', 'mac'];
   const matching = assets.filter(a => a.name.toLowerCase().endsWith(ext));
   // No file for this platform: the website is offered instead, never another OS's installer.
   let best = null;
-  if (matching.length > 0) {
-    best = platform === 'darwin' && matching.length > 1
-      ? matching.find(a => archKeywords.some(kw => a.name.toLowerCase().includes(kw))) || matching[0]
-      : matching[0];
+  if (platform === 'darwin') {
+    // This Mac's own disk image (or a universal one); never the other architecture's.
+    const own = MAC_ARCH_WORDS[arch === 'arm64' ? 'arm64' : 'x64'];
+    const other = MAC_ARCH_WORDS[arch === 'arm64' ? 'x64' : 'arm64'];
+    const names = (a) => a.name.toLowerCase();
+    best = matching.find(a => names(a) === installerName(platform, arch).toLowerCase())
+      || matching.find(a => own.some(word => names(a).includes(word)) && !other.some(word => names(a).includes(word)))
+      || matching.find(a => names(a).includes('universal'))
+      || null;
+  } else if (matching.length > 0) {
+    best = matching[0];
   }
   const checksum = best && assets.find(a => a.name.toLowerCase() === `${best.name}.sha256`.toLowerCase());
   return { asset: best, checksum: checksum || null };
@@ -50,17 +64,18 @@ function pickAsset(assets = [], platform = os.platform(), arch = os.arch()) {
  * release publishes a SHA-256 file; the installer is checked against it.
  */
 /** The latest release from its page's redirect, when the API refuses: same files, no notes. */
-async function releaseFromPage(fetchFn) {
+async function releaseFromPage(fetchFn, platform = os.platform(), arch = os.arch()) {
   const res = await fetchFn(RELEASES_PAGE, { method: 'HEAD', redirect: 'manual', headers: { 'User-Agent': 'Aval-App' } });
   const location = res.headers && res.headers.get ? res.headers.get('location') || '' : '';
   const tag = (location.match(/\/releases\/tag\/([^/?#]+)/) || [])[1];
   if (!tag) return null;
   const file = (name) => ({ name, browser_download_url: `${RELEASE_FILES}/${tag}/${name}` });
-  return { tag_name: decodeURIComponent(tag), body: '', assets: [file(INSTALLER_NAME), file(`${INSTALLER_NAME}.sha256`)] };
+  const name = installerName(platform, arch);
+  return { tag_name: decodeURIComponent(tag), body: '', assets: [file(name), file(`${name}.sha256`)] };
 }
 
 class AppUpdater {
-  constructor({ getWindow, fetchFn = globalThis.fetch, launch, onNewVersion = () => {}, getVersion = () => app.getVersion() }) {
+  constructor({ getWindow, fetchFn = globalThis.fetch, launch, onNewVersion = () => {}, getVersion = () => app.getVersion(), macInstaller }) {
     this.getWindow = getWindow;
     this.getVersion = getVersion;
     // Called once per new version found (a desktop notification while the window is hidden).
@@ -69,6 +84,8 @@ class AppUpdater {
     this.timer = null;
     // Opens a file the way Explorer does; resolves to '' when it started.
     this.launch = launch || (file => shell.openPath(file));
+    // macOS: checks the new app and swaps it in once this one has quit (see mac-update.js).
+    this.macInstaller = macInstaller || require('./mac-update');
     this.fetchFn = fetchFn;
     this.latest = null;
     this.lastCheckTime = 0;
@@ -225,6 +242,7 @@ class AppUpdater {
       this._send('app-update-error', 'UPDATE_CHECKSUM_MISMATCH');
       return;
     }
+    if (os.platform() === 'darwin' && path.extname(file).toLowerCase() === '.dmg') return this._installMac(file);
     if (os.platform() !== 'win32' || path.extname(file).toLowerCase() !== '.exe') {
       shell.showItemInFolder(file);
       app.quit();
@@ -240,6 +258,25 @@ class AppUpdater {
         this._send('app-update-error', 'UPDATE_LAUNCH_FAILED');
         try { shell.showItemInFolder(file); } catch { /* the folder stays reachable from the website */ }
       });
+  }
+
+  /**
+   * macOS: the new Aval.app replaces this one and starts by itself. If it cannot (not in a
+   * folder the user may write to, a test build, a signature that does not match...), the disk
+   * image opens in the Finder for the usual drag to Applications. Either way the app quits.
+   */
+  async _installMac(file) {
+    try {
+      const staged = await this.macInstaller.stageUpdate({ dmg: file });
+      this._log('Update checked and ready: Aval restarts');
+      this.macInstaller.scheduleSwap(staged);
+    } catch (error) {
+      this._log(`Installing by itself is not possible (${error.message}): opening the disk image`);
+      // shell.openPath answers with an error text: then the image is at least shown in the Finder.
+      const failed = await Promise.resolve(this.launch(file)).catch(() => 'failed');
+      if (failed) shell.showItemInFolder(file);
+    }
+    app.quit();
   }
 
   /** Checks now, then every few hours while the app runs. */
@@ -270,4 +307,4 @@ class AppUpdater {
   }
 }
 
-module.exports = { AppUpdater, isNewerVersion, pickAsset, releaseFromPage, WEBSITE_URL };
+module.exports = { AppUpdater, isNewerVersion, pickAsset, releaseFromPage, installerName, WEBSITE_URL };
