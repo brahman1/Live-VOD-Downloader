@@ -1,6 +1,7 @@
 'use strict';
 
 const { execSync, execFileSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -17,6 +18,12 @@ const GUMROAD_PRODUCT_ID = '67UAGcvNDYAVHVnVel0bQg==';
 const PCS_PER_LICENCE = 2;
 const MAX_ACTIVATIONS = PCS_PER_LICENCE + 1;
 const YEAR_MS = 365 * DAY_MS;
+// The offline grace period relies on what the last online check left in the settings file. That
+// record is sealed for this computer and user, so typing it by hand or copying it from another PC
+// unlocks nothing. Not a secret against someone reading the app's code: it stops the easy trick.
+const SEAL_PEPPER = 'aval-licence-seal-v1:7f3c9a51e2b84d06';
+// Clocks differ a little: a check dated up to 5 minutes ahead still counts.
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
 // Our own address, which forwards to the shop: the shop page can move without an app update.
 const BUY_URLS = {
   pro: 'https://avaldownloader.com/buy/',
@@ -54,6 +61,18 @@ function readPurchase(purchase, now = Date.now()) {
   const expiresAt = yearly ? (Number.isFinite(soldAt) ? soldAt + YEAR_MS : 0) : null;
   if (expiresAt !== null && expiresAt <= now) return { error: 'LICENSE_EXPIRED', expiresAt };
   return { expiresAt };
+}
+
+/** Key of the seal: this computer and this user account. */
+function sealKey() {
+  let user = '';
+  try { user = os.userInfo().username; } catch (_) { /* no user name */ }
+  return crypto.createHash('sha256').update([SEAL_PEPPER, os.hostname(), user, os.homedir(), os.platform()].join('\n')).digest();
+}
+
+/** Seal of the last online check: the key, when it was checked, and when a 1-year licence ends. */
+function sealOf(key, checkedAt, expiresAt) {
+  return crypto.createHmac('sha256', sealKey()).update([key, checkedAt, expiresAt || ''].join('|')).digest('hex');
 }
 
 /**
@@ -183,9 +202,8 @@ class License {
     if (!key || typeof key !== 'string') return { valid: false, status: 'FREE' };
     const cleanKey = key.trim();
 
+    // Development builds only (see main.js): for this run, never saved.
     if (isManualActivation && this.masterKeys.includes(cleanKey.toLowerCase())) {
-      this.store.set('last_validation', Date.now());
-      this.store.set('license_key', cleanKey);
       return { valid: true, status: 'ELITE', master: true };
     }
 
@@ -207,22 +225,27 @@ class License {
         const counted = await this._verify(cleanKey, true);
         if (!counted || !counted.success) return refuse('LICENSE_INVALID');
       }
-      this.store.set('last_validation', this.now());
+      const checkedAt = this.now();
+      this.store.set('last_validation', checkedAt);
       this.store.set('license_key', cleanKey);
       this.store.set('license_instance', 'gumroad');
-      this.store.set('license_tier', 'PRO');
+      this.store.delete('license_tier');
       if (purchase.expiresAt) this.store.set('license_expires_at', purchase.expiresAt);
       else this.store.delete('license_expires_at');
+      this.store.set('license_seal', sealOf(cleanKey, checkedAt, purchase.expiresAt));
       return { valid: true, status: 'PRO' };
     } catch (_) {
-      // Offline: a key validated in the last 7 days stays valid, until a 1-year licence ends.
-      const lastValid = this.store.get('last_validation');
+      // Offline: a key checked online on this PC in the last 7 days stays valid, until a 1-year
+      // licence ends. Only a sealed record counts, never one dated in the future.
+      const lastValid = Number(this.store.get('last_validation'));
       const savedKey = this.store.get('license_key');
       const expiresAt = this.store.get('license_expires_at', null);
       const now = this.now();
       if (expiresAt && expiresAt <= now) return refuse('LICENSE_EXPIRED');
-      if (savedKey && savedKey === cleanKey && lastValid && now - lastValid < OFFLINE_GRACE_MS) {
-        return { valid: true, status: this.store.get('license_tier', 'PRO'), offline: true };
+      const sealed = typeof this.store.get('license_seal') === 'string'
+        && this.store.get('license_seal') === sealOf(savedKey, lastValid, expiresAt);
+      if (savedKey && savedKey === cleanKey && sealed && lastValid <= now + CLOCK_SKEW_MS && now - lastValid < OFFLINE_GRACE_MS) {
+        return { valid: true, status: 'PRO', offline: true };
       }
       return refuse('LICENSE_OFFLINE_EXPIRED');
     }
@@ -244,7 +267,7 @@ class License {
   }
 
   _forget() {
-    for (const key of ['license_key', 'license_instance', 'last_validation', 'license_tier', 'license_expires_at']) this.store.delete(key);
+    for (const key of ['license_key', 'license_instance', 'last_validation', 'license_tier', 'license_expires_at', 'license_seal']) this.store.delete(key);
   }
 
   /** Removes the licence from this PC. Its activation stays counted: Gumroad cannot give it back. */
@@ -265,6 +288,17 @@ class License {
     const result = await this.validate(savedKey, false);
     this.tier = result.valid ? result.status : 'FREE';
     if (!result.valid) this._forget();
+  }
+
+  /**
+   * Checks the saved key again while the app runs (it can stay open for weeks in the tray):
+   * a refunded key, or a 1-year licence that has ended, stops unlocking Pro.
+   */
+  async refresh() {
+    const savedKey = this.store.get('license_key');
+    if (this.tier === 'FREE' || !savedKey || typeof savedKey !== 'string') return;
+    const result = await this.validate(savedKey, false);
+    this.tier = result.valid ? result.status : 'FREE';
   }
 
   async activate(key) {

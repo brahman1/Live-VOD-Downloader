@@ -32,6 +32,12 @@
       "package.json"
     ],
     "asar": true,
+    "electronFuses": {
+      "enableNodeCliInspectArguments": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "asarUnpack": [
       "**/*/ffmpeg-static/*",
       "**/*/ffprobe-static/*"

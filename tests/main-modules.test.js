@@ -92,6 +92,60 @@ test('invalid keys, the offline grace period and development keys', async () => 
   }
 });
 
+test('the offline grace period only trusts what an online check left on this computer', async () => {
+  const service = licenceService();
+  service.online = false;
+  const { dir, store, license } = licenseWith(service.fetch);
+  try {
+    // Typed by hand, with the licence service blocked: a check "in the future", any level.
+    store.set('license_key', 'MADE-UP');
+    store.set('license_instance', 'gumroad');
+    store.set('license_tier', 'ELITE');
+    store.set('last_validation', Date.now() + 10 * 365 * DAY);
+    await license.init();
+    assert.equal(license.status, 'FREE', 'a hand-made record unlocks nothing');
+    assert.equal(store.get('license_key', null), null);
+
+    service.online = true;
+    assert.equal((await license.activate('GOOD')).status, 'PRO');
+    service.online = false;
+    store.set('license_tier', 'ELITE');
+    await license.init();
+    assert.equal(license.status, 'PRO', 'a real check stays valid offline, at the level Gumroad sells');
+
+    store.set('last_validation', store.get('last_validation') + 3 * DAY);
+    await license.init();
+    assert.equal(license.status, 'FREE', 'moving the check date breaks the seal');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('development keys last one run and are never saved as a licence', async () => {
+  const { dir, store, license } = licenseWith(licenceService().fetch);
+  try {
+    assert.equal((await license.activate('DEV-KEY')).status, 'ELITE');
+    assert.equal(store.get('license_key', null), null);
+    await license.init();
+    assert.equal(license.status, 'FREE');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a key refunded while the app runs stops unlocking Pro at the next check', async () => {
+  const service = licenceService();
+  const { dir, license } = licenseWith(service.fetch);
+  try {
+    assert.equal((await license.activate('GOOD')).status, 'PRO');
+    service.purchase.refunded = true;
+    await license.refresh();
+    assert.equal(license.status, 'FREE');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a key sold for another product is refused without counting an activation", async () => {
   const service = licenceService({ product: 'another-product' });
   const { dir, license } = licenseWith(service.fetch);

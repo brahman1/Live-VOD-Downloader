@@ -28,6 +28,12 @@ const { applyMacMenu, windowChrome, offerMoveToApplications } = require('./mac-a
 const { scheduleLeftoverCleanup } = require('./temp-cleanup');
 const { oldestRunStart } = require('./yt-dlp-runs');
 
+// The installed app does not start with debugging switches: they would let anyone drive it from
+// outside (the licence included). Development runs keep them.
+if (app.isPackaged && process.argv.some(arg => /^--(inspect|remote-debugging|js-flags)/i.test(arg))) {
+  process.exit(1); // at once: nothing below may run (the single-instance lock would wake the open app)
+}
+
 // Force the same consistent userData path across all environments
 const appDataPath = path.join(app.getPath('appData'), 'LiveAndVODDownloader');
 app.setPath('userData', appDataPath);
@@ -64,11 +70,12 @@ let safariPairing = null;
 let dvr = null;
 let background = null;
 
-// Development-only license overrides come from the environment, never from the build.
+// Development-only license overrides come from the environment, and only when running from the
+// sources: the installed app ignores them, whatever its environment holds.
 const license = new License({
   store,
   userDataDir: appDataPath,
-  masterKeys: (process.env.LIVEVOD_MASTER_KEYS || '').split(',').map(key => key.trim()).filter(Boolean),
+  masterKeys: app.isPackaged ? [] : (process.env.LIVEVOD_MASTER_KEYS || '').split(',').map(key => key.trim()).filter(Boolean),
 });
 const updater = new AppUpdater({
   getWindow: () => mainWindow,
@@ -190,6 +197,8 @@ function createWindow({ hidden = false } = {}) {
       // The preload only uses contextBridge/ipcRenderer, so the renderer can be fully sandboxed.
       sandbox: true,
       webviewTag: false,
+      // No developer tools in the installed app: they would let the window go around its own screens.
+      devTools: isDev,
       // The window keeps the download list up to date while hidden.
       backgroundThrottling: false,
     },
@@ -210,7 +219,8 @@ function createWindow({ hidden = false } = {}) {
     if (url !== mainWindow.webContents.getURL()) event.preventDefault();
   });
 
-  if (isDev || process.env.VITE_DEV_SERVER_URL) {
+  // Only from the sources: the installed app always loads its own files.
+  if (isDev) {
     const devServerUrl = 'http://localhost:5173';
     mainWindow.loadURL(devServerUrl);
   } else {
@@ -455,6 +465,9 @@ app.whenReady().then(async () => {
   // macOS: run from Applications, not from the disk image (the app quits and starts again there).
   if (await offerMoveToApplications({ app, dialog, store, language: getSettings().language })) return;
   refreshMacMenu();
+  // Windows and Linux: the window has no menu bar of its own, and Electron's default one opens the
+  // developer tools (Ctrl+Shift+I). Copy and paste in text fields work without it.
+  if (process.platform !== 'darwin' && !isDev) Menu.setApplicationMenu(null);
   // Temporary folders that stopped yt-dlp runs left behind (tens of MB each): cleared in the
   // background soon after startup, then every hour without touching those of running downloads.
   scheduleLeftoverCleanup({ oldestRunStart, log: (line) => console.log(line) });
@@ -486,6 +499,8 @@ app.whenReady().then(async () => {
     return result;
   });
   setInterval(followPlan, 10 * 60 * 1000).unref();
+  // The key is checked again every 12 hours while the app runs, not only at startup.
+  setInterval(() => license.refresh().then(followPlan, () => {}), 12 * 60 * 60 * 1000).unref();
 
   // yt-dlp goes through the user's proxy for live checks too (no speed limit there).
   const liveCheckArgs = () => networkArguments({ ...getSettings(), speedLimitKBps: 0 });
