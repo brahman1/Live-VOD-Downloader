@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.6.5
+
+### New
+- **The browser extension (3.3.0) offers a download on what you point at**: a video thumbnail (YouTube home and channel pages) sends that video, a video in a feed (X, Instagram, Facebook) sends its post, without opening it first.
+- **Images**: a "Download image" button on large images, and the right-click menu works on images too. On X, the image is taken in its original size.
+- **Import Twitch follows with the Twitch account signed in to the app**: no cookies.txt to export any more.
+
+### Changed
+- The extension speaks the app's language (English or French).
+- cookies.txt files are now under "Other methods (advanced)" where the app offers its own sign-in.
+
+To get the new extension, update it in your browser: reload it from the folder shown in the app, or wait for the Chrome Web Store update.
+
+---
+
+## 1.6.5 (français)
+
+### Nouveau
+- **L'extension du navigateur (3.3.0) propose le téléchargement de ce que vous survolez** : une miniature de vidéo (accueil et pages de chaînes YouTube) envoie cette vidéo, une vidéo dans un fil (X, Instagram, Facebook) envoie son post, sans avoir à l'ouvrir.
+- **Images** : un bouton « Télécharger l'image » sur les grandes images, et le menu du clic droit fonctionne aussi sur les images. Sur X, l'image est prise en taille d'origine.
+- **Import des suivis Twitch avec le compte Twitch connecté dans l'app** : plus de fichier cookies.txt à exporter.
+
+### Modifié
+- L'extension parle la langue de l'app (anglais ou français).
+- Les fichiers cookies.txt sont rangés sous « Autres méthodes (avancé) » là où l'app propose sa propre connexion.
+
+Pour avoir la nouvelle extension, mettez-la à jour dans votre navigateur : rechargez-la depuis le dossier indiqué dans l'app, ou attendez la mise à jour du Chrome Web Store.
+
+---
+
 ## 1.6.4
 
 ### New

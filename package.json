@@ -1,6 +1,6 @@
 {
   "name": "live-and-vod-downloader",
-  "version": "1.6.4",
+  "version": "1.6.5",
   "main": "electron/main.js",
   "scripts": {
     "dev": "concurrently -k \"cross-env BROWSER=none vite\" \"npm run dev:electron\"",
