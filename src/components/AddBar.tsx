@@ -196,7 +196,8 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
       // through the extension (the user says yes in the browser, once or for good).
       if (!data.success && COOKIE_FIXABLE.includes(data.errorCode || '') && browser !== 'file' && window.electronAPI.browserSession) {
         const linked = await window.electronAPI.nativeStatus?.().catch(() => null);
-        if (linked && linked.browsers > 0) {
+        // (Safari: a sign-in the user shared from the extension's popup.)
+        if (linked && (linked.browsers > 0 || (linked.shared || 0) > 0)) {
           setAskingBrowser(true);
           const session: { file?: string; error?: string } = await window.electronAPI.browserSession(targetUrl).catch(() => ({ error: 'FAILED' }));
           setAskingBrowser(false);

@@ -9,7 +9,7 @@ const ORIGIN = 'chrome-extension://abcdefghijklmnop';
 
 async function startBridge() {
   let token = '';
-  const received = { intercept: [], links: [] };
+  const received = { intercept: [], links: [], sessions: [] };
   const bridge = new BridgeServer({
     getToken: () => token,
     setToken: (value) => { token = value; },
@@ -17,6 +17,7 @@ async function startBridge() {
     getLanguage: () => 'fr',
     onIntercept: (data) => received.intercept.push(data),
     onLinks: (data) => received.links.push(data),
+    onSession: (data) => received.sessions.push(data),
   });
   const port = await bridge.listen([0]);
   const call = (path, { method = 'POST', body, auth, origin = ORIGIN } = {}) => fetch(`http://127.0.0.1:${port}${path}`, {
@@ -119,4 +120,26 @@ test('links are validated, deduplicated and capped', () => {
   assert.equal(injected.cookies, 'a=1X-Evil: 1');
   const many = sanitizeLinks({ links: Array.from({ length: 900 }, (_, i) => ({ url: `https://x.example/${i}.bin` })) });
   assert.equal(many.links.length, 500);
+});
+
+test('Safari: its extension origin is answered, and a shared sign-in needs the token', async () => {
+  const { bridge, call, received } = await startBridge();
+  const SAFARI = 'safari-web-extension://4c1e8a5e-62d1-4a3b-9d2e-0123456789ab';
+  try {
+    assert.equal((await call('/ping', { origin: SAFARI })).status, 200);
+    assert.equal((await call('/ping', { origin: 'safari-web-extension://evil.example/x' })).status, 403);
+    const token = bridge.tokenForExtension();
+    const session = { url: 'https://www.instagram.com/p/x/', domains: ['instagram.com', '.Instagram.com', 'bad domain'], cookies: [{ domain: '.instagram.com', name: 'sessionid', value: 'v' }] };
+    assert.equal((await call('/session', { origin: SAFARI, body: session })).status, 401, 'never without the token');
+    assert.equal(received.sessions.length, 0);
+    assert.equal((await call('/session', { origin: SAFARI, body: session, auth: token })).status, 200);
+    assert.deepEqual(received.sessions[0].domains, ['instagram.com']);
+    assert.equal(received.sessions[0].url, 'https://www.instagram.com/p/x/');
+    const empty = await call('/session', { origin: SAFARI, body: { ...session, cookies: [] }, auth: token });
+    assert.equal(empty.status, 400);
+    assert.equal((await empty.json()).error, 'NO_SESSION');
+    assert.equal((await call('/session', { origin: SAFARI, body: { ...session, url: 'file:///etc/passwd' }, auth: token })).status, 400);
+  } finally {
+    bridge.close();
+  }
 });

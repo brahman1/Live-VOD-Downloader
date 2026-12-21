@@ -12,7 +12,9 @@ const { probeUrl } = require('./url-router');
 const { verifyFile } = require('./checksum');
 const { grabSite } = require('./site-grabber');
 const { BridgeServer, sanitizeLinks } = require('./bridge-server');
-const { NativeBridge, toNetscape } = require('./native-bridge');
+const { NativeBridge, toNetscape, cleanCookies } = require('./native-bridge');
+const { SafariPairing, SharedSessions, TEAM_ID } = require('./safari-link');
+const macUpdate = require('./mac-update');
 const { installNativeHost, isAllowedCaller } = require('./native-setup');
 const { setupDesktopIntegration } = require('./desktop-integration');
 const { License } = require('./license');
@@ -50,7 +52,13 @@ let bridge = null;
 let nativeBridge = null;
 // One site's browser cookies, kept only while the app runs (deleted at start and at quit).
 const browserSessionDir = path.join(appDataPath, 'browser-sessions');
-const forgetBrowserSessions = () => { try { fs.rmSync(browserSessionDir, { recursive: true, force: true }); } catch (_) { /* in use */ } };
+// Safari: sign-ins the user shared from the extension's popup, in the same folder.
+const sharedSessions = new SharedSessions({ dir: browserSessionDir, toNetscape, cleanCookies });
+const forgetBrowserSessions = () => {
+  sharedSessions.clear();
+  try { fs.rmSync(browserSessionDir, { recursive: true, force: true }); } catch (_) { /* in use */ }
+};
+let safariPairing = null;
 let dvr = null;
 let background = null;
 
@@ -297,11 +305,15 @@ ipcMain.handle('bridge-status', () => ({
   paired: bridge ? bridge.isPaired() : false,
 }));
 ipcMain.handle('bridge-pairing-code', () => (bridge ? bridge.createPairingCode() : null));
-ipcMain.handle('native-status', () => ({ browsers: nativeBridge ? nativeBridge.connected().length : 0 }));
+const nativeStatus = () => ({ browsers: nativeBridge ? nativeBridge.connected().length : 0, shared: sharedSessions.size });
+ipcMain.handle('native-status', () => nativeStatus());
 
 // When a link needs an account: the session of a browser where the user is signed in,
 // for that site only and with the user's consent in the browser. Written for yt-dlp.
 ipcMain.handle('browser-session', async (_event, url) => {
+  // Shared by the user from Safari for this site: no need to ask a browser.
+  const shared = sharedSessions.fileFor(url);
+  if (shared) return { file: shared };
   if (!nativeBridge) return { error: 'NO_EXTENSION' };
   const answer = await nativeBridge.cookiesFor(String(url || ''));
   if (!answer.cookies) return { error: answer.error || 'NO_SESSION' };
@@ -318,6 +330,7 @@ ipcMain.handle('bridge-revoke', () => {
   if (bridge) bridge.revoke();
   // Extensions on the native channel are Aval's own: they get the new token at once.
   if (nativeBridge) nativeBridge.refresh();
+  if (safariPairing) safariPairing.refresh();
   return { port: bridge ? bridge.port : null, paired: false };
 });
 
@@ -328,6 +341,7 @@ ipcMain.handle('set-settings', (_event, patch) => {
   if (desktop) desktop.onSettingsChanged();
   if (background) background.onSettingsChanged();
   if (nativeBridge) nativeBridge.refresh();
+  if (safariPairing) safariPairing.refresh();
   applyTheme();
   refreshMacMenu();
   return next;
@@ -618,6 +632,12 @@ app.whenReady().then(async () => {
       sendToRenderer('browser-links', data);
       focusMainWindow();
     },
+    // Safari: a sign-in the user shared from the popup (the cookies are never logged).
+    onSession: (data) => {
+      const { count } = sharedSessions.add(data);
+      console.log(`[Bridge] sign-in shared for ${data.domains[0]} (${count} cookies)`);
+      sendToRenderer('native-status', nativeStatus());
+    },
   });
   forgetBrowserSessions();
   bridge.listen()
@@ -629,8 +649,20 @@ app.whenReady().then(async () => {
         isAllowedCaller,
         getPairing: () => ({ token: bridge.tokenForExtension(), port: bridge.port, version: app.getVersion(), language: getSettings().language }),
         log: (message) => console.log(`[Native] ${message}`),
-        onChange: () => sendToRenderer('native-status', { browsers: nativeBridge.connected().length }),
+        onChange: () => sendToRenderer('native-status', nativeStatus()),
       });
+      // macOS: the extension in Safari pairs through the App Group (see safari-link.js).
+      safariPairing = new SafariPairing({
+        getPairing: () => ({ token: bridge.tokenForExtension(), port: bridge.port, language: getSettings().language }),
+        isOwnBuild: async () => {
+          const bundle = app.isPackaged ? macUpdate.currentBundle() : null;
+          if (!bundle) return false;
+          const details = await macUpdate.run('/usr/bin/codesign', ['-dv', bundle]).catch(error => error.output);
+          return macUpdate.teamOf(details) === TEAM_ID;
+        },
+        log: (message) => console.log(`[Safari] ${message}`),
+      });
+      safariPairing.refresh();
       await nativeBridge.start();
       await installNativeHost({ dir }).catch((error) => console.error('[Native] host not declared:', error.message));
     });

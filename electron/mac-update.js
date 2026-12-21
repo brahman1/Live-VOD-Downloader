@@ -74,4 +74,4 @@ function scheduleSwap({ appPath, staged, pid = process.pid, spawnFn = spawn, ope
   child.unref();
 }
 
-module.exports = { stageUpdate, scheduleSwap, currentBundle, teamOf, SWAP_SCRIPT };
+module.exports = { stageUpdate, scheduleSwap, currentBundle, teamOf, run, SWAP_SCRIPT };

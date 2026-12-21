@@ -12,8 +12,10 @@ const MAX_LINKS_BODY = 1024 * 1024;
 const MAX_LINKS = 500;
 const ALLOWED_HEADERS = ['referer', 'origin', 'user-agent'];
 
+// Safari names its extensions safari-web-extension://<random id>.
 const isExtensionOrigin = (origin) =>
-  typeof origin === 'string' && /^(chrome-extension|moz-extension):\/\/[a-z0-9-]+$/i.test(origin);
+  typeof origin === 'string' && /^(chrome-extension|moz-extension|safari-web-extension):\/\/[a-z0-9-]+$/i.test(origin);
+const MAX_SESSION_BODY = 2 * 1024 * 1024;
 
 function httpUrl(value) {
   if (typeof value !== 'string' || value.length > 16_384) return null;
@@ -92,6 +94,22 @@ function sanitizeLinks(data) {
   };
 }
 
+/**
+ * A site's sign-in the user chose to share from the extension (Safari, which has no channel
+ * for the app to ask): the page's address, the site's domains and their cookies.
+ */
+function sanitizeSession(data) {
+  const pageUrl = httpUrl(data.url);
+  if (!pageUrl) throw new Error('Invalid page URL');
+  const domains = [...new Set((Array.isArray(data.domains) ? data.domains : [])
+    .filter(domain => typeof domain === 'string' && /^[a-z0-9.-]{1,253}$/i.test(domain))
+    .map(domain => domain.toLowerCase().replace(/^\./, '')))]
+    .slice(0, 10);
+  if (domains.length === 0) throw new Error('No site');
+  if (!Array.isArray(data.cookies) || data.cookies.length === 0) throw new Error('NO_SESSION');
+  return { url: pageUrl, domains, cookies: data.cookies };
+}
+
 function safeEqual(a, b) {
   const left = Buffer.from(String(a));
   const right = Buffer.from(String(b));
@@ -106,13 +124,14 @@ function safeEqual(a, b) {
  * - Requests never start a download by themselves: the app asks the user.
  */
 class BridgeServer {
-  constructor({ getToken, setToken, version = '', getLanguage = () => '', onIntercept, onLinks, log = () => {} }) {
+  constructor({ getToken, setToken, version = '', getLanguage = () => '', onIntercept, onLinks, onSession = () => {}, log = () => {} }) {
     this.getToken = getToken;
     this.getLanguage = getLanguage;
     this.setToken = setToken;
     this.version = version;
     this.onIntercept = onIntercept;
     this.onLinks = onLinks;
+    this.onSession = onSession;
     this.log = log;
     this.pairing = null;
     this.server = null;
@@ -190,10 +209,10 @@ class BridgeServer {
       // The language lets the extension speak like the app; it says nothing about the user.
       return send(200, { app: APP_ID, version: this.version, language: this.getLanguage(), paired: this._authorized(req) });
     }
-    if (req.method !== 'POST' || !['/pair', '/intercept', '/links'].includes(path)) return send(404, { success: false });
+    if (req.method !== 'POST' || !['/pair', '/intercept', '/links', '/session'].includes(path)) return send(404, { success: false });
     if (path !== '/pair' && !this._authorized(req)) return send(401, { success: false, error: 'NOT_PAIRED' });
 
-    const limit = path === '/links' ? MAX_LINKS_BODY : MAX_SMALL_BODY;
+    const limit = path === '/links' ? MAX_LINKS_BODY : path === '/session' ? MAX_SESSION_BODY : MAX_SMALL_BODY;
     if (Number.parseInt(req.headers['content-length'] || '0', 10) > limit) return send(413, { success: false });
     let size = 0;
     const chunks = [];
@@ -222,6 +241,8 @@ class BridgeServer {
         }
         if (path === '/intercept') {
           this.onIntercept(sanitizeIntercept(data));
+        } else if (path === '/session') {
+          this.onSession(sanitizeSession(data));
         } else {
           this.onLinks(sanitizeLinks(data));
         }
@@ -262,4 +283,4 @@ class BridgeServer {
   }
 }
 
-module.exports = { BridgeServer, sanitizeIntercept, sanitizeLinks, isExtensionOrigin, PORTS, APP_ID };
+module.exports = { BridgeServer, sanitizeIntercept, sanitizeLinks, sanitizeSession, isExtensionOrigin, PORTS, APP_ID };
