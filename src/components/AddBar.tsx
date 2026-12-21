@@ -435,11 +435,8 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
               <span className="text-xs text-ink2 flex-1 min-w-[180px]">{signingIn ? t('SIGN_IN_WAITING') : t('SIGN_IN_RECOMMENDED')}</span>
             </div>
           )}
-          {COOKIE_FIXABLE.includes(checkError.code) && (
-            <div>
-              <p className="text-xs font-semibold text-ink2 mb-1.5">{firefoxInstalled
-                ? (canSignIn ? t('PREVIEW_OR_RETRY_WITH_COOKIES') : t('PREVIEW_RETRY_WITH_COOKIES'))
-                : (canSignIn ? t('PREVIEW_OR_USE') : t('PREVIEW_USE'))}</p>
+          {COOKIE_FIXABLE.includes(checkError.code) && (() => {
+            const otherWays = (
               <div className="flex flex-wrap gap-1.5">
                 {firefoxInstalled && (
                   <Button size="sm" variant={cookieBrowser === 'firefox' ? 'primary' : 'secondary'} onClick={() => retryWithCookies('firefox')} disabled={isChecking}>
@@ -448,8 +445,23 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
                 )}
                 <Button size="sm" onClick={() => retryWithCookies('file')} disabled={isChecking}>{t('PREVIEW_COOKIES_FILE')}</Button>
               </div>
-            </div>
-          )}
+            );
+            // With an in-app sign-in for this site, Firefox and cookies.txt are only a fallback.
+            if (canSignIn && signInSite) {
+              return (
+                <details className="text-xs">
+                  <summary className="font-semibold text-ink2 hover:text-ink">{t('OTHER_METHODS')}</summary>
+                  <div className="mt-1.5">{otherWays}</div>
+                </details>
+              );
+            }
+            return (
+              <div>
+                <p className="text-xs font-semibold text-ink2 mb-1.5">{firefoxInstalled ? t('PREVIEW_RETRY_WITH_COOKIES') : t('PREVIEW_USE')}</p>
+                {otherWays}
+              </div>
+            );
+          })()}
           {checkError.detail && (
             <details className="text-xs text-ink2">
               <summary className="font-semibold">{t('PREVIEW_DETAILS')}</summary>

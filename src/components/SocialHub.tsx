@@ -601,16 +601,21 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
                     {signingIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}{t('CH_IMPORT_SIGN_IN')}
                   </Button>
                 )}
-                <p className="text-xs text-ink2">{t('CH_IMPORT_FILE_OR')}</p>
-                <ol className="list-decimal pl-5 space-y-1 text-xs text-ink2">
-                  <li>{t('COOKIE_STEP1_DESC')}</li>
-                  <li>{t('COOKIE_STEP2_DESC')}</li>
-                  <li>{t('CH_IMPORT_STEP3')}</li>
-                </ol>
-                <div className="flex items-center gap-2">
-                  <Button onClick={handleSelectCookie}><FileKey className="w-3.5 h-3.5" />{t('CH_CHOOSE_COOKIES')}</Button>
-                  <span className="flex-1 min-w-0 truncate text-xs text-ink2" title={cookiePath}>{cookiePath ? cookiePath.split(/[\\/]/).pop() : t('NO_FILE_SELECTED')}</span>
-                </div>
+                <details className="text-xs" open={useCookieFile}>
+                  <summary className="font-semibold text-ink2 hover:text-ink">{t('OTHER_METHODS')}</summary>
+                  <div className="mt-2 space-y-2">
+                    <p className="text-ink2">{t('CH_IMPORT_FILE_OR')}</p>
+                    <ol className="list-decimal pl-5 space-y-1 text-ink2">
+                      <li>{t('COOKIE_STEP1_DESC')}</li>
+                      <li>{t('COOKIE_STEP2_DESC')}</li>
+                      <li>{t('CH_IMPORT_STEP3')}</li>
+                    </ol>
+                    <div className="flex items-center gap-2">
+                      <Button onClick={handleSelectCookie}><FileKey className="w-3.5 h-3.5" />{t('CH_CHOOSE_COOKIES')}</Button>
+                      <span className="flex-1 min-w-0 truncate text-ink2" title={cookiePath}>{cookiePath ? cookiePath.split(/[\\/]/).pop() : t('NO_FILE_SELECTED')}</span>
+                    </div>
+                  </div>
+                </details>
               </>
             )}
             {importResult && <p role="status" className={cx('text-xs font-semibold', importResult.success ? 'text-ok' : 'text-err')}>{importResult.message}</p>}
