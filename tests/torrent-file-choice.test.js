@@ -6,6 +6,10 @@ const fs = require('fs');
 const path = require('path');
 const Aria2Tasks = require('../electron/manager-aria2');
 
+// A download folder in this system's own path form (D:\dl on Windows, /dl on macOS).
+const DL = path.join(path.parse(process.cwd()).root, 'dl');
+const inDl = (...parts) => path.join(DL, ...parts);
+
 const proto = Aria2Tasks.prototype;
 
 function fakeManager(files, { paused = false } = {}) {
@@ -19,7 +23,7 @@ function fakeManager(files, { paused = false } = {}) {
     sendToWindow: (channel, data) => sent.push([channel, data]),
     aria2: {
       getFiles: async () => files,
-      tellStatus: async () => ({ dir: 'D:\\dl', bittorrent: { info: { name: 'Pack' } } }),
+      tellStatus: async () => ({ dir: DL, bittorrent: { info: { name: 'Pack' } } }),
       unpause: async (gid) => calls.push(['unpause', gid]),
       selectFiles: async (gid, indexes) => calls.push(['select', gid, indexes]),
     },
@@ -29,9 +33,9 @@ function fakeManager(files, { paused = false } = {}) {
 }
 
 const files = [
-  { index: 1, path: 'D:\\dl\\Pack\\movie.mkv', length: 700 },
-  { index: 2, path: 'D:\\dl\\Pack\\subs\\en.srt', length: 3 },
-  { index: 3, path: 'D:\\dl\\Pack\\sample.mkv', length: 50 },
+  { index: 1, path: inDl('Pack', 'movie.mkv'), length: 700 },
+  { index: 2, path: inDl('Pack', 'subs', 'en.srt'), length: 3 },
+  { index: 3, path: inDl('Pack', 'sample.mkv'), length: 50 },
 ];
 
 test('a torrent with one file starts right away', async () => {
@@ -57,7 +61,7 @@ test('a torrent with several files waits for the choice, then downloads only it'
   assert.deepEqual(await manager.selectTorrentFiles('t1', [2, '1', 1]), { success: true });
   assert.deepEqual(calls, [['select', 'g1', [1, 2]], ['unpause', 'g1']]);
   assert.equal(task.awaitingFiles, null);
-  assert.deepEqual(task.leftoverFiles, ['D:\\dl\\Pack\\sample.mkv'], 'the file left out is removed at the end');
+  assert.deepEqual(task.leftoverFiles, [inDl('Pack', 'sample.mkv')], 'the file left out is removed at the end');
   assert.deepEqual(await manager.selectTorrentFiles('t1', [1]), { success: false, error: 'NO_CHOICE_PENDING' });
 });
 

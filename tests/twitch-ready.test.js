@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('path');
 const rules = require('../electron/twitch-ready');
 const { normalizeSettings, DEFAULT_SETTINGS } = require('../electron/settings');
 
@@ -63,7 +64,7 @@ test('what Twitch refuses, or an incomplete file, is never called ready', () => 
 });
 
 test('announced duration and size come out of yt-dlp\'s output', () => {
-  const { info, rest } = rules.takeInfo('LVD-TWITCH|634|1000|4000|C:\\a\\name.source.mp4\r\n[download] 1%\n');
+  const { info, rest } = rules.takeInfo(`LVD-TWITCH|634|1000|4000|${path.join(path.parse(process.cwd()).root, 'a', 'name.source.mp4')}\r\n[download] 1%\n`);
   assert.deepEqual(info, { duration: 634, size: 1000, fileName: 'name.source.mp4' });
   assert.match(rest, /^\[download\] 1%/);
   assert.equal(rules.takeInfo('LVD-TWITCH|10|0|8000|a.mp4').info.size, 10_000_000, 'estimated from the bitrate');
