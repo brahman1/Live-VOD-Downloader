@@ -80,7 +80,9 @@ function prepareMac(appPath, arch) {
 
   // The tools must be there and runnable, or downloads fail on the user's Mac, not here.
   const bin = path.join(appPath, 'Contents', 'Resources', 'bin');
-  for (const tool of [path.join(bin, 'yt-dlp_macos'), path.join(bin, 'aria2c'), ffmpeg, ffprobe]) {
+  // yt-dlp is its folder build: the program next to the libraries it loads (_internal).
+  if (!fs.existsSync(path.join(bin, 'yt-dlp_macos_dir', '_internal'))) throw new Error('Missing in the macOS build: yt-dlp_macos_dir/_internal');
+  for (const tool of [path.join(bin, 'yt-dlp_macos_dir', 'yt-dlp_macos'), path.join(bin, 'aria2c'), ffmpeg, ffprobe]) {
     if (!fs.existsSync(tool)) throw new Error(`Missing in the macOS build: ${path.relative(appPath, tool)}`);
     fs.chmodSync(tool, 0o755);
     const archs = execFileSync('lipo', ['-archs', tool], { encoding: 'utf8' }).trim().split(/\s+/);

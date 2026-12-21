@@ -132,6 +132,12 @@ class TwitchTasks {
 
   /** Updates yt-dlp on the user's click (error 403). */
   async updateYtDlp() {
+    if (os.platform() === 'darwin' && this._updateMacYtDlp && require('./binaries').macFolderBuild()) {
+      const before = await this.ytDlpVersion();
+      const result = await this._updateMacYtDlp();
+      const version = await this.ytDlpVersion();
+      return { success: !result.error && version !== '?', version, updated: version !== before };
+    }
     const before = await this.ytDlpVersion();
     const { ok, stdout, stderr } = await this._capture(this.getYtDlpPath(), ['-U'], 180000);
     this.sendLog(null, `${stdout}\n${stderr}`.trim());

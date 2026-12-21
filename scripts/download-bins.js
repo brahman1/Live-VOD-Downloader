@@ -8,9 +8,9 @@ if (!fs.existsSync(BINS_DIR)) {
   fs.mkdirSync(BINS_DIR, { recursive: true });
 }
 
+// macOS gets yt-dlp's folder build instead (see ensureYtDlpMacos below).
 const FILES = [
   { name: 'yt-dlp.exe', url: 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' },
-  { name: 'yt-dlp_macos', url: 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos' },
   // Linux: the standalone build (the plain "yt-dlp" file needs Python on the computer).
   { name: 'yt-dlp_linux', url: 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux' }
 ];
@@ -127,6 +127,80 @@ async function ensureAria2() {
   }
 }
 
+// macOS: yt-dlp's folder build ("onedir"), unpacked once. The single-file build unpacks about
+// 60 MB of libraries into a new temporary folder at every start, and the Mac's malware scan
+// (XProtect) checks them every time: about 10 s per start, 40 s while channels are being checked.
+// The folder build is checked once, then starts in a fraction of a second. Pinned by version and
+// SHA-256 (yt-dlp's own SHA2-256SUMS): a different file is rejected, never installed. Aval keeps
+// it up to date itself (electron/ytdlp-mac.js): this build cannot update itself.
+const YTDLP_MACOS = {
+  version: '2026.12.12',
+  url: 'https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos.zip',
+  sha256: '29148ce37b511c90c7df1972b0c42746b20eef22dfc307224a1364ca3b5e1991',
+};
+const YTDLP_MACOS_DIR = path.join(BINS_DIR, 'yt-dlp_macos_dir');
+
+// yt-dlp's zip stores the Python framework's links as copies (four identical copies of the
+// 16 MB library). Apple's signing refuses a framework whose "Current" is not a link, so the links
+// PyInstaller made are put back: same files, signable, 48 MB lighter.
+function restoreFrameworkLinks(root) {
+  const internal = path.join(root, '_internal');
+  const framework = path.join(internal, 'Python.framework');
+  const versionsDir = path.join(framework, 'Versions');
+  if (!fs.existsSync(versionsDir)) return;
+  const versions = fs.readdirSync(versionsDir).filter((v) => v !== 'Current');
+  if (versions.length !== 1) throw new Error(`Python.framework holds ${versions.length} versions`);
+  const v = versions[0];
+  const real = path.join(versionsDir, v, 'Python');
+  const same = (copy) => !fs.existsSync(copy) || fs.lstatSync(copy).isSymbolicLink() || sha256Of(copy) === sha256Of(real);
+  for (const copy of [path.join(versionsDir, 'Current', 'Python'), path.join(framework, 'Python'), path.join(internal, 'Python')]) {
+    if (!same(copy)) throw new Error(`${path.relative(root, copy)} differs from Python.framework/Versions/${v}/Python`);
+  }
+  const link = (target, at) => {
+    fs.rmSync(at, { recursive: true, force: true });
+    fs.symlinkSync(target, at);
+  };
+  link(v, path.join(versionsDir, 'Current'));
+  link('Versions/Current/Python', path.join(framework, 'Python'));
+  link('Versions/Current/Resources', path.join(framework, 'Resources'));
+  link(`Python.framework/Versions/${v}/Python`, path.join(internal, 'Python'));
+}
+
+async function ensureYtDlpMacos() {
+  const { execFileSync } = require('child_process');
+  const stamp = path.join(YTDLP_MACOS_DIR, 'AVAL-SOURCE-SHA256');
+  const exe = path.join(YTDLP_MACOS_DIR, 'yt-dlp_macos');
+  if (fs.existsSync(exe) && fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8').trim() === YTDLP_MACOS.sha256) {
+    console.log(`yt-dlp ${YTDLP_MACOS.version} (macOS folder build) already exists. Skipping.`);
+    return;
+  }
+  const os = require('os');
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-dlp-macos-'));
+  const zip = path.join(workDir, 'yt-dlp_macos.zip');
+  try {
+    await downloadFile(YTDLP_MACOS.url, zip);
+    const actual = sha256Of(zip);
+    if (actual !== YTDLP_MACOS.sha256) {
+      throw new Error(`yt-dlp_macos.zip SHA-256 mismatch (expected ${YTDLP_MACOS.sha256}, got ${actual})`);
+    }
+    const extractDir = path.join(workDir, 'x');
+    fs.mkdirSync(extractDir);
+    execFileSync('/usr/bin/ditto', ['-x', '-k', zip, extractDir], { stdio: 'inherit' });
+    const version = execFileSync(path.join(extractDir, 'yt-dlp_macos'), ['--version'], { encoding: 'utf8' }).trim();
+    if (version !== YTDLP_MACOS.version) throw new Error(`yt-dlp_macos.zip holds version ${version}, not ${YTDLP_MACOS.version}`);
+    restoreFrameworkLinks(extractDir);
+    const linked = execFileSync(path.join(extractDir, 'yt-dlp_macos'), ['--version'], { encoding: 'utf8' }).trim();
+    if (linked !== YTDLP_MACOS.version) throw new Error(`yt-dlp_macos does not start once its framework links are restored (${linked})`);
+    fs.writeFileSync(path.join(extractDir, 'AVAL-VERSION'), `${YTDLP_MACOS.version}\n`);
+    fs.writeFileSync(path.join(extractDir, 'AVAL-SOURCE-SHA256'), `${YTDLP_MACOS.sha256}\n`);
+    fs.rmSync(YTDLP_MACOS_DIR, { recursive: true, force: true });
+    fs.renameSync(extractDir, YTDLP_MACOS_DIR);
+    console.log(`Done: yt-dlp ${YTDLP_MACOS.version} (macOS folder build)`);
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 // Linux: ffmpeg and ffprobe. The ones ffmpeg-static installs on Linux are static builds that
 // crash (segmentation fault) as soon as they read MPEG-TS, the format of lives (HLS), and its
 // ffprobe dates from 2018. These are the BtbN builds (the base of yt-dlp's own), FFmpeg 8.1,
@@ -209,6 +283,14 @@ async function ensureFfmpegLinux() {
       process.exit(1);
     }
   }
+  if (process.platform === 'darwin') {
+    try {
+      await ensureYtDlpMacos();
+    } catch (err) {
+      console.error(`[CRITICAL] yt-dlp for macOS could not be installed: ${err.message}`);
+      process.exit(1);
+    }
+  }
   // Linux: aria2 is built once by build-aria2-linux.js (it needs Docker, which a build
   // container does not have), then every Linux package ships that file.
   if (process.platform === 'linux' && !fs.existsSync(path.join(BINS_DIR, 'aria2c-linux-x64'))) {
@@ -222,16 +304,7 @@ async function ensureFfmpegLinux() {
           await downloadFile(f.url, dest);
         } catch (err) {
           console.warn(`[WARNING] Failed to download ${f.name}: ${err.message}`);
-          if (process.platform === 'darwin' && f.name === 'yt-dlp_macos') {
-            console.error(`\n===============================================================`);
-            console.error(`[MANUAL STEP REQUIRED] Network blocked automated GitHub release download.`);
-            console.error(`Please download yt-dlp_macos directly from your browser:`);
-            console.error(`👉 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos`);
-            console.error(`And place it into the folder: ${BINS_DIR}/yt-dlp_macos`);
-            console.error(`Then make it executable: chmod +x ${BINS_DIR}/yt-dlp_macos`);
-            console.error(`===============================================================\n`);
-            process.exit(1);
-          } else if ((process.platform === 'win32' && f.name === 'yt-dlp.exe') || (process.platform === 'linux' && f.name === 'yt-dlp_linux')) {
+          if ((process.platform === 'win32' && f.name === 'yt-dlp.exe') || (process.platform === 'linux' && f.name === 'yt-dlp_linux')) {
             console.error(`[CRITICAL] Essential Windows binary ${f.name} failed to download.`);
             process.exit(1);
           }

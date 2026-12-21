@@ -88,7 +88,7 @@ function verify(arch, app, dmg) {
   const bin = path.join(app, 'Contents', 'Resources', 'bin');
   const ffmpeg = path.join(app, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules', 'ffmpeg-static', 'ffmpeg');
   const ffprobe = path.join(app, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules', 'ffprobe-static', 'bin', 'darwin', arch, 'ffprobe');
-  const tools = [[path.join(bin, 'yt-dlp_macos'), '--version'], [path.join(bin, 'aria2c'), '--version'], [ffmpeg, '-version'], [ffprobe, '-version']];
+  const tools = [[path.join(bin, 'yt-dlp_macos_dir', 'yt-dlp_macos'), '--version'], [path.join(bin, 'aria2c'), '--version'], [ffmpeg, '-version'], [ffprobe, '-version']];
   for (const [tool, flag] of tools) {
     out('/usr/bin/codesign', ['--verify', '--strict', tool]);
     const run = arch === 'x64' && process.arch === 'arm64' ? ['/usr/bin/arch', ['-x86_64', tool, flag]] : [tool, [flag]];

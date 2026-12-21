@@ -1,5 +1,6 @@
 const { ytDlpProcess } = require('./js-runtime');
-const { trackRun } = require('./yt-dlp-runs');
+const { trackRun, oldestRunStart } = require('./yt-dlp-runs');
+const ytDlpMac = require('./ytdlp-mac');
 const { ownGroup, signalTree } = require('./process-tree');
 
 /** Printed by yt-dlp just before it downloads, on the free plan: tells a live from a video. */
@@ -458,7 +459,15 @@ class YtDlpManager {
       ? 'Système: Vérification des mises à jour de yt-dlp...' 
       : 'System: Checking for yt-dlp updates...';
     this.sendLog(null, msg);
-    
+
+    // macOS: yt-dlp's folder build cannot update itself; Aval does it (ytdlp-mac.js).
+    if (os.platform() === 'darwin' && binaries.macFolderBuild()) {
+      this._updateMacYtDlp().then((result) => {
+        this.sendLog(null, `Update check terminé (${result.error ? 'erreur' : result.version})`);
+      });
+      return;
+    }
+
     const ytDlpPath = this.getYtDlpPath();
         
     const proc = trackRun(spawn(ytDlpPath, ['-U']));
@@ -472,6 +481,16 @@ class YtDlpManager {
 
     proc.on('error', (err) => {
       this.sendLog(null, `CRITIQUE : yt-dlp introuvable dans le PATH système. ERREUR: ${err.message}`);
+    });
+  }
+
+  /** macOS: downloads a newer yt-dlp folder build, checked against yt-dlp's SHA-256 list. */
+  _updateMacYtDlp() {
+    return ytDlpMac.update({
+      bundledBinDir: binaries.bundledBinDir(),
+      userBinDir: binaries.userBinDir(),
+      isIdle: () => oldestRunStart() === null,
+      log: (line) => this.sendLog(null, line),
     });
   }
 

@@ -4,9 +4,11 @@ const { app } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const ytDlpMac = require('./ytdlp-mac');
 
 // Where the external tools live. Packaged builds ship them in resources/bin;
-// yt-dlp and ffmpeg are copied to userData/bin so yt-dlp can update itself.
+// yt-dlp and ffmpeg are copied to userData/bin so yt-dlp can update itself. macOS: yt-dlp is its
+// folder build, run where it is and updated by Aval into userData/bin (see ytdlp-mac.js).
 
 const isWindows = () => os.platform() === 'win32';
 const exe = (name) => (isWindows() ? `${name}.exe` : name);
@@ -52,7 +54,11 @@ function ensureBinariesReady() {
   const ffprobe = path.join(dir, exe('ffprobe'));
 
   const bundledYtDlp = path.join(bundledBinDir(), ytDlpBinName());
-  if (!fs.existsSync(ytDlp) && fs.existsSync(bundledYtDlp)) {
+  if (macFolderBuild()) {
+    // macOS runs yt-dlp's folder build where it is (see ytdlp-mac.js): the single-file copy
+    // earlier versions made here is no longer used.
+    try { if (fs.lstatSync(ytDlp).isFile()) fs.rmSync(ytDlp, { force: true }); } catch (_) { /* none */ }
+  } else if (!fs.existsSync(ytDlp) && fs.existsSync(bundledYtDlp)) {
     try { fs.copyFileSync(bundledYtDlp, ytDlp); } catch (_) { /* fall back to the bundled one */ }
   }
   if (!linuxFfmpeg('ffmpeg')) {
@@ -68,7 +74,15 @@ function ensureBinariesReady() {
   return dir;
 }
 
+/** macOS: the newest yt-dlp folder build (bundled or downloaded by Aval), else null. */
+function macFolderBuild() {
+  if (os.platform() !== 'darwin') return null;
+  return ytDlpMac.current(bundledBinDir(), userBinDir());
+}
+
 function ytDlpPath() {
+  const mac = macFolderBuild();
+  if (mac) return mac.exe;
   const userCopy = path.join(userBinDir(), ytDlpBinName());
   if (fs.existsSync(userCopy)) return userCopy;
   const bundled = path.join(bundledBinDir(), ytDlpBinName());
@@ -114,4 +128,4 @@ function aria2Path() {
   return fs.existsSync(bundled) ? bundled : exe('aria2c');
 }
 
-module.exports = { ensureBinariesReady, ytDlpPath, ffmpegBin, ffmpegDir, ffprobeBin, aria2Path, ytDlpBinName };
+module.exports = { ensureBinariesReady, ytDlpPath, macFolderBuild, userBinDir, bundledBinDir, ffmpegBin, ffmpegDir, ffprobeBin, aria2Path, ytDlpBinName };

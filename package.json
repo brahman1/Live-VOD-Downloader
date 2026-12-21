@@ -58,7 +58,7 @@
           "from": "bin",
           "to": "bin",
           "filter": [
-            "yt-dlp_macos",
+            "yt-dlp_macos_dir/**",
             "aria2c"
           ]
         },
