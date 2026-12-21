@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.3
+
+### Fixed
+- "Buy Aval Pro" led to a page that no longer exists. It now opens avaldownloader.com/buy, which leads to the Aval Pro page.
+
+---
+
+## 1.7.3 (français)
+
+### Corrigé
+- « Acheter Aval Pro » menait à une page qui n'existe plus. Le bouton ouvre maintenant avaldownloader.com/buy, qui mène à la page d'Aval Pro.
+
+---
+
 ## 1.7.2
 
 ### New
