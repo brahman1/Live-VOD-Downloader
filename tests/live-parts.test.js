@@ -82,3 +82,34 @@ test('a part that cannot be read keeps every original file', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a live that yt-dlp closed itself when stopped (macOS) ends as completed', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-parts-'));
+  try {
+    // SIGINT: yt-dlp and FFmpeg finish the MP4 and move it from .part to its final name.
+    const finished = path.join(dir, 'channel_20261221_x_720p.mp4');
+    const ts = path.join(dir, 'source.ts');
+    tsPart(ts, 2, 440);
+    assert.equal(spawnSync(ffmpeg, ['-y', '-i', ts, '-c', 'copy', finished]).status, 0);
+    const finishes = [];
+    const manager = {
+      ...fakeManager(dir),
+      destinations: new Map(),
+      sendToWindow: () => {},
+      _finishTask: (id, status, code) => finishes.push([status, code]),
+      _finishedLiveFile: proto._finishedLiveFile,
+    };
+    const task = { livePartPath: `${finished}.part` };
+    await proto._finalizeLivePart.call(manager, 'live', task, dir);
+    assert.deepEqual(finishes, [['completed', undefined]], manager.logs.join('\n'));
+    assert.equal(manager.destinations.get('live'), finished);
+
+    // Nothing usable at all: still a failure, as before.
+    const empty = [];
+    const none = { ...manager, destinations: new Map(), _finishTask: (id, status, code) => empty.push([status, code]) };
+    await proto._finalizeLivePart.call(none, 'live2', { livePartPath: path.join(dir, 'missing.mp4.part') }, dir);
+    assert.deepEqual(empty, [['failed', 'LIVE_EMPTY']]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

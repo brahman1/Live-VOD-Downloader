@@ -246,6 +246,16 @@ class YtDlpManager {
     this._rememberLivePart(task);
     const sources = this._liveParts(task);
     if (!sources.length) {
+      // macOS: stopped with SIGINT, yt-dlp and FFmpeg close the MP4 themselves and move it to
+      // its final name (Windows ends them at once and leaves a .part to remux, below).
+      const written = await this._finishedLiveFile(task, id);
+      if (written) {
+        this.destinations.set(id, written);
+        this.sendToWindow('download-destination', { id, dest: written });
+        this.sendLog(id, `Live finalisé : ${written}`);
+        this._finishTask(id, 'completed');
+        return;
+      }
       this.sendLog(id, 'Finalisation impossible : aucun fragment de live exploitable.');
       this._finishTask(id, 'failed', 'LIVE_EMPTY');
       return;
@@ -1207,6 +1217,18 @@ class YtDlpManager {
   }
 
   /** The recorded parts of a live that still exist and hold data, oldest first. */
+  /** The live file yt-dlp itself completed when it was stopped, if it is a valid video. */
+  async _finishedLiveFile(task, id) {
+    const candidates = [this.destinations.get(id), ...[...(task.parts || []), task.livePartPath]
+      .filter(Boolean).map(part => part.replace(/\.part$/i, ''))];
+    for (const file of [...new Set(candidates.filter(Boolean))]) {
+      try {
+        if (fs.statSync(file).size > 0 && await this._validateMediaFile(file)) return file;
+      } catch (_) { /* not there */ }
+    }
+    return null;
+  }
+
   _liveParts(task) {
     const parts = [...(task.parts || []), task.livePartPath].filter(Boolean);
     return [...new Set(parts)].filter((part) => {
