@@ -41,12 +41,18 @@
     </section>
 
     <section id="options">
-      <label><span data-t="captureDownloads"></span> <input id="captureDownloads" type="checkbox"></label>
-      <label><span data-t="minCapture"></span> <input id="minCaptureMB" type="number" min="0" max="100000" step="1"></label>
+      <label id="captureRow"><span data-t="captureDownloads"></span> <input id="captureDownloads" type="checkbox"></label>
+      <label id="minCaptureRow"><span data-t="minCapture"></span> <input id="minCaptureMB" type="number" min="0" max="100000" step="1"></label>
       <label><span data-t="sendCookies"></span> <input id="sendCookies" type="checkbox"></label>
       <label><span data-t="videoButton"></span> <input id="videoButton" type="checkbox"></label>
       <button id="showSitesBtn" class="secondary" hidden></button>
       <p class="hint" data-t="cookiesHint"></p>
+    </section>
+
+    <section id="share" hidden>
+      <button id="shareBtn" type="button"></button>
+      <p class="hint" data-t="shareSessionHint"></p>
+      <p id="shareDone" class="hint" role="status"></p>
     </section>
 
     <section id="sessions" hidden>

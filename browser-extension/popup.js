@@ -11,7 +11,7 @@ function applyTexts() {
   document.documentElement.lang = T === AVAL_TEXTS.fr ? 'fr' : 'en';
   document.querySelectorAll('[data-t]').forEach((element) => { element.textContent = T[element.dataset.t]; });
 }
-const ERROR_KEYS = ['APP_NOT_RUNNING', 'PAIRING_CODE_INVALID', 'PAIRING_EXPIRED', 'NOT_PAIRED'];
+const ERROR_KEYS = ['APP_NOT_RUNNING', 'PAIRING_CODE_INVALID', 'PAIRING_EXPIRED', 'NOT_PAIRED', 'NO_SESSION'];
 const showError = (error) => { $('error').textContent = error ? (ERROR_KEYS.includes(error) ? T[error] : error) : ''; };
 
 function render(state) {
@@ -27,6 +27,12 @@ function render(state) {
   $('pairing').hidden = !state.running || state.paired || state.native;
   // Linked through the native channel: unpairing would only pair again at once.
   $('unpairBtn').hidden = !state.paired || state.native;
+  // Safari: its downloads cannot be taken over; a sign-in is shared from here, on a click.
+  $('captureRow').hidden = state.safari === true;
+  $('minCaptureRow').hidden = state.safari === true;
+  $('share').hidden = !(state.safari && state.site && state.running && state.paired);
+  $('shareBtn').textContent = T.shareSession.replace('{site}', state.site || '');
+  $('shareBtn').dataset.site = state.site || '';
   const sites = state.sessionSites || [];
   $('sessions').hidden = sites.length === 0;
   $('sessionSites').replaceChildren(...sites.map((site) => {
@@ -88,6 +94,14 @@ async function saveSettings() {
 $('showSitesBtn').addEventListener('click', async () => {
   await send({ action: 'save_settings', settings: { hiddenSites: [] } });
   refresh();
+});
+
+$('shareBtn').addEventListener('click', async () => {
+  $('shareBtn').disabled = true;
+  const result = await send({ action: 'share_session' });
+  $('shareBtn').disabled = false;
+  showError(result.success ? '' : result.error);
+  $('shareDone').textContent = result.success ? T.shareSessionDone.replace('{site}', result.site) : '';
 });
 
 $('unpairBtn').addEventListener('click', async () => {

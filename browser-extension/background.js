@@ -15,6 +15,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   createMenus();
 });
 
+// Safari: no downloads API, no channel the app can open; pairing goes through the extension's
+// native handler inside Aval.app, and a sign-in is shared from the popup (see shareSession).
+const IS_SAFARI = chrome.runtime.getURL('').startsWith('safari-web-extension:');
+
 const PORTS = [9090, 9091, 9092, 9093, 9094, 9095, 9096, 9097, 9098, 9099];
 const DEFAULT_SETTINGS = { captureDownloads: true, sendCookies: false, minCaptureMB: 10, videoButton: true, hiddenSites: [] };
 // Browser downloads with these extensions go to the app (IDM-style capture).
@@ -80,6 +84,10 @@ async function appPost(path, body, retried = false) {
   if (!retried && nativePort && !app.paired) {
     nativePort.postMessage({ type: 'hello_again' });
     await new Promise(resolve => setTimeout(resolve, 600));
+    return appPost(path, body, true);
+  }
+  if (!retried && IS_SAFARI && !app.paired) {
+    await helloSafari();
     return appPost(path, body, true);
   }
   const response = await fetch(`http://127.0.0.1:${app.port}${path}`, {
@@ -172,22 +180,27 @@ function addCandidate(tabId, url, requestHeaders = {}) {
 }
 
 const recordHeaders = (details) => requestHeadersByUrl.set(details.url, pickPlaybackHeaders(details.requestHeaders));
-try {
-  chrome.webRequest.onBeforeSendHeaders.addListener(recordHeaders, { urls: ['<all_urls>'] }, ['requestHeaders', 'extraHeaders']);
-} catch {
-  // Firefox has no 'extraHeaders' option.
-  chrome.webRequest.onBeforeSendHeaders.addListener(recordHeaders, { urls: ['<all_urls>'] }, ['requestHeaders']);
+// Safari may not offer webRequest here: streams are then found by the page script only.
+if (chrome.webRequest?.onBeforeSendHeaders) {
+  try {
+    chrome.webRequest.onBeforeSendHeaders.addListener(recordHeaders, { urls: ['<all_urls>'] }, ['requestHeaders', 'extraHeaders']);
+  } catch {
+    // Firefox has no 'extraHeaders' option.
+    try { chrome.webRequest.onBeforeSendHeaders.addListener(recordHeaders, { urls: ['<all_urls>'] }, ['requestHeaders']); } catch { /* not offered */ }
+  }
 }
 
-chrome.webRequest.onResponseStarted.addListener(
-  (details) => {
-    // HLS/DASH segments are not independently downloadable media.
-    if (/\.(ts|m4s|cmfv|cmfa)(?:$|[?#])/i.test(details.url)) return;
-    addCandidate(details.tabId, details.url, requestHeadersByUrl.get(details.url) || {});
-  },
-  { urls: ['<all_urls>'] },
-  []
-);
+try {
+  chrome.webRequest?.onResponseStarted?.addListener(
+    (details) => {
+      // HLS/DASH segments are not independently downloadable media.
+      if (/\.(ts|m4s|cmfv|cmfa)(?:$|[?#])/i.test(details.url)) return;
+      addCandidate(details.tabId, details.url, requestHeadersByUrl.get(details.url) || {});
+    },
+    { urls: ['<all_urls>'] },
+    []
+  );
+} catch { /* not offered (Safari) */ }
 
 async function sendStreamRequest(request, sender) {
   const pageUrl = request.pageUrl;
@@ -248,7 +261,8 @@ function dispositionFileName(url) {
   return '';
 }
 
-chrome.downloads.onCreated.addListener(async (item) => {
+// Safari has no downloads API: its downloads stay in Safari (the popup hides the option).
+chrome.downloads?.onCreated.addListener(async (item) => {
   const { settings } = await getStored();
   if (!settings.captureDownloads) return;
   // The link the page used: it does not expire, unlike the signed address many sites
@@ -291,6 +305,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
 // ---------------------------------------------------------------------------
 
 function createMenus() {
+  if (!chrome.contextMenus) return;
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'lvdl-link', title: T.menuLink, contexts: ['link'] });
     chrome.contextMenus.create({ id: 'lvdl-media', title: T.menuMedia, contexts: ['video', 'audio', 'image'] });
@@ -310,7 +325,7 @@ async function sendPageVideo(pageUrl) {
   }
 }
 
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   const pageUrl = info.pageUrl || tab?.url || '';
   const { settings } = await getStored();
   if (info.menuItemId === 'lvdl-link' && info.linkUrl) {
@@ -347,6 +362,7 @@ let nativeApp = false;
 let nativeRetry = null;
 
 function connectNative() {
+  if (IS_SAFARI) { helloSafari(); return; }
   if (nativePort || !chrome.runtime.connectNative) return;
   let port;
   try {
@@ -363,6 +379,15 @@ function connectNative() {
     nativeApp = false;
     scheduleNative();
   });
+}
+
+/** Safari: the native handler inside Aval.app answers with the pairing Aval left for it. */
+async function helloSafari() {
+  try {
+    const api = globalThis.browser?.runtime?.sendNativeMessage ? globalThis.browser : chrome;
+    const answer = await api.runtime.sendNativeMessage(NATIVE_HOST, { type: 'hello' });
+    await onNativeMessage(answer);
+  } catch { /* no handler (an old app): the pairing code stays */ }
 }
 
 function scheduleNative(ms = 60_000) {
@@ -429,6 +454,35 @@ chrome.windows.onRemoved.addListener((windowId) => {
   for (const waiting of consents.values()) if (waiting.windowId === windowId) { waiting.windowId = null; waiting.finish('deny'); }
 });
 
+/** Only what a cookies.txt holds; nothing from other sites. */
+const forCookieFile = (cookies) => cookies.map(({ domain, name, value, path, secure, httpOnly, hostOnly, expirationDate }) =>
+  ({ domain, name, value, path, secure, httpOnly, hostOnly, expirationDate }));
+
+/** The site of the active tab, when it is a web page. */
+async function activeSite() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  try {
+    const page = new URL(String(tab?.url || ''));
+    return ['http:', 'https:'].includes(page.protocol) ? { page: page.href, site: siteOf(page.hostname) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Safari: the user clicked "Share my sign-in": this site's cookies go to the app. */
+async function shareSession() {
+  const active = await activeSite();
+  if (!active) throw new Error('INVALID_URL');
+  const domains = domainsOf(active.site);
+  const cookies = [];
+  for (const domain of domains) {
+    try { cookies.push(...await chrome.cookies.getAll({ domain })); } catch { /* none */ }
+  }
+  if (cookies.length === 0) throw new Error('NO_SESSION');
+  await appPost('/session', { url: active.page, domains, cookies: forCookieFile(cookies) });
+  return { site: active.site };
+}
+
 async function answerCookieRequest(id, url) {
   const respond = (payload) => { if (nativePort) nativePort.postMessage({ type: 'cookies_response', id, ...payload }); };
   let site;
@@ -450,11 +504,7 @@ async function answerCookieRequest(id, url) {
   for (const domain of domainsOf(site)) {
     try { cookies.push(...await chrome.cookies.getAll({ domain })); } catch { /* none */ }
   }
-  // Only what a cookies.txt holds; nothing from other sites.
-  respond({
-    cookies: cookies.map(({ domain, name, value, path, secure, httpOnly, hostOnly, expirationDate }) =>
-      ({ domain, name, value, path, secure, httpOnly, hostOnly, expirationDate })),
-  });
+  respond({ cookies: forCookieFile(cookies) });
 }
 
 connectNative();
@@ -478,13 +528,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'download_image') return reply(sendImage(request).then(clearError));
   if (request.action === 'status') {
     return reply((async () => {
-      connectNative();
+      // Safari: the handler's answer (the token) must be in before the app is asked.
+      if (IS_SAFARI) await helloSafari(); else connectNative();
       const app = await findApp();
       const { settings, } = await getStored();
       const { sessionSites = {} } = await chrome.storage.local.get('sessionSites');
       return {
         running: Boolean(app), paired: Boolean(app?.paired), port: app?.port || null, version: app?.version || '', settings,
-        native: Boolean(nativePort && nativeApp), sessionSites: Object.keys(sessionSites).filter(site => sessionSites[site] === true),
+        native: Boolean((nativePort || IS_SAFARI) && nativeApp), sessionSites: Object.keys(sessionSites).filter(site => sessionSites[site] === true),
+        safari: IS_SAFARI, site: IS_SAFARI ? (await activeSite())?.site || '' : '',
       };
     })());
   }
@@ -504,6 +556,11 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     })());
   }
   if (request.action === 'pair') return reply(pair(request.code).then(clearError));
+  // From the popup only, on the user's click.
+  if (request.action === 'share_session') {
+    if (!String(sender.url || '').startsWith(chrome.runtime.getURL('popup.html'))) return;
+    return reply(shareSession());
+  }
   if (request.action === 'save_settings') {
     return reply((async () => {
       const { settings } = await getStored();

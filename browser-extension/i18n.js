@@ -52,6 +52,11 @@ const AVAL_TEXTS = {
     sessionsTitle: 'Sessions shared with the app',
     sessionsHint: 'The app uses your sign-in on these sites when a link needs an account.',
     forget: 'Remove',
+    // Safari: the sign-in is shared from the popup, on the user's click
+    shareSession: 'Share my sign-in to {site} with Aval',
+    shareSessionHint: 'For a video that needs your account. Aval keeps it until it quits, on this Mac only.',
+    shareSessionDone: 'Sign-in to {site} shared with Aval.',
+    NO_SESSION: 'You are not signed in to this site in Safari, or Aval is not allowed on it (Safari > Settings > Extensions).',
     consentTitle: 'Use your {site} sign-in?',
     consentBody: 'Aval needs an account to download this link. It asks for this browser\'s cookies for {site} only, uses them for this download and forgets them when it closes.',
     consentOnce: 'Allow this time',
@@ -109,6 +114,11 @@ const AVAL_TEXTS = {
     sessionsTitle: 'Sessions partagées avec l\'app',
     sessionsHint: 'L\'app utilise votre connexion à ces sites quand un lien demande un compte.',
     forget: 'Retirer',
+    // Safari : la connexion se partage depuis la fenêtre de l'extension, au clic de l'utilisateur
+    shareSession: 'Partager ma connexion à {site} avec Aval',
+    shareSessionHint: 'Pour une vidéo qui demande votre compte. Aval la garde jusqu\'à sa fermeture, sur ce Mac seulement.',
+    shareSessionDone: 'Connexion à {site} partagée avec Aval.',
+    NO_SESSION: 'Vous n\'êtes pas connecté à ce site dans Safari, ou Aval n\'y est pas autorisée (Safari > Réglages > Extensions).',
     consentTitle: 'Utiliser votre connexion à {site} ?',
     consentBody: 'Aval a besoin d\'un compte pour télécharger ce lien. Il demande les cookies de ce navigateur pour {site} uniquement, les utilise pour ce téléchargement et les oublie à sa fermeture.',
     consentOnce: 'Autoriser cette fois',

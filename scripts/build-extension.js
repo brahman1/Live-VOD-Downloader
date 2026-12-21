@@ -1,7 +1,8 @@
 'use strict';
 
-// Builds the browser extension for Chrome/Edge and Firefox into dist-extension/.
-// One source folder; the Firefox manifest is derived from the Chrome one.
+// Builds the browser extension for Chrome/Edge, Firefox and Safari into dist-extension/.
+// One source folder; the Firefox and Safari manifests are derived from the Chrome one.
+// (Safari's copy goes inside Aval.app as an app extension: scripts/build-safari.js.)
 
 const fs = require('fs');
 const path = require('path');
@@ -25,9 +26,22 @@ function firefoxManifest(manifest) {
   };
 }
 
+/**
+ * Safari: a background page loaded on demand (its MV3 form), and no downloads permission
+ * (Safari has no such API: the extension checks what is there, see background.js).
+ */
+function safariManifest(manifest) {
+  const { service_worker: worker } = manifest.background;
+  return {
+    ...manifest,
+    background: { scripts: ['i18n.js', worker], persistent: false },
+    permissions: manifest.permissions.filter(permission => permission !== 'downloads'),
+  };
+}
+
 function build() {
   const manifest = JSON.parse(fs.readFileSync(path.join(SRC, 'manifest.json'), 'utf8'));
-  const targets = { chrome: manifest, app: { ...manifest, key: APP_KEY }, firefox: firefoxManifest(manifest) };
+  const targets = { chrome: manifest, app: { ...manifest, key: APP_KEY }, firefox: firefoxManifest(manifest), safari: safariManifest(manifest) };
   fs.rmSync(OUT, { recursive: true, force: true });
   for (const [name, targetManifest] of Object.entries(targets)) {
     const dir = path.join(OUT, name);
@@ -40,4 +54,4 @@ function build() {
 }
 
 if (require.main === module) build();
-module.exports = { firefoxManifest, FILES };
+module.exports = { firefoxManifest, safariManifest, FILES };
