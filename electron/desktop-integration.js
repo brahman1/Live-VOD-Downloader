@@ -113,13 +113,17 @@ function setupDesktopIntegration({ manager, getSettings, getWindow, taskStore })
   // Only links copied after monitoring is on are offered; whatever was in the
   // clipboard before is taken as the baseline.
   let lastClip = null;
-  const clipboardTimer = setInterval(() => {
+  let reading = false;
+  const clipboardTimer = setInterval(async () => {
     if (!getSettings().clipboardMonitor) {
       lastClip = null;
       return;
     }
+    if (reading) return;
+    reading = true;
     let text = '';
-    try { text = clipboard.readText().trim(); } catch (_) { return; }
+    // Electron 45 reads the clipboard asynchronously (older versions answered at once).
+    try { text = String(await clipboard.readText()).trim(); } catch (_) { return; } finally { reading = false; }
     if (lastClip === null) {
       lastClip = text;
       return;

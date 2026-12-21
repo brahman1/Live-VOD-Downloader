@@ -10,6 +10,9 @@
 ### Changed
 - In the free version, a live sent as a video is now recorded as your live.
 
+### Fixed
+- "Watch the clipboard" offered nothing when you copied a link: it works again.
+
 ---
 
 ## 1.7.4 (français)
@@ -21,6 +24,9 @@
 
 ### Modifié
 - Dans la version gratuite, un live envoyé comme vidéo est désormais enregistré comme votre live.
+
+### Corrigé
+- « Surveiller le presse-papiers » ne proposait rien quand vous copiiez un lien : la fonction remarche.
 
 ---
 
