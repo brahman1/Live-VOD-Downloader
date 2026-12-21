@@ -9,10 +9,15 @@ if (!fs.existsSync(BINS_DIR)) {
 }
 
 // macOS gets yt-dlp's folder build instead (see ensureYtDlpMacos below).
+// Pinned version and SHA-256 (yt-dlp's own SHA2-256SUMS): a different file is rejected, never
+// shipped. The installed app keeps yt-dlp up to date itself (yt-dlp -U).
+const YTDLP_VERSION = '2026.12.12';
 const FILES = [
-  { name: 'yt-dlp.exe', url: 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' },
+  { name: 'yt-dlp.exe', sha256: '4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6',
+    url: `https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp.exe` },
   // Linux: the standalone build (the plain "yt-dlp" file needs Python on the computer).
-  { name: 'yt-dlp_linux', url: 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux' }
+  { name: 'yt-dlp_linux', sha256: '57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a',
+    url: `https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp_linux` },
 ];
 
 function downloadFile(url, dest) {
@@ -299,9 +304,21 @@ async function ensureFfmpegLinux() {
   }
   for (const f of FILES) {
      const dest = path.join(BINS_DIR, f.name);
+     // A file already there is checked too: only the pinned build is ever shipped.
+     if (fs.existsSync(dest) && sha256Of(dest) !== f.sha256) {
+        console.log(`${f.name} is not yt-dlp ${YTDLP_VERSION}: downloading it again.`);
+        fs.rmSync(dest, { force: true });
+     }
      if (!fs.existsSync(dest)) {
         try {
-          await downloadFile(f.url, dest);
+          const partial = `${dest}.download`;
+          await downloadFile(f.url, partial);
+          const actual = sha256Of(partial);
+          if (actual !== f.sha256) {
+            fs.rmSync(partial, { force: true });
+            throw new Error(`SHA-256 mismatch (expected ${f.sha256}, got ${actual})`);
+          }
+          fs.renameSync(partial, dest);
         } catch (err) {
           console.warn(`[WARNING] Failed to download ${f.name}: ${err.message}`);
           if ((process.platform === 'win32' && f.name === 'yt-dlp.exe') || (process.platform === 'linux' && f.name === 'yt-dlp_linux')) {
