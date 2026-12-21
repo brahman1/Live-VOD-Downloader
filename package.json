@@ -10,10 +10,11 @@
     "prebuild": "node scripts/download-bins.js",
     "build:base": "vite build",
     "build:win": "npm run build:base && npm run build:extension && electron-builder --win",
-    "build:mac-x64": "npm run build:base && npm run build:extension && electron-builder --mac --x64",
-    "build:mac-arm64": "npm run build:base && npm run build:extension && electron-builder --mac --arm64",
+    "build:mac-x64": "node scripts/download-bins.js && npm run build:base && npm run build:extension && electron-builder --mac --x64",
+    "build:mac-arm64": "node scripts/download-bins.js && npm run build:base && npm run build:extension && electron-builder --mac --arm64",
     "build:linux": "npm run build:base && npm run build:extension && electron-builder --linux",
-    "build:all": "npm run build:base && npm run build:extension && electron-builder -wml"
+    "build:all": "npm run build:base && npm run build:extension && electron-builder -wml",
+    "build:aria2-mac": "node scripts/build-aria2-mac.js"
   },
   "build": {
     "appId": "com.brahim.liveandvoddownloader",
@@ -48,13 +49,22 @@
           "from": "bin",
           "to": "bin",
           "filter": [
-            "yt-dlp_macos"
+            "yt-dlp_macos",
+            "aria2c"
           ]
         },
         {
           "from": "dist-extension/app",
           "to": "extension"
         }
+      ],
+      "files": [
+        "dist/**/*",
+        "electron/**/*",
+        "build/icon.png",
+        "package.json",
+        "!**/node_modules/ffprobe-static/bin/win32/**",
+        "!**/node_modules/ffprobe-static/bin/linux/**"
       ]
     },
     "win": {
@@ -120,7 +130,8 @@
         "owner": "brahman1",
         "repo": "DownloaderWebSite"
       }
-    ]
+    ],
+    "afterPack": "scripts/after-pack.js"
   },
   "keywords": [],
   "author": "Brahim <brahim-arab@outlook.fr>",

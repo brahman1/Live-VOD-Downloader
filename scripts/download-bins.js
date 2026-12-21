@@ -77,8 +77,8 @@ function downloadFile(url, dest) {
   });
 }
 
-// aria2c powers multi-connection file downloads. Only the Windows build is
-// bundled (macOS/Linux use the system aria2c). The archive is pinned by
+// aria2c powers multi-connection file downloads. The Windows build is downloaded
+// (macOS: built by build-aria2-mac.js; Linux uses the system aria2c). Pinned by
 // version and SHA-256: a different file is rejected, never installed.
 const ARIA2 = {
   version: '1.37.0',
@@ -133,6 +133,15 @@ async function ensureAria2() {
   } catch (err) {
     console.error(`[CRITICAL] aria2c could not be installed: ${err.message}`);
     process.exit(1);
+  }
+  // macOS: aria2 has no official build, so the Mac one is compiled from its pinned source.
+  if (process.platform === 'darwin') {
+    try {
+      await require('./build-aria2-mac').buildAria2Mac();
+    } catch (err) {
+      console.error(`[CRITICAL] aria2c for macOS could not be built: ${err.message}`);
+      process.exit(1);
+    }
   }
   for (const f of FILES) {
      const dest = path.join(BINS_DIR, f.name);
