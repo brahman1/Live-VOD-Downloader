@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState } from 'react';
-import { FolderOpen, Plus, Trash2 } from 'lucide-react';
+import { FolderOpen, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Language, Translator } from '../App';
 import { AppSettings, BridgeStatus, SiteRule, AccountStatus } from '../types';
 import { APP_NAME, Button, IconButton, Segmented, Tag, cx } from './ui';
@@ -422,6 +422,19 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
 
 function AboutSettings({ appUpdate, setAppUpdate, appVersion, t }: Pick<SettingsProps, 'appUpdate' | 'setAppUpdate' | 'appVersion' | 't'>) {
   const checked = appUpdate?.notAvailable || appUpdate?.rateLimited;
+  const [checking, setChecking] = useState(false);
+  // An answer ends the check; "Up to date" fades after a while so a later check means something.
+  useEffect(() => {
+    if (checked || appUpdate?.available) setChecking(false);
+    if (!checked) return;
+    const timer = setTimeout(() => setAppUpdate?.((prev: any) => ({ ...prev, notAvailable: false, rateLimited: false })), 8000);
+    return () => clearTimeout(timer);
+  }, [checked, appUpdate?.available, setAppUpdate]);
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setTimeout(() => setChecking(false), 20000);
+    return () => clearTimeout(timer);
+  }, [checking]);
   return (
     <Section title={t('ABOUT_TITLE')}>
       <div className="flex items-center justify-between gap-6 px-3.5 py-2.5">
@@ -432,13 +445,15 @@ function AboutSettings({ appUpdate, setAppUpdate, appVersion, t }: Pick<Settings
         <span className="flex items-center gap-3">
           {checked && <span role="status" className={cx('text-xs font-semibold', appUpdate?.rateLimited ? 'text-warn' : 'text-ok')}>{appUpdate?.rateLimited ? t('UPDATE_RATE_LIMITED') : t('UPDATE_UP_TO_DATE')}</span>}
           <Button
-            disabled={checked}
+            disabled={checking}
             onClick={() => {
               setAppUpdate?.((prev: any) => ({ ...prev, notAvailable: false, rateLimited: false }));
+              setChecking(true);
               (window.electronAPI as any)?.checkAppUpdate?.(true);
             }}
           >
-            {t('UPDATE_CHECK')}
+            {checking && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            {checking ? t('UPDATE_CHECKING') : t('UPDATE_CHECK')}
           </Button>
         </span>
       </div>
