@@ -5,7 +5,10 @@
 // Intel build made on Apple Silicon would ship an ffmpeg that cannot run; and ffprobe-static's
 // "arm64" ffprobe is an Intel program (it needs Rosetta). Both are replaced by the target's own,
 // from the same ffmpeg-static release, pinned by SHA-256; ffprobe keeps only that architecture.
-// Windows and Linux builds are left untouched.
+// Linux: ffmpeg and ffprobe come from bin/ffmpeg-linux-x64, with their libraries, in
+// resources/ffmpeg (ffmpeg-static's own crash on MPEG-TS: see download-bins.js). Every tool must
+// be there, be a Linux program and start.
+// Windows builds are left untouched.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -85,6 +88,45 @@ function prepareMac(appPath, arch) {
   }
 }
 
+/** True for a Linux (ELF) program: a Windows or macOS file in its place would never start. */
+function isElf(file) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const head = Buffer.alloc(4);
+    fs.readSync(fd, head, 0, 4, 0);
+    return head.toString('latin1') === '\x7fELF';
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Linux: yt-dlp, aria2c, ffmpeg and ffprobe for this architecture, runnable. */
+function prepareLinux(appOutDir, arch, { run = execFileSync } = {}) {
+  if (arch !== 'x64') throw new Error(`Linux ${arch} builds are not supported yet: the bundled aria2c is x86_64`);
+  const resources = path.join(appOutDir, 'resources');
+  const tools = [
+    path.join(resources, 'bin', 'yt-dlp_linux'),
+    path.join(resources, 'bin', 'aria2c'),
+    path.join(resources, 'ffmpeg', 'bin', 'ffmpeg'),
+    path.join(resources, 'ffmpeg', 'bin', 'ffprobe'),
+  ];
+  for (const tool of tools) {
+    const name = path.relative(appOutDir, tool);
+    if (!fs.existsSync(tool)) throw new Error(`Missing in the Linux build: ${name}`);
+    // ffmpeg-static downloads the ffmpeg of the system that ran npm install: build on Linux.
+    if (!isElf(tool)) throw new Error(`${name} is not a Linux program (run the build on Linux)`);
+    fs.chmodSync(tool, 0o755);
+  }
+  // ffmpeg and ffprobe must find their libraries in ffmpeg/lib: they are started once here.
+  for (const tool of tools.slice(2)) {
+    try {
+      run(tool, ['-hide_banner', '-version'], { stdio: 'ignore' });
+    } catch (error) {
+      throw new Error(`${path.relative(appOutDir, tool)} does not start: ${error.message}`);
+    }
+  }
+}
+
 /**
  * The identity electron-builder will sign the app with: the same one signs the Safari extension
  * (an app extension must be signed before its app). Ad hoc ('-') for an unsigned test build.
@@ -113,6 +155,7 @@ function addSafariExtension(appPath, { appex = SAFARI_APPEX, identity = signingI
 }
 
 exports.default = async function afterPack(context) {
+  if (context.electronPlatformName === 'linux') return prepareLinux(context.appOutDir, ARCH_NAMES[context.arch] || String(context.arch));
   if (context.electronPlatformName !== 'darwin') return;
   const arch = ARCH_NAMES[context.arch] || String(context.arch);
   const appPath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
@@ -121,6 +164,7 @@ exports.default = async function afterPack(context) {
 };
 
 exports.prepareMac = prepareMac;
+exports.prepareLinux = prepareLinux;
 exports.addSafariExtension = addSafariExtension;
 exports.signingIdentity = signingIdentity;
 exports.TOOL_SHA256 = TOOL_SHA256;

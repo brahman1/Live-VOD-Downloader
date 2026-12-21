@@ -62,8 +62,10 @@ class TrialClock {
     } else if (platform === 'darwin') {
       globalDir = path.join(env.HOME || os.homedir(), 'Library', 'Application Support', 'LiveAndVODDownloader');
     } else {
+      // Linux: the app's settings are in ~/.config/LiveAndVODDownloader. This copy goes to
+      // ~/.local/share instead, so removing the settings folder does not start a new trial.
       const home = env.HOME || os.homedir();
-      globalDir = path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'LiveAndVODDownloader');
+      globalDir = path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'LiveAndVODDownloader');
     }
     this.globalFile = path.join(globalDir, '.sys_trial.json');
   }

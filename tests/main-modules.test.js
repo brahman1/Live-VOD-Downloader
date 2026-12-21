@@ -294,13 +294,12 @@ test('without the GitHub API, the update is found from the release page and noti
   await updater.check(true);
   const found = sent.filter(([channel]) => channel === 'app-update-available').map(([, payload]) => payload);
   assert.equal(found[0].version, '99.0.0');
-  // This system's own installer and its .sha256 (Aval_Setup.exe on Windows, the Mac's own .dmg).
+  // This system's own installer and its .sha256 (Aval_Setup.exe on Windows, the Mac's own .dmg,
+  // the same kind of Linux package).
   const name = installerName();
-  assert.equal(found[0].isDirectDownload, process.platform === 'win32' || process.platform === 'darwin');
-  if (found[0].isDirectDownload) {
-    assert.equal(found[0].downloadUrl, `https://github.com/brahman1/DownloaderWebSite/releases/download/v99.0.0/${name}`);
-    assert.equal(found[0].checksumUrl, `https://github.com/brahman1/DownloaderWebSite/releases/download/v99.0.0/${name}.sha256`);
-  }
+  assert.equal(found[0].isDirectDownload, true);
+  assert.equal(found[0].downloadUrl, `https://github.com/brahman1/DownloaderWebSite/releases/download/v99.0.0/${name}`);
+  assert.equal(found[0].checksumUrl, `https://github.com/brahman1/DownloaderWebSite/releases/download/v99.0.0/${name}.sha256`);
   assert.deepEqual(notified, ['99.0.0']);
 });
 

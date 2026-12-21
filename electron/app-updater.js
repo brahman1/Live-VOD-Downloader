@@ -6,6 +6,7 @@ const fs = require('fs');
 const https = require('https');
 const os = require('os');
 const path = require('path');
+const { linuxPackageKind, replaceAppImage } = require('./linux-desktop');
 
 const WEBSITE_URL = 'https://avaldownloader.com/';
 const RELEASES_API = 'https://api.github.com/repos/brahman1/DownloaderWebSite/releases/latest';
@@ -14,13 +15,18 @@ const RELEASES_PAGE = 'https://github.com/brahman1/DownloaderWebSite/releases/la
 const RELEASE_FILES = 'https://github.com/brahman1/DownloaderWebSite/releases/download';
 const INSTALLER_NAME = 'Aval_Setup.exe';
 /** The installer each system downloads, as published with every release. */
-function installerName(platform = os.platform(), arch = os.arch()) {
+function installerName(platform = os.platform(), arch = os.arch(), kind = linuxPackageKind(platform)) {
   if (platform === 'darwin') return `Aval_macOS_${arch === 'arm64' ? 'arm64' : 'x64'}.dmg`;
   if (platform === 'win32') return INSTALLER_NAME;
-  return 'Aval_Linux.zip';
+  // Linux: the same kind of file as this copy (an AppImage stays an AppImage).
+  return kind === 'deb'
+    ? `Aval_Linux_${arch === 'arm64' ? 'arm64' : 'amd64'}.deb`
+    : `Aval_Linux_${arch === 'arm64' ? 'arm64' : 'x86_64'}.AppImage`;
 }
 // A Mac's architecture in file names; a file naming the other one is never offered.
 const MAC_ARCH_WORDS = { arm64: ['arm64', 'aarch64', 'apple-silicon'], x64: ['x64', 'x86_64', 'intel'] };
+// The same on Linux, where packages say amd64 (.deb) or x86_64 (AppImage).
+const LINUX_ARCH_WORDS = { arm64: ['arm64', 'aarch64'], x64: ['amd64', 'x86_64', 'x64'] };
 const AUTO_COOLDOWN = 5 * 60 * 1000;
 // The app often stays in the tray for days: it looks again this often.
 const CHECK_EVERY = 6 * 60 * 60 * 1000;
@@ -38,8 +44,8 @@ function isNewerVersion(latest, current) {
 }
 
 /** Release asset for this platform (+ its .sha256 file), as published on GitHub. */
-function pickAsset(assets = [], platform = os.platform(), arch = os.arch()) {
-  const ext = platform === 'win32' ? '.exe' : platform === 'darwin' ? '.dmg' : '.zip';
+function pickAsset(assets = [], platform = os.platform(), arch = os.arch(), kind = linuxPackageKind(platform)) {
+  const ext = platform === 'win32' ? '.exe' : platform === 'darwin' ? '.dmg' : kind === 'deb' ? '.deb' : '.appimage';
   const matching = assets.filter(a => a.name.toLowerCase().endsWith(ext));
   // No file for this platform: the website is offered instead, never another OS's installer.
   let best = null;
@@ -51,6 +57,14 @@ function pickAsset(assets = [], platform = os.platform(), arch = os.arch()) {
     best = matching.find(a => names(a) === installerName(platform, arch).toLowerCase())
       || matching.find(a => own.some(word => names(a).includes(word)) && !other.some(word => names(a).includes(word)))
       || matching.find(a => names(a).includes('universal'))
+      || null;
+  } else if (platform === 'linux') {
+    // This computer's architecture only: an x86_64 program does not start on ARM, nor the reverse.
+    const own = LINUX_ARCH_WORDS[arch === 'arm64' ? 'arm64' : 'x64'];
+    const other = LINUX_ARCH_WORDS[arch === 'arm64' ? 'x64' : 'arm64'];
+    const names = (a) => a.name.toLowerCase();
+    best = matching.find(a => names(a) === installerName(platform, arch, kind).toLowerCase())
+      || matching.find(a => own.some(word => names(a).includes(word)) && !other.some(word => names(a).includes(word)))
       || null;
   } else if (matching.length > 0) {
     best = matching[0];
@@ -243,6 +257,7 @@ class AppUpdater {
       return;
     }
     if (os.platform() === 'darwin' && path.extname(file).toLowerCase() === '.dmg') return this._installMac(file);
+    if (os.platform() === 'linux') return this._installLinux(file);
     if (os.platform() !== 'win32' || path.extname(file).toLowerCase() !== '.exe') {
       shell.showItemInFolder(file);
       app.quit();
@@ -258,6 +273,36 @@ class AppUpdater {
         this._send('app-update-error', 'UPDATE_LAUNCH_FAILED');
         try { shell.showItemInFolder(file); } catch { /* the folder stays reachable from the website */ }
       });
+  }
+
+  /**
+   * Linux. AppImage: the new file replaces this one and starts at once; if its folder is not the
+   * user's to write, the new file is shown in its folder instead. .deb: the system's software
+   * installer opens it (it asks for the password) and the app quits so its files can be replaced.
+   */
+  async _installLinux(file) {
+    const appImage = process.env.APPIMAGE;
+    if (appImage && file.toLowerCase().endsWith('.appimage')) {
+      try {
+        replaceAppImage(file, appImage);
+        this._log('Updated in place: Aval restarts');
+        app.relaunch({ execPath: appImage, args: [] });
+        app.quit();
+      } catch (error) {
+        this._log(`Replacing the AppImage is not possible (${error.message}): showing the new file`);
+        try { fs.chmodSync(file, 0o755); } catch { /* shown either way */ }
+        this._send('app-update-error', 'UPDATE_LAUNCH_FAILED');
+        shell.showItemInFolder(file);
+      }
+      return;
+    }
+    const failed = await Promise.resolve(this.launch(file)).catch(() => 'failed');
+    if (failed) {
+      this._send('app-update-error', 'UPDATE_LAUNCH_FAILED');
+      shell.showItemInFolder(file);
+      return;
+    }
+    app.quit();
   }
 
   /**

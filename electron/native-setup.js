@@ -57,6 +57,13 @@ const MAC_CHROME_FAMILY = [
   ['Microsoft Edge'], ['BraveSoftware', 'Brave-Browser'], ['Vivaldi'], ['Arc', 'User Data'],
 ];
 
+// Linux: each Chromium-based browser's folder in ~/.config. Firefox reads ~/.mozilla, also when
+// it is the Snap package Ubuntu installs (it asks the desktop portal, which reads that folder).
+const LINUX_CHROME_FAMILY = [
+  ['google-chrome'], ['google-chrome-beta'], ['google-chrome-unstable'], ['chromium'],
+  ['microsoft-edge'], ['microsoft-edge-beta'], ['microsoft-edge-dev'], ['BraveSoftware', 'Brave-Browser'], ['vivaldi'],
+];
+
 function manifestFolders(home = os.homedir(), platform = process.platform) {
   if (platform === 'darwin') {
     const base = path.join(home, 'Library', 'Application Support');
@@ -66,8 +73,7 @@ function manifestFolders(home = os.homedir(), platform = process.platform) {
     };
   }
   return {
-    chrome: [path.join(home, '.config', 'google-chrome', 'NativeMessagingHosts'), path.join(home, '.config', 'chromium', 'NativeMessagingHosts'),
-      path.join(home, '.config', 'microsoft-edge', 'NativeMessagingHosts'), path.join(home, '.config', 'BraveSoftware', 'Brave-Browser', 'NativeMessagingHosts')],
+    chrome: LINUX_CHROME_FAMILY.map(parts => path.join(home, '.config', ...parts, 'NativeMessagingHosts')),
     firefox: [path.join(home, '.mozilla', 'native-messaging-hosts')],
   };
 }
@@ -117,16 +123,18 @@ async function installNativeHost({ dir, execPath = process.execPath, platform = 
     }
   } else {
     const folders = manifestFolders(home, platform);
-    // macOS: only the browsers that are there (their own folder exists); no empty folders
-    // in ~/Library for browsers the user never installed. One installed later is declared
-    // at the next start of the app.
-    const present = (folder) => platform !== 'darwin' || fs.existsSync(path.dirname(folder));
+    // Only the browsers that are there (their own folder exists): no empty folders for browsers
+    // the user never installed. One installed later is declared at the next start of the app.
+    const present = (folder) => fs.existsSync(path.dirname(folder));
     for (const folder of folders.chrome.filter(present)) {
       fs.mkdirSync(folder, { recursive: true });
       writeIfChanged(path.join(folder, `${HOST_NAME}.json`), chromeManifest);
     }
-    // Firefox keeps its profiles in .../Firefox; the manifests go to .../Mozilla.
-    const firefoxThere = (folder) => present(folder) || fs.existsSync(path.join(path.dirname(path.dirname(folder)), 'Firefox'));
+    // Firefox keeps its profiles in .../Firefox on macOS; the manifests go to .../Mozilla.
+    // On Linux the Snap package keeps them in ~/snap/firefox.
+    const firefoxThere = (folder) => present(folder)
+      || (platform === 'darwin' && fs.existsSync(path.join(path.dirname(path.dirname(folder)), 'Firefox')))
+      || (platform === 'linux' && fs.existsSync(path.join(home, 'snap', 'firefox')));
     for (const folder of folders.firefox.filter(firefoxThere)) {
       fs.mkdirSync(folder, { recursive: true });
       writeIfChanged(path.join(folder, `${HOST_NAME}.json`), firefoxManifest);

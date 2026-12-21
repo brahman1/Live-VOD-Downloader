@@ -21,7 +21,7 @@ import { parseRate } from './taskDisplay';
 import { queueLinks } from './queueLinks';
 import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult, AccountStatus, SignInResult, TwitchReport } from './types';
 import locales from './locales.json';
-import { IS_MAC } from './platform';
+import { IS_MAC, TEXT_SUFFIX } from './platform';
 
 type Unsubscribe = () => void;
 export type QueueDirection = 'up' | 'down' | 'top' | 'bottom';
@@ -185,7 +185,7 @@ export default function App() {
 
   const t: Translator = (key) => {
     const texts = locales[language] as Record<string, string>;
-    return (IS_MAC && texts[`${key}_MAC`]) || texts[key] || key;
+    return (TEXT_SUFFIX && texts[`${key}${TEXT_SUFFIX}`]) || texts[key] || key;
   };
 
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {

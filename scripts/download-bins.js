@@ -11,7 +11,8 @@ if (!fs.existsSync(BINS_DIR)) {
 const FILES = [
   { name: 'yt-dlp.exe', url: 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' },
   { name: 'yt-dlp_macos', url: 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos' },
-  { name: 'yt-dlp', url: 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp' }
+  // Linux: the standalone build (the plain "yt-dlp" file needs Python on the computer).
+  { name: 'yt-dlp_linux', url: 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux' }
 ];
 
 function downloadFile(url, dest) {
@@ -78,7 +79,7 @@ function downloadFile(url, dest) {
 }
 
 // aria2c powers multi-connection file downloads. The Windows build is downloaded
-// (macOS: built by build-aria2-mac.js; Linux uses the system aria2c). Pinned by
+// (macOS: built by build-aria2-mac.js; Linux: built by build-aria2-linux.js, in Docker). Pinned by
 // version and SHA-256: a different file is rejected, never installed.
 const ARIA2 = {
   version: '1.37.0',
@@ -126,13 +127,78 @@ async function ensureAria2() {
   }
 }
 
+// Linux: ffmpeg and ffprobe. The ones ffmpeg-static installs on Linux are static builds that
+// crash (segmentation fault) as soon as they read MPEG-TS, the format of lives (HLS), and its
+// ffprobe dates from 2018. These are the BtbN builds (the base of yt-dlp's own), FFmpeg 8.1,
+// pinned by SHA-256. The "shared" kind: both programs use the same libraries, half the size of
+// two static programs; they find them in ../lib by themselves (RPATH $ORIGIN/../lib).
+// Dated builds are removed upstream after a few weeks: the files are kept in
+// bin/ffmpeg-linux-x64 once downloaded; a new checkout needs a newer pin.
+const FFMPEG_LINUX = {
+  url: 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-21-12-44/ffmpeg-n8.1.4-43-gfc652537fd-linux64-gpl-shared-8.1.tar.xz',
+  sha256: 'abc5f0b0e7799ba6cabd5d999429cff665993b4fe1118d5410769f49eb10f604',
+  dir: path.join(BINS_DIR, 'ffmpeg-linux-x64'),
+};
+
+async function ensureFfmpegLinux() {
+  const { dir } = FFMPEG_LINUX;
+  const stamp = path.join(dir, 'SOURCE-SHA256');
+  let current = '';
+  try { current = fs.readFileSync(stamp, 'utf8').trim(); } catch (_) { /* not there yet */ }
+  if (current === FFMPEG_LINUX.sha256 && ['ffmpeg', 'ffprobe'].every(tool => fs.existsSync(path.join(dir, 'bin', tool)))) {
+    console.log('ffmpeg-linux-x64 already exists. Skipping.');
+    return;
+  }
+  const os = require('os');
+  const { execFileSync } = require('child_process');
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ffmpeg-linux-'));
+  try {
+    const archive = path.join(workDir, 'ffmpeg.tar.xz');
+    await downloadFile(FFMPEG_LINUX.url, archive);
+    const actual = sha256Of(archive);
+    if (actual !== FFMPEG_LINUX.sha256) {
+      throw new Error(`ffmpeg archive SHA-256 mismatch (expected ${FFMPEG_LINUX.sha256}, got ${actual})`);
+    }
+    execFileSync('tar', ['-xJf', archive, '-C', workDir, '--wildcards', '*/bin/ffmpeg', '*/bin/ffprobe', '*/lib/*.so*'], { stdio: 'inherit' });
+    const top = fs.readdirSync(workDir).find(name => fs.existsSync(path.join(workDir, name, 'bin', 'ffmpeg')));
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+    for (const tool of ['ffmpeg', 'ffprobe']) {
+      fs.copyFileSync(path.join(workDir, top, 'bin', tool), path.join(dir, 'bin', tool));
+      fs.chmodSync(path.join(dir, 'bin', tool), 0o755);
+    }
+    // Each library once, under the name the programs ask for (libavcodec.so.62): real files,
+    // no links, so the packages hold every library a single time.
+    const libs = path.join(workDir, top, 'lib');
+    for (const name of fs.readdirSync(libs).filter(name => /\.so\.\d+$/.test(name))) {
+      fs.copyFileSync(path.join(libs, name), path.join(dir, 'lib', name));
+    }
+    fs.writeFileSync(stamp, `${FFMPEG_LINUX.sha256}\n`);
+    console.log(`Done: ffmpeg-linux-x64 (${top})`);
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
 (async () => {
   console.log('Checking binaries...');
-  try {
-    await ensureAria2();
-  } catch (err) {
-    console.error(`[CRITICAL] aria2c could not be installed: ${err.message}`);
-    process.exit(1);
+  if (process.platform === 'linux') {
+    try {
+      await ensureFfmpegLinux();
+    } catch (err) {
+      console.error(`[CRITICAL] ffmpeg for Linux could not be installed: ${err.message}`);
+      process.exit(1);
+    }
+  }
+  // aria2c.exe goes in Windows packages only (a Linux build has its own, and no unzip).
+  if (process.platform !== 'linux') {
+    try {
+      await ensureAria2();
+    } catch (err) {
+      console.error(`[CRITICAL] aria2c could not be installed: ${err.message}`);
+      process.exit(1);
+    }
   }
   // macOS: aria2 has no official build, so the Mac one is compiled from its pinned source.
   if (process.platform === 'darwin') {
@@ -142,6 +208,12 @@ async function ensureAria2() {
       console.error(`[CRITICAL] aria2c for macOS could not be built: ${err.message}`);
       process.exit(1);
     }
+  }
+  // Linux: aria2 is built once by build-aria2-linux.js (it needs Docker, which a build
+  // container does not have), then every Linux package ships that file.
+  if (process.platform === 'linux' && !fs.existsSync(path.join(BINS_DIR, 'aria2c-linux-x64'))) {
+    console.error('[CRITICAL] bin/aria2c-linux-x64 is missing: run node scripts/build-aria2-linux.js (needs Docker) first.');
+    process.exit(1);
   }
   for (const f of FILES) {
      const dest = path.join(BINS_DIR, f.name);
@@ -159,7 +231,7 @@ async function ensureAria2() {
             console.error(`Then make it executable: chmod +x ${BINS_DIR}/yt-dlp_macos`);
             console.error(`===============================================================\n`);
             process.exit(1);
-          } else if (process.platform === 'win32' && f.name === 'yt-dlp.exe') {
+          } else if ((process.platform === 'win32' && f.name === 'yt-dlp.exe') || (process.platform === 'linux' && f.name === 'yt-dlp_linux')) {
             console.error(`[CRITICAL] Essential Windows binary ${f.name} failed to download.`);
             process.exit(1);
           }

@@ -18,6 +18,24 @@ const FINAL_STATUSES = new Set(['complete', 'error', 'removed']);
 // silently bypassing the user's proxy would leak their real address.
 const SUPPORTED_PROXY = /^https?:\/\//i;
 
+// Linux: the bundled aria2c is one static file built on Alpine, which looks for the trusted
+// certificates where Alpine keeps them. Each distribution keeps them elsewhere, so the one
+// this computer has is passed explicitly (without it every HTTPS download fails).
+const LINUX_CA_BUNDLES = [
+  '/etc/ssl/certs/ca-certificates.crt', // Debian, Ubuntu, Mint, Arch, Gentoo
+  '/etc/pki/tls/certs/ca-bundle.crt', // Fedora, RHEL
+  '/etc/ssl/ca-bundle.pem', // openSUSE
+  '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem', // newer Fedora layout
+  '/etc/ssl/cert.pem', // Alpine, Void
+];
+
+/** The `--ca-certificate` option aria2 needs on this system, if any. */
+function caCertificateArgs(platform = process.platform, exists = fs.existsSync) {
+  if (platform !== 'linux') return [];
+  const bundle = LINUX_CA_BUNDLES.find(file => exists(file));
+  return bundle ? [`--ca-certificate=${bundle}`] : [];
+}
+
 class Aria2Error extends Error {
   constructor(code, message) {
     super(message);
@@ -208,6 +226,7 @@ class Aria2Engine extends EventEmitter {
       '--bt-save-metadata=false',
       // The files a torrent (or metalink) lists are added paused, so the user can pick them.
       '--pause-metadata=true',
+      ...caCertificateArgs(),
     ];
     if (this.dataDir) {
       args.push(`--dht-file-path=${path.join(this.dataDir, 'aria2-dht.dat')}`);
@@ -414,4 +433,5 @@ module.exports = {
   formatEta,
   globalOptionsFromSettings,
   CONNECTIONS_PER_DOWNLOAD,
+  caCertificateArgs,
 };

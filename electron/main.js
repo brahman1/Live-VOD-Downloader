@@ -130,13 +130,16 @@ const siteLogin = new SiteLogin({ userDataDir: appDataPath, getSession: accountS
  */
 function cookieSources() {
   const home = os.homedir();
-  const profiles = process.platform === 'win32'
-    ? path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Mozilla', 'Firefox', 'Profiles')
+  const folders = process.platform === 'win32'
+    ? [path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Mozilla', 'Firefox', 'Profiles')]
     : process.platform === 'darwin'
-    ? path.join(home, 'Library', 'Application Support', 'Firefox', 'Profiles')
-    : path.join(home, '.mozilla', 'firefox');
-  let firefox = false;
-  try { firefox = fs.readdirSync(profiles).length > 0; } catch (_) { /* not installed */ }
+    ? [path.join(home, 'Library', 'Application Support', 'Firefox', 'Profiles')]
+    // Linux: the usual package, Ubuntu's Snap and the Flatpak (yt-dlp reads all three).
+    : [path.join(home, '.mozilla', 'firefox'), path.join(home, 'snap', 'firefox', 'common', '.mozilla', 'firefox'),
+      path.join(home, '.var', 'app', 'org.mozilla.firefox', '.mozilla', 'firefox')];
+  const firefox = folders.some((profiles) => {
+    try { return fs.readdirSync(profiles).length > 0; } catch (_) { return false; /* not installed */ }
+  });
   return { firefox };
 }
 

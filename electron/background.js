@@ -31,9 +31,10 @@ function tooltip(summary, french) {
  * `electron` is passed in ({ app, Tray, Menu, nativeImage }) so this can be tested without it.
  * Returns hooks for settings changes and shutdown.
  */
-function setupBackground({ electron, getWindow, showWindow, getSettings, getRecords, iconPath, trayTemplatePath, noticeShown, showNotice, platform = process.platform }) {
+function setupBackground({ electron, getWindow, showWindow, getSettings, getRecords, iconPath, trayTemplatePath, noticeShown, showNotice, platform = process.platform, linuxAutostart = require('./linux-desktop').setAutostart }) {
   const { app, Tray, Menu, nativeImage } = electron;
   const mac = platform === 'darwin';
+  const linux = platform === 'linux';
   const french = () => getSettings().language === 'fr';
   const tr = (fr, en) => (french() ? fr : en);
   let quitting = false;
@@ -52,6 +53,9 @@ function setupBackground({ electron, getWindow, showWindow, getSettings, getReco
     // macOS menu bar: trayTemplate.png and @2x, recoloured by the system like its own icons.
     icon = nativeImage.createFromPath(trayTemplatePath);
     icon.setTemplateImage(true);
+  } else if (linux) {
+    // Linux panels (GNOME, KDE...) take one picture and scale it to their own height.
+    icon = nativeImage.createFromPath(iconPath).resize({ width: 32, height: 32, quality: 'best' });
   } else {
     const large = nativeImage.createFromPath(iconPath);
     icon = large.resize({ width: 16, height: 16, quality: 'best' });
@@ -76,7 +80,14 @@ function setupBackground({ electron, getWindow, showWindow, getSettings, getReco
       win.hide();
       // Said once: otherwise the app looks closed while it keeps downloading.
       if (!noticeShown()) {
-        showNotice(APP_NAME, mac
+        showNotice(APP_NAME, linux
+          // Some desktops (GNOME without its AppIndicator extension) show no icon: opening the
+          // app again from the applications menu brings its window back.
+          ? tr(
+            "L'app reste ouverte en arrière-plan : les téléchargements et la surveillance continuent. Pour la retrouver : son icône dans la barre du haut, ou relancez Aval. Pour quitter : son icône, puis Quitter.",
+            'The app keeps running in the background: downloads and the watchlist keep going. To get it back: its icon in the top bar, or open Aval again. To quit: its icon, then Quit.'
+          )
+          : mac
           ? tr(
             "L'app reste ouverte dans la barre des menus : les téléchargements et la surveillance continuent. Pour quitter : ⌘Q, ou son icône dans la barre des menus.",
             'The app stays open in the menu bar: downloads and the watchlist keep running. To quit: ⌘Q, or its icon in the menu bar.'
@@ -93,6 +104,15 @@ function setupBackground({ electron, getWindow, showWindow, getSettings, getReco
   const applyLoginItem = () => {
     // A development build would register electron.exe itself.
     if (!app.isPackaged) return;
+    if (linux) {
+      // Electron's login items do nothing on Linux: an autostart entry does the same.
+      try {
+        linuxAutostart(Boolean(getSettings().launchAtStartup), { args: [HIDDEN_FLAG] });
+      } catch (error) {
+        console.error('Start with the computer:', error.message);
+      }
+      return;
+    }
     if (mac) {
       // macOS 13+ registers the app itself as a login item (no arguments: it detects the start
       // at login on its own). Registering again at every launch would notify the user each time.
