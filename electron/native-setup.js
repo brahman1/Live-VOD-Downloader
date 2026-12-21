@@ -21,7 +21,7 @@ const BUNDLED_PUBLIC_KEY = fs.readFileSync(path.join(__dirname, 'extension-key.p
 
 // Ids given by the stores once the extension is published there.
 const STORE_IDS = {
-  chrome: '',
+  chrome: 'kkkdbigafnabpocggnodbleaomhhejli',
   edge: '',
 };
 

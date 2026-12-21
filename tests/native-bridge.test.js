@@ -244,6 +244,8 @@ test('the host is declared to the browsers for this user only', async () => {
     assert.ok(fs.existsSync(path.join(dir, 'native-host.js')));
     const chrome = JSON.parse(fs.readFileSync(path.join(dir, 'com.aval.bridge.chrome.json'), 'utf8'));
     assert.deepEqual(chrome.allowed_origins, setup.allowedChromeIds().map(id => `chrome-extension://${id}/`));
+    assert.ok(chrome.allowed_origins.includes('chrome-extension://kkkdbigafnabpocggnodbleaomhhejli/'), 'the Chrome Web Store copy is accepted');
+    assert.ok(setup.isAllowedCaller('chrome-extension://kkkdbigafnabpocggnodbleaomhhejli/'));
     const firefox = JSON.parse(fs.readFileSync(path.join(dir, 'com.aval.bridge.firefox.json'), 'utf8'));
     assert.deepEqual(firefox.allowed_extensions, ['live-vod-downloader@livevault.app']);
     const adds = calls.filter(args => args[0] === 'add');
