@@ -16,4 +16,12 @@ function outputTemplate(options = {}) {
   return `${base}_%(id).60s${picture}${attempt}.%(ext)s`;
 }
 
-module.exports = { NAMES_VERSION, outputTemplate };
+/**
+ * macOS hides a file whose name starts with a dot: a title like ".m3u8" (a bare stream link)
+ * would give a recording the Finder does not show. The dots are taken off the names' sources.
+ */
+function hiddenNameGuard(platform = process.platform) {
+  return platform === 'darwin' ? ['--replace-in-metadata', 'uploader,channel,title', '^\\.+', ''] : [];
+}
+
+module.exports = { NAMES_VERSION, outputTemplate, hiddenNameGuard };

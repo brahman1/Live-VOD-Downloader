@@ -21,7 +21,7 @@ const MediaTools = require('./manager-media');
 const TwitchTasks = require('./manager-twitch');
 const twitchReady = require('./twitch-ready');
 const { redact } = require('./log-redaction');
-const { NAMES_VERSION, outputTemplate } = require('./output-names');
+const { NAMES_VERSION, outputTemplate, hiddenNameGuard } = require('./output-names');
 
 
 class YtDlpManager {
@@ -645,7 +645,8 @@ class YtDlpManager {
       '--progress',
       // Multithreading natif (IDM-like)
       ...(targetUrl.includes('youtube') || targetUrl.includes('youtu.be') || options.isLive ? [] : ['--concurrent-fragments', '16']),
-      '-o', twitchMode ? twitchReady.OUTPUT_TEMPLATE : outputTemplate(options)
+      '-o', twitchMode ? twitchReady.OUTPUT_TEMPLATE : outputTemplate(options),
+      ...hiddenNameGuard(),
     ];
 
     if (targetUrl.includes('tiktok')) {

@@ -57,3 +57,14 @@ test('sound-only files have no picture size, live attempts keep their time', () 
   assert.doesNotMatch(name({ format: 'audio' }), /height/);
   assert.match(name({ relentlessMode: true }), /-%\(epoch\)s\.%\(ext\)s$/);
 });
+
+test('macOS: a title starting with a dot cannot give a hidden file', () => {
+  const { hiddenNameGuard } = require('../electron/output-names');
+  assert.deepEqual(hiddenNameGuard('win32'), [], 'Windows unchanged');
+  const guard = hiddenNameGuard('darwin');
+  assert.deepEqual(guard.slice(0, 2), ['--replace-in-metadata', 'uploader,channel,title']);
+  const pattern = new RegExp(guard[2]);
+  assert.equal('.m3u8'.replace(pattern, guard[3]), 'm3u8');
+  assert.equal('..hidden'.replace(pattern, guard[3]), 'hidden');
+  assert.equal('Big Buck Bunny 1.0'.replace(pattern, guard[3]), 'Big Buck Bunny 1.0');
+});
