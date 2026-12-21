@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.7.5
+
+### Fixed
+- Mac: Aval was slow to analyze links and check channels, because macOS scanned yt-dlp, the download engine, each time it started. yt-dlp now starts in under a second instead of 10 to 40 seconds, and links are analyzed again while your channels are watched.
+
+### Security
+- The version of yt-dlp shipped with Aval is checked against yt-dlp's official checksum when Aval is built, on Windows, Mac and Linux. On Mac, its updates are checked the same way before they are used.
+
+---
+
+## 1.7.5 (français)
+
+### Corrigé
+- Mac : Aval était lent à analyser les liens et à vérifier les chaînes, car macOS analysait yt-dlp, le moteur de téléchargement, à chaque lancement. yt-dlp démarre maintenant en moins d'une seconde au lieu de 10 à 40 secondes, et les liens sont de nouveau analysés pendant la surveillance de vos chaînes.
+
+### Sécurité
+- La version de yt-dlp livrée avec Aval est vérifiée avec la somme de contrôle officielle de yt-dlp au moment de la construction, sur Windows, Mac et Linux. Sur Mac, ses mises à jour sont vérifiées de la même façon avant d'être utilisées.
+
+---
+
 ## 1.7.4
 
 ### Security
