@@ -50,12 +50,18 @@ const REGISTRY_KEYS = {
   firefox: `HKCU\\Software\\Mozilla\\NativeMessagingHosts\\${HOST_NAME}`,
 };
 
+// macOS: each browser's own folder in ~/Library/Application Support, and where it reads the
+// manifests (Chromium-based browsers: <their folder>/NativeMessagingHosts).
+const MAC_CHROME_FAMILY = [
+  ['Google', 'Chrome'], ['Google', 'Chrome Beta'], ['Google', 'Chrome Canary'], ['Chromium'],
+  ['Microsoft Edge'], ['BraveSoftware', 'Brave-Browser'], ['Vivaldi'], ['Arc', 'User Data'],
+];
+
 function manifestFolders(home = os.homedir(), platform = process.platform) {
   if (platform === 'darwin') {
     const base = path.join(home, 'Library', 'Application Support');
     return {
-      chrome: [path.join(base, 'Google', 'Chrome', 'NativeMessagingHosts'), path.join(base, 'Chromium', 'NativeMessagingHosts'),
-        path.join(base, 'Microsoft Edge', 'NativeMessagingHosts'), path.join(base, 'BraveSoftware', 'Brave-Browser', 'NativeMessagingHosts')],
+      chrome: MAC_CHROME_FAMILY.map(parts => path.join(base, ...parts, 'NativeMessagingHosts')),
       firefox: [path.join(base, 'Mozilla', 'NativeMessagingHosts')],
     };
   }
@@ -111,11 +117,17 @@ async function installNativeHost({ dir, execPath = process.execPath, platform = 
     }
   } else {
     const folders = manifestFolders(home, platform);
-    for (const folder of folders.chrome) {
+    // macOS: only the browsers that are there (their own folder exists); no empty folders
+    // in ~/Library for browsers the user never installed. One installed later is declared
+    // at the next start of the app.
+    const present = (folder) => platform !== 'darwin' || fs.existsSync(path.dirname(folder));
+    for (const folder of folders.chrome.filter(present)) {
       fs.mkdirSync(folder, { recursive: true });
       writeIfChanged(path.join(folder, `${HOST_NAME}.json`), chromeManifest);
     }
-    for (const folder of folders.firefox) {
+    // Firefox keeps its profiles in .../Firefox; the manifests go to .../Mozilla.
+    const firefoxThere = (folder) => present(folder) || fs.existsSync(path.join(path.dirname(path.dirname(folder)), 'Firefox'));
+    for (const folder of folders.firefox.filter(firefoxThere)) {
       fs.mkdirSync(folder, { recursive: true });
       writeIfChanged(path.join(folder, `${HOST_NAME}.json`), firefoxManifest);
     }

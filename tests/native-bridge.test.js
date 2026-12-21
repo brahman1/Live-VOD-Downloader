@@ -266,3 +266,41 @@ test('the bundled extension id comes from its public key', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../browser-extension/manifest.json'), 'utf8'));
   assert.ok(manifest.permissions.includes('nativeMessaging'));
 });
+
+test('macOS: the host is declared to the browsers that are there, and only to them', async () => {
+  const dir = tmp();
+  const home = tmp();
+  const support = path.join(home, 'Library', 'Application Support');
+  try {
+    // Chrome and Brave are installed; Edge, Arc and Firefox are not.
+    fs.mkdirSync(path.join(support, 'Google', 'Chrome'), { recursive: true });
+    fs.mkdirSync(path.join(support, 'BraveSoftware', 'Brave-Browser'), { recursive: true });
+    const execPath = '/Applications/Aval.app/Contents/MacOS/Aval';
+    const result = await setup.installNativeHost({ dir, execPath, platform: 'darwin', home, runReg: async () => { throw new Error('no registry on macOS'); } });
+
+    const launcher = fs.readFileSync(result.launcher, 'utf8');
+    assert.ok(launcher.startsWith('#!/bin/sh\n'));
+    assert.ok(launcher.includes(`ELECTRON_RUN_AS_NODE=1 exec '${execPath}'`));
+    assert.equal(fs.statSync(result.launcher).mode & 0o777, 0o755);
+
+    const chrome = path.join(support, 'Google', 'Chrome', 'NativeMessagingHosts', 'com.aval.bridge.json');
+    const brave = path.join(support, 'BraveSoftware', 'Brave-Browser', 'NativeMessagingHosts', 'com.aval.bridge.json');
+    for (const file of [chrome, brave]) {
+      const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.equal(manifest.path, result.launcher);
+      assert.equal(manifest.type, 'stdio');
+    }
+    assert.equal(fs.existsSync(path.join(support, 'Microsoft Edge')), false, 'no folder for a browser that is not installed');
+    assert.equal(fs.existsSync(path.join(support, 'Mozilla')), false);
+    assert.equal(fs.existsSync(path.join(support, 'Arc')), false);
+
+    // Firefox installed later (its profiles folder): declared at the next start.
+    fs.mkdirSync(path.join(support, 'Firefox', 'Profiles'), { recursive: true });
+    await setup.installNativeHost({ dir, execPath, platform: 'darwin', home });
+    const firefox = JSON.parse(fs.readFileSync(path.join(support, 'Mozilla', 'NativeMessagingHosts', 'com.aval.bridge.json'), 'utf8'));
+    assert.deepEqual(firefox.allowed_extensions, ['live-vod-downloader@livevault.app']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
