@@ -6,11 +6,20 @@ const os = require('os');
 const path = require('path');
 const { TRIAL_DAYS, limitsFor } = require('./plan');
 
-const LEMON_API = 'https://api.lemonsqueezy.com/v1/licenses';
-const BUY_URLS = {
-  pro: 'https://livestreamsownloadmanager.lemonsqueezy.com/checkout/buy/67d072dd-18ac-456c-827f-0c1f9e7c7c17',
-};
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Aval Pro is sold on Gumroad: one product, in two versions (1 year, Lifetime).
+const GUMROAD_VERIFY_URL = 'https://api.gumroad.com/v2/licenses/verify';
+// Public id of the Aval Pro product. Keys are checked against it, so a key sold for any
+// other product is refused.
+const GUMROAD_PRODUCT_ID = '67UAGcvNDYAVHVnVel0bQg==';
+// A licence is for 2 PCs. Gumroad counts activations but cannot give one back without the
+// seller's token, so one spare activation covers a reinstall.
+const PCS_PER_LICENCE = 2;
+const MAX_ACTIVATIONS = PCS_PER_LICENCE + 1;
+const YEAR_MS = 365 * DAY_MS;
+const BUY_URLS = {
+  pro: 'https://brahimarabe.gumroad.com/l/aval-pro',
+};
 const OFFLINE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 const REGISTRY_KEY = 'HKCU\\Software\\LiveAndVODDownloader';
 // macOS: the trial date is also kept in the login keychain (the Mac's counterpart of the
@@ -31,10 +40,19 @@ const macKeychain = {
   },
 };
 
-/** Plan name from the Lemon Squeezy variant/product: ELITE or PRO. */
-function tierFromMeta(meta = {}) {
-  const variant = String(meta.variant_name || meta.product_name || '').toLowerCase();
-  return variant.includes('elite') ? 'ELITE' : 'PRO';
+/**
+ * What a Gumroad purchase gives. Refunded or charged-back purchases give nothing; the
+ * "1 year" version ends a year after the purchase, "Lifetime" never does.
+ */
+function readPurchase(purchase, now = Date.now()) {
+  if (!purchase || purchase.refunded || purchase.chargebacked || (purchase.disputed && !purchase.dispute_won)) {
+    return { error: 'LICENSE_INVALID' };
+  }
+  const yearly = /\b1\s*year\b/i.test(String(purchase.variants || ''));
+  const soldAt = Date.parse(purchase.sale_timestamp || purchase.created_at || '');
+  const expiresAt = yearly ? (Number.isFinite(soldAt) ? soldAt + YEAR_MS : 0) : null;
+  if (expiresAt !== null && expiresAt <= now) return { error: 'LICENSE_EXPIRED', expiresAt };
+  return { expiresAt };
 }
 
 /**
@@ -132,13 +150,14 @@ class TrialClock {
 }
 
 /**
- * Licence state: PRO or ELITE with a valid Lemon Squeezy key (7-day offline
- * grace period), else TRIAL during the first 14 days, else FREE.
+ * Licence state: PRO with a valid Gumroad key (7-day offline grace period), ELITE with a
+ * development key, else TRIAL during the first 14 days, else FREE.
  */
 class License {
-  constructor({ store, userDataDir, fetchFn = globalThis.fetch, masterKeys = [], trial }) {
+  constructor({ store, userDataDir, fetchFn = globalThis.fetch, masterKeys = [], trial, now = Date.now }) {
     this.store = store;
     this.fetchFn = fetchFn;
+    this.now = now;
     // Development-only overrides from the environment; never shipped in releases.
     this.masterKeys = masterKeys.map(key => key.toLowerCase());
     this.trial = trial || new TrialClock({ store, userDataDir });
@@ -169,67 +188,66 @@ class License {
       return { valid: true, status: 'ELITE', master: true };
     }
 
+    const refuse = error => {
+      this._forget();
+      return { valid: false, status: 'FREE', error };
+    };
     try {
-      // A key is tied to this PC: activating registers it (the licence allows a set number of PCs),
-      // and later checks name the registered PC.
-      let instance = this.store.get('license_key') === cleanKey ? this.store.get('license_instance', '') : '';
-      let data;
-      if (!instance) {
-        data = await this._call('activate', { license_key: cleanKey, instance_name: os.hostname().slice(0, 100) || 'PC' });
-        if (!data.activated) {
-          this._forget();
-          const limit = data.license_key && data.license_key.activation_limit && data.license_key.activation_usage >= data.license_key.activation_limit;
-          return { valid: false, status: 'FREE', error: limit ? 'LICENSE_LIMIT' : 'LICENSE_INVALID' };
-        }
-        instance = data.instance.id;
-      } else {
-        data = await this._call('validate', { license_key: cleanKey, instance_id: instance });
-        if (!data.valid) {
-          this._forget();
-          return { valid: false, status: 'FREE', error: 'LICENSE_INVALID' };
-        }
+      // This PC already counted as one of the key's activations: later checks do not count again.
+      const activatedHere = this.store.get('license_key') === cleanKey && this.store.get('license_instance') === 'gumroad';
+      // Checked first without counting, so a refused key takes no activation.
+      const data = await this._verify(cleanKey, false);
+      if (!data || !data.success) return refuse('LICENSE_INVALID');
+      const purchase = readPurchase(data.purchase, this.now());
+      if (purchase.error) return refuse(purchase.error);
+      if (!activatedHere) {
+        const allowed = MAX_ACTIVATIONS * Math.max(1, Number(data.purchase.quantity) || 1);
+        if ((Number(data.uses) || 0) >= allowed) return refuse('LICENSE_LIMIT');
+        const counted = await this._verify(cleanKey, true);
+        if (!counted || !counted.success) return refuse('LICENSE_INVALID');
       }
-      const status = tierFromMeta(data.meta);
-      this.store.set('last_validation', Date.now());
+      this.store.set('last_validation', this.now());
       this.store.set('license_key', cleanKey);
-      this.store.set('license_instance', instance);
-      this.store.set('license_tier', status);
-      return { valid: true, status };
+      this.store.set('license_instance', 'gumroad');
+      this.store.set('license_tier', 'PRO');
+      if (purchase.expiresAt) this.store.set('license_expires_at', purchase.expiresAt);
+      else this.store.delete('license_expires_at');
+      return { valid: true, status: 'PRO' };
     } catch (_) {
-      // Offline: a key validated in the last 7 days stays valid.
+      // Offline: a key validated in the last 7 days stays valid, until a 1-year licence ends.
       const lastValid = this.store.get('last_validation');
       const savedKey = this.store.get('license_key');
-      if (savedKey && savedKey === cleanKey && lastValid && Date.now() - lastValid < OFFLINE_GRACE_MS) {
+      const expiresAt = this.store.get('license_expires_at', null);
+      const now = this.now();
+      if (expiresAt && expiresAt <= now) return refuse('LICENSE_EXPIRED');
+      if (savedKey && savedKey === cleanKey && lastValid && now - lastValid < OFFLINE_GRACE_MS) {
         return { valid: true, status: this.store.get('license_tier', 'PRO'), offline: true };
       }
-      this._forget();
-      return { valid: false, status: 'FREE', error: 'LICENSE_OFFLINE_EXPIRED' };
+      return refuse('LICENSE_OFFLINE_EXPIRED');
     }
   }
 
-  /** One call to the licence service; throws when it cannot be reached. */
-  async _call(action, body) {
-    const res = await this.fetchFn(`${LEMON_API}/${action}`, {
+  /**
+   * Checks a key with Gumroad, for Aval Pro only. `countActivation` adds one to the key's
+   * activations. Throws when the service cannot be reached or is failing.
+   */
+  async _verify(key, countActivation) {
+    const res = await this.fetchFn(GUMROAD_VERIFY_URL, {
       method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ product_id: GUMROAD_PRODUCT_ID, license_key: key, increment_uses_count: String(countActivation) }).toString(),
     });
+    // A server failure or rate limit says nothing about the key: handled like being offline.
+    if (res.status >= 500 || res.status === 429) throw new Error(`licence service: HTTP ${res.status}`);
     return res.json();
   }
 
   _forget() {
-    for (const key of ['license_key', 'license_instance', 'last_validation', 'license_tier']) this.store.delete(key);
+    for (const key of ['license_key', 'license_instance', 'last_validation', 'license_tier', 'license_expires_at']) this.store.delete(key);
   }
 
-  /** Frees this PC's place on the licence, so the key can be used on another one. */
+  /** Removes the licence from this PC. Its activation stays counted: Gumroad cannot give it back. */
   async release() {
-    const key = this.store.get('license_key', '');
-    const instance = this.store.get('license_instance', '');
-    try {
-      if (key && instance) await this._call('deactivate', { license_key: key, instance_id: instance });
-    } catch (_) {
-      return { success: false, error: 'LICENSE_OFFLINE' };
-    }
     this._forget();
     this.tier = 'FREE';
     return { success: true };
@@ -272,4 +290,4 @@ class License {
   }
 }
 
-module.exports = { License, TrialClock, tierFromMeta };
+module.exports = { License, TrialClock, readPurchase, GUMROAD_PRODUCT_ID, MAX_ACTIVATIONS };

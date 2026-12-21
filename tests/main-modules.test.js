@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { SimpleStore } = require('../electron/simple-store');
-const { License, TrialClock, tierFromMeta } = require('../electron/license');
+const { License, TrialClock, readPurchase, GUMROAD_PRODUCT_ID, MAX_ACTIVATIONS } = require('../electron/license');
 const { limitsFor, TRIAL_DAYS } = require('../electron/plan');
 const { AppUpdater, isNewerVersion, pickAsset, releaseFromPage, installerName } = require('../electron/app-updater');
 const { isLiveNow, makeWatchItem, MAX_WATCHLIST } = require('../electron/dvr');
@@ -50,50 +50,35 @@ function licenseWith(fetchFn, clock) {
   return { dir, store, license: new License({ store, userDataDir: dir, fetchFn, masterKeys: ['DEV-KEY'], trial }), clock };
 }
 
-/** A stand-in for the licence service: one key, "GOOD", for `limit` PCs. */
-function licenceService({ variant = 'Elite', limit = 2 } = {}) {
-  const service = { online: true, instances: [], calls: [] };
+/** A stand-in for Gumroad's licence check: one key, "GOOD", sold for `product`. */
+function licenceService({ product = GUMROAD_PRODUCT_ID, variants = '(Lifetime)', soldAt = new Date().toISOString(), purchase = {} } = {}) {
+  const service = { online: true, uses: 0, calls: [], purchase: { variants, sale_timestamp: soldAt, quantity: 1, refunded: false, chargebacked: false, disputed: false, dispute_won: false, ...purchase } };
   service.fetch = async (url, { body }) => {
     if (!service.online) throw new Error('offline');
-    const action = url.split('/').pop();
-    const { license_key: key, instance_id: id, instance_name: name } = JSON.parse(body);
-    service.calls.push(action);
-    const meta = { variant_name: variant };
-    const license_key = { activation_limit: limit, activation_usage: service.instances.length };
-    let data = {};
-    if (action === 'activate') {
-      if (key !== 'GOOD' || service.instances.length >= limit) data = { activated: false, error: 'refused', license_key: key === 'GOOD' ? license_key : undefined };
-      else {
-        const instance = { id: `pc-${service.instances.length + 1}-${name}` };
-        service.instances.push(instance.id);
-        data = { activated: true, instance, meta };
-      }
-    } else if (action === 'validate') data = { valid: key === 'GOOD' && service.instances.includes(id), meta };
-    else if (action === 'deactivate') {
-      service.instances = service.instances.filter(other => other !== id);
-      data = { deactivated: true };
+    const params = new URLSearchParams(body);
+    const count = params.get('increment_uses_count') === 'true';
+    service.calls.push(count ? 'count' : 'check');
+    if (params.get('license_key') !== 'GOOD' || params.get('product_id') !== product) {
+      return { ok: false, status: 404, json: async () => ({ success: false, message: 'That license does not exist for the provided product.' }) };
     }
-    return { ok: true, json: async () => data };
+    if (count) service.uses += 1;
+    return { ok: true, status: 200, json: async () => ({ success: true, uses: service.uses, purchase: service.purchase }) };
   };
   return service;
 }
 
-test('license tiers, invalid keys and the offline grace period', async () => {
-  assert.equal(tierFromMeta({ variant_name: 'Elite yearly' }), 'ELITE');
-  assert.equal(tierFromMeta({ product_name: 'Pro' }), 'PRO');
-  assert.equal(tierFromMeta({ product_name: 'Aval Pro', variant_name: 'Lifetime' }), 'PRO');
-
+test('invalid keys, the offline grace period and development keys', async () => {
   const service = licenceService();
   const { dir, store, license } = licenseWith(service.fetch);
   try {
     assert.deepEqual(await license.activate('BAD'), { valid: false, status: 'FREE', error: 'LICENSE_INVALID' });
     assert.equal(license.status, 'FREE');
-    assert.equal((await license.activate('GOOD')).status, 'ELITE');
-    assert.equal(license.status, 'ELITE');
+    assert.equal((await license.activate('GOOD')).status, 'PRO');
+    assert.equal(license.status, 'PRO');
 
     service.online = false;
     await license.init();
-    assert.equal(license.status, 'ELITE', 'validated less than 7 days ago: still valid offline');
+    assert.equal(license.status, 'PRO', 'validated less than 7 days ago: still valid offline');
     store.set('last_validation', Date.now() - 8 * 24 * 3600 * 1000);
     await license.init();
     assert.equal(license.status, 'FREE', 'grace period over');
@@ -107,33 +92,101 @@ test('license tiers, invalid keys and the offline grace period', async () => {
   }
 });
 
-test('a key is registered on each PC, refused beyond its number of PCs, and can be released', async () => {
-  const service = licenceService({ variant: 'Pro', limit: 2 });
-  const pcs = [licenseWith(service.fetch), licenseWith(service.fetch), licenseWith(service.fetch)];
+test("a key sold for another product is refused without counting an activation", async () => {
+  const service = licenceService({ product: 'another-product' });
+  const { dir, license } = licenseWith(service.fetch);
   try {
-    assert.equal((await pcs[0].license.activate('GOOD')).valid, true);
-    assert.equal((await pcs[1].license.activate('GOOD')).valid, true);
-    assert.deepEqual(await pcs[2].license.activate('GOOD'), { valid: false, status: 'FREE', error: 'LICENSE_LIMIT' });
-    assert.equal(service.instances.length, 2);
+    assert.deepEqual(await license.activate('GOOD'), { valid: false, status: 'FREE', error: 'LICENSE_INVALID' });
+    assert.deepEqual(service.calls, ['check']);
+    assert.equal(service.uses, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
-    // Later launches check the registered PC, they do not take another place.
+test('a refunded, charged-back or disputed purchase gives nothing, also for a key already saved', async () => {
+  assert.deepEqual(readPurchase({ refunded: true }), { error: 'LICENSE_INVALID' });
+  assert.deepEqual(readPurchase({ chargebacked: true }), { error: 'LICENSE_INVALID' });
+  assert.deepEqual(readPurchase({ disputed: true }), { error: 'LICENSE_INVALID' });
+  assert.deepEqual(readPurchase({ disputed: true, dispute_won: true, variants: '(Lifetime)' }), { expiresAt: null });
+  assert.deepEqual(readPurchase(undefined), { error: 'LICENSE_INVALID' });
+
+  const service = licenceService();
+  const { dir, store, license } = licenseWith(service.fetch);
+  try {
+    assert.equal((await license.activate('GOOD')).valid, true);
+    service.purchase.refunded = true;
+    await license.init();
+    assert.equal(license.status, 'FREE');
+    assert.equal(store.get('license_key', null), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the 1-year version ends a year after the purchase, also offline', async () => {
+  const year = 365 * DAY;
+  const soldAt = Date.UTC(2027, 0, 10);
+  assert.deepEqual(readPurchase({ variants: '(Lifetime)', sale_timestamp: new Date(soldAt).toISOString() }, soldAt + 5 * year), { expiresAt: null });
+  assert.deepEqual(readPurchase({ variants: '(1 year)', sale_timestamp: new Date(soldAt).toISOString() }, soldAt + 10 * DAY), { expiresAt: soldAt + year });
+  assert.equal(readPurchase({ variants: '(1 year)', sale_timestamp: new Date(soldAt).toISOString() }, soldAt + year).error, 'LICENSE_EXPIRED');
+
+  const clock = { at: soldAt + 300 * DAY };
+  const service = licenceService({ variants: '(1 year)', soldAt: new Date(soldAt).toISOString() });
+  const { dir, store } = licenseWith(service.fetch);
+  const license = new License({ store, userDataDir: dir, fetchFn: service.fetch, trial: { daysLeft: () => 0, start() {} }, now: () => clock.at });
+  try {
+    assert.equal((await license.activate('GOOD')).status, 'PRO');
+    assert.equal(store.get('license_expires_at'), soldAt + year);
+    service.online = false;
+    clock.at = soldAt + year + DAY;
+    store.set('last_validation', clock.at - DAY);
+    assert.deepEqual(await license.validate('GOOD'), { valid: false, status: 'FREE', error: 'LICENSE_EXPIRED' }, 'no offline grace after the end');
+    service.online = true;
+    assert.deepEqual(await license.activate('GOOD'), { valid: false, status: 'FREE', error: 'LICENSE_EXPIRED' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test(`a key counts one activation per PC, ${MAX_ACTIVATIONS} at most; later starts do not count again`, async () => {
+  const service = licenceService();
+  const pcs = Array.from({ length: MAX_ACTIVATIONS + 1 }, () => licenseWith(service.fetch));
+  try {
+    for (const pc of pcs.slice(0, MAX_ACTIVATIONS)) assert.equal((await pc.license.activate('GOOD')).valid, true);
+    assert.deepEqual(await pcs.at(-1).license.activate('GOOD'), { valid: false, status: 'FREE', error: 'LICENSE_LIMIT' });
+    assert.equal(service.uses, MAX_ACTIVATIONS, 'the refused PC took nothing');
+
     await pcs[0].license.init();
     assert.equal(pcs[0].license.status, 'PRO');
-    assert.equal(service.calls.at(-1), 'validate');
-    assert.equal(service.instances.length, 2);
+    assert.equal(service.calls.at(-1), 'check');
+    assert.equal(service.uses, MAX_ACTIVATIONS);
 
     assert.deepEqual(await pcs[0].license.release(), { success: true });
     assert.equal(pcs[0].license.status, 'FREE');
     assert.equal(pcs[0].store.get('license_key', null), null);
-    assert.equal((await pcs[2].license.activate('GOOD')).valid, true, 'the freed place goes to the third PC');
   } finally {
     for (const pc of pcs) fs.rmSync(pc.dir, { recursive: true, force: true });
   }
 });
 
+test('a failing or rate-limited licence service counts as offline, not as a bad key', async () => {
+  const service = licenceService();
+  const { dir, store, license } = licenseWith(service.fetch);
+  try {
+    assert.equal((await license.activate('GOOD')).valid, true);
+    license.fetchFn = async () => ({ ok: false, status: 503, json: async () => ({ success: false }) });
+    await license.init();
+    assert.equal(license.status, 'PRO');
+    assert.equal(store.get('license_key'), 'GOOD');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('14 days of Pro trial, then the free plan, and a key lifts its limits', async () => {
   const clock = { at: Date.UTC(2027, 0, 1) };
-  const { dir, store, license } = licenseWith(licenceService({ variant: 'Pro' }).fetch, clock);
+  const { dir, store, license } = licenseWith(licenceService().fetch, clock);
   try {
     await license.init();
     assert.equal(license.status, 'TRIAL');
