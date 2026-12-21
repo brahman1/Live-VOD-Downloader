@@ -19,7 +19,7 @@ const { installNativeHost, isAllowedCaller } = require('./native-setup');
 const { setupDesktopIntegration } = require('./desktop-integration');
 const { License } = require('./license');
 const { AppUpdater } = require('./app-updater');
-const { setupDvr, isLiveNow } = require('./dvr');
+const { setupDvr, queuedLiveCheck } = require('./dvr');
 const { fetchTwitchFollows } = require('./twitch-follows');
 const binaries = require('./binaries');
 const { setupBackground, HIDDEN_FLAG } = require('./background');
@@ -528,7 +528,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('check-live', (_event, url) => {
     if (!dlManager || typeof url !== 'string') return false;
-    return isLiveNow(dlManager.getYtDlpPath(), url, liveCheckArgs());
+    return queuedLiveCheck(dlManager.getYtDlpPath(), url, liveCheckArgs());
   });
 
   ipcMain.handle('get-video-info', async (event, url, rawOptions) => {

@@ -8,6 +8,31 @@ const { isDownloadLink } = require('./url-router');
 const MAX_WATCHLIST = 50;
 const DVR_INTERVAL_MS = 3 * 60 * 1000;
 const LIVE_CHECK_TIMEOUT_MS = 30000;
+// At most this many live checks run yt-dlp at once. Every yt-dlp start unpacks itself into a temporary
+// folder (_MEI…) and removes it only when it ends normally: a hundred watched channels checked
+// together slowed the unpacking past the timeout above, and each check stopped there left its folder.
+const LIVE_CHECK_PARALLEL = 4;
+
+/** Runs the given async jobs at most `max` at a time, in the order they were queued. */
+function createLimiter(max) {
+  let active = 0;
+  const queue = [];
+  const next = () => {
+    if (active >= max || queue.length === 0) return;
+    active += 1;
+    const { job, resolve, reject } = queue.shift();
+    Promise.resolve()
+      .then(job)
+      .then(resolve, reject)
+      .finally(() => { active -= 1; next(); });
+  };
+  return (job) => new Promise((resolve, reject) => {
+    queue.push({ job, resolve, reject });
+    next();
+  });
+}
+
+const liveCheckSlot = createLimiter(LIVE_CHECK_PARALLEL);
 
 /** Asks yt-dlp whether a channel/page is live right now (false on any error). */
 function isLiveNow(ytDlpPath, url, extraArgs = [], spawnFn = spawn) {
@@ -36,6 +61,11 @@ function isLiveNow(ytDlpPath, url, extraArgs = [], spawnFn = spawn) {
     proc.on('error', () => finish(false));
     proc.on('close', () => finish(output.trim().split(/\s+/)[0] === 'True'));
   });
+}
+
+/** isLiveNow, waiting for a free slot first: the timeout only starts once yt-dlp is started. */
+function queuedLiveCheck(ytDlpPath, url, extraArgs = [], spawnFn = spawn) {
+  return liveCheckSlot(() => isLiveNow(ytDlpPath, url, extraArgs, spawnFn));
 }
 
 /** Validated watchlist entry, or { error }. */
@@ -85,7 +115,7 @@ function setupDvr({ ipcMain, store, getManager, getSettings, getDefaultFolder, l
       const running = recordings.get(key);
       if ((running && manager.tasks.has(running)) || checking.has(key)) continue;
       checking.add(key);
-      isLiveNow(manager.getYtDlpPath(), item.url, liveCheckArgs()).then((live) => {
+      queuedLiveCheck(manager.getYtDlpPath(), item.url, liveCheckArgs()).then((live) => {
         if (!live) return;
         const id = `dvr-${crypto.randomBytes(4).toString('hex')}`;
         const title = `${item.name || item.url} (live)`;
@@ -129,4 +159,4 @@ function setupDvr({ ipcMain, store, getManager, getSettings, getDefaultFolder, l
   return { check: checkWatchlist, stop: () => clearInterval(timer) };
 }
 
-module.exports = { setupDvr, isLiveNow, makeWatchItem, MAX_WATCHLIST };
+module.exports = { setupDvr, isLiveNow, queuedLiveCheck, createLimiter, makeWatchItem, MAX_WATCHLIST, LIVE_CHECK_PARALLEL };
