@@ -21,10 +21,12 @@ import { parseRate } from './taskDisplay';
 import { queueLinks } from './queueLinks';
 import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult, AccountStatus, SignInResult, TwitchReport } from './types';
 import locales from './locales.json';
+import { IS_MAC } from './platform';
 
 type Unsubscribe = () => void;
 export type QueueDirection = 'up' | 'down' | 'top' | 'bottom';
 type AfterDoneState = { pending: boolean; action?: 'sleep' | 'shutdown'; seconds?: number };
+type MenuCommand = 'settings' | 'downloads' | 'tools' | 'batch';
 
 // Declare types for the electron preload interface
 declare global {
@@ -58,6 +60,8 @@ declare global {
       onDownloadMeta: (callback: (data: { id: string; category: DownloadCategory; outputFolder: string; outputProfile?: DownloadOptions['outputProfile'] }) => void) => Unsubscribe;
       onAfterDone: (callback: (data: AfterDoneState) => void) => Unsubscribe;
       onClipboardUrl: (callback: (data: { url: string; kind: string }) => void) => Unsubscribe;
+      platform?: string;
+      onMenuCommand?: (callback: (command: MenuCommand) => void) => Unsubscribe;
       onBrowserLinks: (callback: (data: BrowserLinks) => void) => Unsubscribe;
       getBridgeStatus: () => Promise<BridgeStatus>;
       createPairingCode: () => Promise<{ code: string; expiresAt: number } | null>;
@@ -179,7 +183,10 @@ export default function App() {
   // A link handed to the link bar from outside (clipboard); nonce re-triggers the same URL.
   const [incomingUrl, setIncomingUrl] = useState<{ url: string; nonce: number } | null>(null);
 
-  const t: Translator = (key) => (locales[language] as Record<string, string>)[key] || key;
+  const t: Translator = (key) => {
+    const texts = locales[language] as Record<string, string>;
+    return (IS_MAC && texts[`${key}_MAC`]) || texts[key] || key;
+  };
 
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
     const next = await window.electronAPI?.setSettings?.(patch);
@@ -194,6 +201,18 @@ export default function App() {
     setLanguage(lang);
     updateSettings({ language: lang });
   }, [updateSettings]);
+
+  // macOS: the window draws its own title bar (traffic lights over the sidebar), and the
+  // menu bar opens screens of the app.
+  useEffect(() => {
+    if (!IS_MAC) return;
+    document.documentElement.classList.add('mac');
+    return window.electronAPI?.onMenuCommand?.((command) => {
+      if (command === 'batch') setShowBatch(true);
+      else if (command === 'settings' || command === 'tools') setView(command);
+      else if (command === 'downloads') setView('downloads');
+    });
+  }, []);
 
   useEffect(() => {
     const api = window.electronAPI as any;

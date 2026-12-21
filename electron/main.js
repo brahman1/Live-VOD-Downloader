@@ -22,6 +22,7 @@ const { fetchTwitchFollows } = require('./twitch-follows');
 const binaries = require('./binaries');
 const { setupBackground, HIDDEN_FLAG } = require('./background');
 const { SiteLogin, SITES, browserUserAgent } = require('./site-login');
+const { applyMacMenu, windowChrome, offerMoveToApplications } = require('./mac-app');
 
 // Force the same consistent userData path across all environments
 const appDataPath = path.join(app.getPath('appData'), 'LiveAndVODDownloader');
@@ -181,6 +182,8 @@ function createWindow({ hidden = false } = {}) {
     },
     autoHideMenuBar: true,
     show: !hidden,
+    // macOS: traffic lights over the sidebar, no separate title bar.
+    ...windowChrome(),
   });
   if (background) background.watchWindow(mainWindow);
 
@@ -254,7 +257,31 @@ ipcMain.handle('get-settings', () => getSettings());
 
 // The browser extension ships with the app (Chrome, Edge, Brave). A browser only installs it
 // on the user's own action, so the app shows where it is and how to load it.
-const extensionDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '../dist-extension/app'));
+const bundledExtensionDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '../dist-extension/app'));
+/**
+ * macOS: the browser's folder picker cannot open a folder inside Aval.app, so the extension is
+ * kept up to date in the app's data folder and loaded from there (same place after updates).
+ */
+function extensionDir() {
+  const bundled = bundledExtensionDir();
+  if (process.platform !== 'darwin' || !app.isPackaged) return bundled;
+  const copy = path.join(appDataPath, 'browser-extension');
+  // Refreshed once per app version (the copy then matches the app that answers it).
+  const stampFile = path.join(appDataPath, 'browser-extension.version');
+  try {
+    let stamp = '';
+    try { stamp = fs.readFileSync(stampFile, 'utf8'); } catch { /* first time */ }
+    if (stamp !== app.getVersion() || !fs.existsSync(path.join(copy, 'manifest.json'))) {
+      fs.rmSync(copy, { recursive: true, force: true });
+      fs.cpSync(bundled, copy, { recursive: true });
+      fs.writeFileSync(stampFile, app.getVersion());
+    }
+    return copy;
+  } catch (error) {
+    console.error('[Extension] copy failed:', error.message);
+    return bundled;
+  }
+}
 ipcMain.handle('extension-folder', (_event, action) => {
   const dir = extensionDir();
   if (!fs.existsSync(path.join(dir, 'manifest.json'))) return { success: false, error: 'EXTENSION_MISSING' };
@@ -302,6 +329,7 @@ ipcMain.handle('set-settings', (_event, patch) => {
   if (background) background.onSettingsChanged();
   if (nativeBridge) nativeBridge.refresh();
   applyTheme();
+  refreshMacMenu();
   return next;
 });
 
@@ -387,8 +415,27 @@ ipcMain.handle('fetch-twitch-follows', (_event, cookieFilePath) => fetchTwitchFo
   cookieFilePath || (siteLogin.cookieFileFor('https://www.twitch.tv/') || {}).file || '',
 ));
 
+/** macOS menu bar, in the app's language: its commands open screens of the window. */
+function refreshMacMenu() {
+  if (process.platform !== 'darwin') return;
+  applyMacMenu({
+    app, Menu, shell, isDev,
+    language: getSettings().language,
+    send: (command) => {
+      if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+      sendToRenderer('menu-command', command);
+    },
+  });
+}
+
 app.whenReady().then(async () => {
   if (!isFirstInstance) return;
+  // macOS: run from Applications, not from the disk image (the app quits and starts again there).
+  if (await offerMoveToApplications({ app, dialog, store, language: getSettings().language })) return;
+  refreshMacMenu();
   await license.init();
   license.registerIpc(ipcMain, (url) => shell.openExternal(url));
 
@@ -537,6 +584,8 @@ app.whenReady().then(async () => {
     getSettings,
     getRecords: () => taskStore.all(),
     iconPath: path.join(__dirname, '../build/icon.png'),
+    // macOS menu bar: a black-and-clear template image, tinted by the system (light or dark bar).
+    trayTemplatePath: process.platform === 'darwin' ? path.join(__dirname, '../build/trayTemplate.png') : null,
     noticeShown: () => store.get('tray_notice_shown', false),
     showNotice: (title, body) => {
       if (!Notification.isSupported()) return;
@@ -547,7 +596,11 @@ app.whenReady().then(async () => {
   // Opening the app again shows the one already running.
   app.on('second-instance', focusMainWindow);
   // Started with the computer: stay in the notification area until asked for.
-  createWindow({ hidden: process.argv.includes(HIDDEN_FLAG) });
+  // (macOS passes no arguments to a login item: it says so itself.)
+  const startedHidden = process.argv.includes(HIDDEN_FLAG)
+    || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin === true);
+  const readyAt = Date.now();
+  createWindow({ hidden: startedHidden });
 
   bridge = new BridgeServer({
     getToken: () => store.get('bridge_token', ''),
@@ -600,8 +653,11 @@ app.whenReady().then(async () => {
     forgetBrowserSessions();
   });
 
-  app.on('activate', function () {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  // macOS: a click on the Dock icon shows the window again, also when it was only hidden
+  // (not the activation that comes with a start at login, which stays in the menu bar).
+  app.on('activate', () => {
+    if (startedHidden && Date.now() - readyAt < 3000) return;
+    focusMainWindow();
   });
 });
 

@@ -9,6 +9,10 @@ function subscribe(channel, callback) {
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  // 'darwin', 'win32' or 'linux': shortcuts, texts and the title bar follow the system.
+  platform: process.platform,
+  // Commands from the macOS menu bar (Settings..., Add several links...).
+  onMenuCommand: (callback) => subscribe('menu-command', callback),
   download: (id, url, options) => ipcRenderer.send('start-download', id, url, options),
   onDownloadProgress: (callback) => subscribe('download-progress', callback),
   onDownloadDestination: (callback) => subscribe('download-destination', callback),

@@ -157,3 +157,17 @@ summary,
     transition-duration: 0.001ms !important;
   }
 }
+
+/*
+ * macOS: the window has no title bar of its own (traffic lights over the sidebar).
+ * The sidebar's top and the link bar move the window; their controls stay clickable.
+ */
+html.mac .sidebar-head {
+  padding-top: 34px;
+}
+html.mac .app-drag {
+  -webkit-app-region: drag;
+}
+html.mac .app-drag :is(button, input, select, textarea, a, label, kbd, [role="button"]) {
+  -webkit-app-region: no-drag;
+}

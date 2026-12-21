@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Archive, Eraser, ExternalLink, File, FileText, Film, FolderOpen, Image, Magnet, Music, Package, Pause, Play, Radio, RotateCcw, Search, Square, Trash2, X, Clock } from 'lucide-react';
 import { AppSettings, DownloadCategory, DownloadTask } from '../types';
 import { Translator, Language } from '../App';
+import { shortcut } from '../platform';
 import { CategoryChoice, taskCategory } from '../categories';
 import { TaskKind, hostOf, humanError, prettyUnits, sortTasks, statusGroup, StatusGroup, taskKind, taskTitle, whenLabel } from '../taskDisplay';
 import { isTwitchTask, twitchErrorText } from './TwitchReport';
@@ -299,7 +300,7 @@ export default function DownloadList({ tasks, queueOrder, queueHeld, settings, s
             <h2 className="mt-3 text-base font-semibold text-ink">{t('EMPTY_TITLE')}</h2>
             <p className="mt-1 text-ink2">{t('EMPTY_BODY')}</p>
             <ul className="mt-4 space-y-1.5 text-xs text-ink2 text-left inline-block">
-              <li className="flex gap-2"><kbd className="px-1.5 rounded border border-line text-[11px] font-sans text-ink3">Ctrl V</kbd>{t('EMPTY_TIP_PASTE')}</li>
+              <li className="flex gap-2"><kbd className="px-1.5 rounded border border-line text-[11px] font-sans text-ink3">{shortcut('V')}</kbd>{t('EMPTY_TIP_PASTE')}</li>
               <li className="flex gap-2"><Magnet className="w-4 h-4 text-ink3 shrink-0" />{t('EMPTY_TIP_DROP')}</li>
               <li className="flex gap-2"><Radio className="w-4 h-4 text-ink3 shrink-0" />{t('EMPTY_TIP_WATCH')}</li>
             </ul>

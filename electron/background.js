@@ -31,8 +31,9 @@ function tooltip(summary, french) {
  * `electron` is passed in ({ app, Tray, Menu, nativeImage }) so this can be tested without it.
  * Returns hooks for settings changes and shutdown.
  */
-function setupBackground({ electron, getWindow, showWindow, getSettings, getRecords, iconPath, noticeShown, showNotice }) {
+function setupBackground({ electron, getWindow, showWindow, getSettings, getRecords, iconPath, trayTemplatePath, noticeShown, showNotice, platform = process.platform }) {
   const { app, Tray, Menu, nativeImage } = electron;
+  const mac = platform === 'darwin';
   const french = () => getSettings().language === 'fr';
   const tr = (fr, en) => (french() ? fr : en);
   let quitting = false;
@@ -46,9 +47,16 @@ function setupBackground({ electron, getWindow, showWindow, getSettings, getReco
   app.on('before-quit', () => { quitting = true; });
 
   // --- Notification-area icon ---------------------------------------------
-  const large = nativeImage.createFromPath(iconPath);
-  const icon = large.resize({ width: 16, height: 16, quality: 'best' });
-  icon.addRepresentation({ scaleFactor: 2, buffer: large.resize({ width: 32, height: 32, quality: 'best' }).toPNG() });
+  let icon;
+  if (trayTemplatePath) {
+    // macOS menu bar: trayTemplate.png and @2x, recoloured by the system like its own icons.
+    icon = nativeImage.createFromPath(trayTemplatePath);
+    icon.setTemplateImage(true);
+  } else {
+    const large = nativeImage.createFromPath(iconPath);
+    icon = large.resize({ width: 16, height: 16, quality: 'best' });
+    icon.addRepresentation({ scaleFactor: 2, buffer: large.resize({ width: 32, height: 32, quality: 'best' }).toPNG() });
+  }
   const tray = new Tray(icon);
   const buildMenu = () => tray.setContextMenu(Menu.buildFromTemplate([
     { label: tr(`Ouvrir ${APP_NAME}`, `Open ${APP_NAME}`), click: showWindow },
@@ -68,10 +76,15 @@ function setupBackground({ electron, getWindow, showWindow, getSettings, getReco
       win.hide();
       // Said once: otherwise the app looks closed while it keeps downloading.
       if (!noticeShown()) {
-        showNotice(APP_NAME, tr(
-          "L'app reste ouverte près de l'horloge : les téléchargements et la surveillance continuent. Clic droit sur l'icône pour quitter.",
-          'The app stays open next to the clock: downloads and the watchlist keep running. Right-click the icon to quit.'
-        ));
+        showNotice(APP_NAME, mac
+          ? tr(
+            "L'app reste ouverte dans la barre des menus : les téléchargements et la surveillance continuent. Pour quitter : ⌘Q, ou son icône dans la barre des menus.",
+            'The app stays open in the menu bar: downloads and the watchlist keep running. To quit: ⌘Q, or its icon in the menu bar.'
+          )
+          : tr(
+            "L'app reste ouverte près de l'horloge : les téléchargements et la surveillance continuent. Clic droit sur l'icône pour quitter.",
+            'The app stays open next to the clock: downloads and the watchlist keep running. Right-click the icon to quit.'
+          ));
       }
     });
   };
@@ -80,6 +93,13 @@ function setupBackground({ electron, getWindow, showWindow, getSettings, getReco
   const applyLoginItem = () => {
     // A development build would register electron.exe itself.
     if (!app.isPackaged) return;
+    if (mac) {
+      // macOS 13+ registers the app itself as a login item (no arguments: it detects the start
+      // at login on its own). Registering again at every launch would notify the user each time.
+      const wanted = Boolean(getSettings().launchAtStartup);
+      if (app.getLoginItemSettings().openAtLogin !== wanted) app.setLoginItemSettings({ openAtLogin: wanted });
+      return;
+    }
     // The old entry points to a program file that no longer exists after the update.
     app.setLoginItemSettings({ openAtLogin: false, name: OLD_LOGIN_NAME });
     app.setLoginItemSettings({ openAtLogin: Boolean(getSettings().launchAtStartup), args: [HIDDEN_FLAG] });

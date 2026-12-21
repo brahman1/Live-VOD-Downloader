@@ -64,7 +64,7 @@ export default function Sidebar({ view, statusFilter, category, onShowDownloads,
 
   return (
     <nav aria-label={t('NAV_LABEL')} className="w-[204px] shrink-0 bg-sidebar border-r border-line flex flex-col p-2.5 min-h-0">
-      <div className="flex items-center gap-2 px-2 pt-1 pb-3.5 text-[19px] font-semibold tracking-tight text-ink">
+      <div className="sidebar-head app-drag flex items-center gap-2 px-2 pt-1 pb-3.5 text-[19px] font-semibold tracking-tight text-ink">
         <Logo className="w-6 h-6 text-accent" /> {APP_NAME}
       </div>
 

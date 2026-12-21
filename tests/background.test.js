@@ -5,15 +5,17 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('events');
 const { setupBackground, summarize, tooltip, HIDDEN_FLAG } = require('../electron/background');
 
-function setup({ settings = {}, records = [], packaged = true, noticeShown = false } = {}) {
+// Windows behaviour unless a test asks for macOS (platform: 'darwin').
+function setup({ settings = {}, records = [], packaged = true, noticeShown = false, platform = 'win32', openAtLogin = false } = {}) {
   // The entry of the old app name is cleared on every start: not what these tests look at.
   const state = { settings: { language: 'en', closeToTray: true, launchAtStartup: false, ...settings }, records, notices: [], loginItems: [], oldLoginItems: [], quits: 0, trays: [] };
   const app = Object.assign(new EventEmitter(), {
     isPackaged: packaged,
     quit() { state.quits++; this.emit('before-quit'); },
     setLoginItemSettings: (value) => { if (value.name) state.oldLoginItems.push(value); else state.loginItems.push(value); },
+    getLoginItemSettings: () => ({ openAtLogin }),
   });
-  const image = { resize: () => image, toPNG: () => Buffer.alloc(0), addRepresentation() {} };
+  const image = { resize: () => image, toPNG: () => Buffer.alloc(0), addRepresentation() {}, setTemplateImage(value) { state.template = value; } };
   class Tray extends EventEmitter {
     constructor() { super(); state.trays.push(this); this.destroyed = false; }
     setContextMenu(menu) { this.menu = menu; }
@@ -23,9 +25,10 @@ function setup({ settings = {}, records = [], packaged = true, noticeShown = fal
   }
   const win = Object.assign(new EventEmitter(), { hidden: false, progress: [], hide() { this.hidden = true; }, isDestroyed: () => false, setProgressBar(...args) { this.progress.push(args); } });
   const background = setupBackground({
-    electron: { app, Tray, Menu: { buildFromTemplate: items => items }, nativeImage: { createFromPath: () => image } },
+    electron: { app, Tray, Menu: { buildFromTemplate: items => items }, nativeImage: { createFromPath: (file) => { state.iconFile = file; return image; } } },
     getWindow: () => win, showWindow: () => { win.hidden = false; }, getSettings: () => state.settings, getRecords: () => state.records,
     iconPath: 'icon.png', noticeShown: () => noticeShown || state.notices.length > 0, showNotice: (_title, body) => state.notices.push(body),
+    platform, trayTemplatePath: platform === 'darwin' ? 'trayTemplate.png' : null,
   });
   background.watchWindow(win);
   const close = () => { const event = { prevented: false, preventDefault() { this.prevented = true; } }; win.emit('close', event); return event.prevented; };
@@ -109,4 +112,25 @@ test('the menu follows the language', () => {
   background.onSettingsChanged();
   assert.deepEqual(tray.menu.filter(item => item.label).map(item => item.label), ['Ouvrir Aval', 'Quitter']);
   background.stop();
+});
+
+test('macOS: a template icon in the menu bar, and texts that name it', () => {
+  const { state, close, background } = setup({ platform: 'darwin' });
+  assert.equal(state.iconFile, 'trayTemplate.png');
+  assert.equal(state.template, true, 'the system tints it for a light or dark menu bar');
+  close();
+  assert.match(state.notices[0], /menu bar/);
+  assert.doesNotMatch(state.notices[0], /clock|Right-click/);
+  background.stop();
+});
+
+test('macOS: the login item is only changed when it differs, with no arguments', () => {
+  const already = setup({ platform: 'darwin', settings: { launchAtStartup: true }, openAtLogin: true });
+  assert.deepEqual(already.state.loginItems, [], 'registered already: nothing to do (no new system notice)');
+  assert.deepEqual(already.state.oldLoginItems, []);
+  already.background.stop();
+
+  const off = setup({ platform: 'darwin', settings: { launchAtStartup: true }, openAtLogin: false });
+  assert.deepEqual(off.state.loginItems, [{ openAtLogin: true }]);
+  off.background.stop();
 });

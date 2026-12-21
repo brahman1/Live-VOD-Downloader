@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, Link, ListPlus, Loader2, FolderOpen, Fingerprint, Magnet, PlayCircle, FileDown, X, TriangleAlert, Info } from 'lucide-react';
 import { DownloadOptions, UrlProbe, AccountStatus, OutputProfile } from '../types';
 import { Translator, Language } from '../App';
+import { shortcut } from '../platform';
 import { formatBytes } from '../taskDisplay';
 import { Button, IconButton, Segmented, Switch, Tag, cx } from './ui';
 
@@ -394,7 +395,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
   );
 
   return (
-    <div className="px-3.5 pt-3 pb-2.5 border-b border-line">
+    <div className="app-drag px-3.5 pt-3 pb-2.5 border-b border-line">
       <form className="flex gap-2" onSubmit={event => { event.preventDefault(); submit(); }}>
         <label className={cx('flex-1 min-w-0 flex items-center gap-2 h-[38px] px-3 rounded-lg bg-panel border transition-colors focus-within:border-accent', dragging ? 'border-accent bg-accent-soft' : 'border-line')}>
           {isChecking ? <Loader2 className="w-4 h-4 text-accent animate-spin shrink-0" /> : <Link className="w-4 h-4 text-ink3 shrink-0" />}
@@ -417,7 +418,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
           {url ? (
             <IconButton label={t('ADD_CLEAR')} onClick={reset} className="-mr-1.5"><X /></IconButton>
           ) : (
-            <kbd className="shrink-0 px-1.5 py-px rounded border border-line text-[11px] text-ink3 font-sans">Ctrl V</kbd>
+            <kbd className="shrink-0 px-1.5 py-px rounded border border-line text-[11px] text-ink3 font-sans">{shortcut('V')}</kbd>
           )}
         </label>
         <IconButton label={t('ADD_BATCH')} onClick={onOpenBatch} className="w-[38px] h-[38px] border border-line rounded-lg"><ListPlus /></IconButton>

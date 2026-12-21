@@ -62,10 +62,16 @@
         "dist/**/*",
         "electron/**/*",
         "build/icon.png",
+        "build/trayTemplate.png",
+        "build/trayTemplate@2x.png",
         "package.json",
         "!**/node_modules/ffprobe-static/bin/win32/**",
         "!**/node_modules/ffprobe-static/bin/linux/**"
-      ]
+      ],
+      "extendInfo": {
+        "NSAppleEventsUsageDescription": "Aval asks System Events to shut down the Mac when your downloads are finished, only if you chose that in Settings."
+      },
+      "minimumSystemVersion": "12.0"
     },
     "win": {
       "icon": "build/icon.png",
