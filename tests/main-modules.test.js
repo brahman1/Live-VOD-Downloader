@@ -297,3 +297,33 @@ test('without the GitHub API, the update is found from the release page and noti
 test('a release page without a tag gives no update', async () => {
   assert.equal(await releaseFromPage(async () => ({ status: 200, headers: { get: () => null } })), null);
 });
+
+test('macOS: the trial date in the keychain survives a deleted app folder', () => {
+  const dir = tmp();
+  try {
+    let saved = null;
+    const keychain = { read: () => { if (saved === null) throw new Error('not found'); return saved; }, write: (value) => { saved = value; } };
+    const first = new TrialClock({ store: new SimpleStore('config', () => path.join(dir, 'a')), userDataDir: dir, platform: 'darwin', env: { HOME: dir }, now: () => 1_000 * DAY, keychain });
+    assert.equal(first.start(), 1_000 * DAY);
+    assert.equal(saved, 1_000 * DAY, 'the first start is written to the keychain');
+
+    // The app's folder and the machine-wide file are gone; the keychain keeps the date.
+    fs.rmSync(dir, { recursive: true, force: true });
+    const later = new TrialClock({ store: new SimpleStore('config', () => path.join(dir, 'b')), userDataDir: dir, platform: 'darwin', env: { HOME: dir }, now: () => 1_030 * DAY, keychain });
+    assert.equal(later.start(), 1_000 * DAY);
+    assert.equal(later.daysLeft(), 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a keychain that cannot be read or written never blocks the trial', () => {
+  const dir = tmp();
+  try {
+    const broken = { read: () => { throw new Error('locked'); }, write: () => { throw new Error('locked'); } };
+    const clock = new TrialClock({ store: new SimpleStore('config', () => dir), userDataDir: dir, platform: 'darwin', env: { HOME: dir }, now: () => 5_000, keychain: broken });
+    assert.equal(clock.start(), 5_000);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,6 +1,6 @@
 'use strict';
 
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -13,6 +13,23 @@ const BUY_URLS = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OFFLINE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 const REGISTRY_KEY = 'HKCU\\Software\\LiveAndVODDownloader';
+// macOS: the trial date is also kept in the login keychain (the Mac's counterpart of the
+// registry copy). It is not a secret: a plain date, out of reach of a deleted app folder.
+const KEYCHAIN_SERVICE = 'com.aval.trial';
+const KEYCHAIN_ACCOUNT = 'TrialStart';
+
+/** The keychain copy, through Apple's own `security` tool: no prompt, no shell. */
+const macKeychain = {
+  read() {
+    const output = execFileSync('/usr/bin/security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 });
+    return Number(output.trim());
+  },
+  write(startedAt) {
+    execFileSync('/usr/bin/security', ['add-generic-password', '-U', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT,
+      '-l', 'Aval', '-w', String(Math.trunc(startedAt))], { stdio: 'ignore', timeout: 5000 });
+  },
+};
 
 /** Plan name from the Lemon Squeezy variant/product: ELITE or PRO. */
 function tierFromMeta(meta = {}) {
@@ -22,14 +39,15 @@ function tierFromMeta(meta = {}) {
 
 /**
  * Start of the Pro trial, kept in three places (config, a machine-wide file,
- * the Windows registry); the earliest date wins, so deleting one copy or
- * reinstalling does not start a new trial.
+ * the Windows registry or the macOS keychain); the earliest date wins, so deleting
+ * one copy or reinstalling does not start a new trial.
  */
 class TrialClock {
-  constructor({ store, userDataDir, platform = process.platform, env = process.env, now = Date.now }) {
+  constructor({ store, userDataDir, platform = process.platform, env = process.env, now = Date.now, keychain }) {
     this.store = store;
     this.platform = platform;
     this.now = now;
+    this.keychain = keychain || (platform === 'darwin' ? macKeychain : null);
     this.startedAt = null;
     let globalDir;
     if (platform === 'win32') {
@@ -76,6 +94,9 @@ class TrialClock {
         copies.push(Number((output.match(/REG_SZ\s+(\d+)/) || [])[1]));
       } catch (_) { /* no registry value yet */ }
     }
+    if (this.keychain) {
+      try { copies.push(this.keychain.read()); } catch (_) { /* no keychain item yet */ }
+    }
     const valid = copies.filter(value => Number.isFinite(value) && value > 0 && value <= time);
     this.startedAt = valid.length ? Math.min(...valid) : time;
     this._save(this.startedAt);
@@ -92,6 +113,9 @@ class TrialClock {
       try {
         execSync(`reg add "${REGISTRY_KEY}" /v TrialStart /t REG_SZ /d ${Math.trunc(startedAt)} /f`, { stdio: 'ignore', windowsHide: true });
       } catch (_) { /* registry copy is best effort */ }
+    }
+    if (this.keychain) {
+      try { this.keychain.write(startedAt); } catch (_) { /* keychain copy is best effort */ }
     }
   }
 
