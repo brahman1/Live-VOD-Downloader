@@ -161,3 +161,15 @@ test('the Cookie header of the page\'s requests is not kept', () => {
   const picked = context.pickPlaybackHeaders([{ name: 'Cookie', value: 'a=1' }, { name: 'Referer', value: 'https://site.example/' }, { name: 'User-Agent', value: 'UA' }]);
   assert.deepEqual(JSON.parse(JSON.stringify(picked)), { referer: 'https://site.example/', 'user-agent': 'UA' });
 });
+
+test('a cookie set for one host alone is never widened to its sub-domains', () => {
+  const { context } = background();
+  const sent = JSON.parse(JSON.stringify(require('vm').runInContext('forCookieFile', context)([
+    { domain: 'app.example.com', name: 'a', value: '1', path: '/', hostOnly: true },
+    { domain: '.example.com', name: 'b', value: '2', path: '/', hostOnly: false },
+    // A browser that does not give the field (the domain's leading dot is what is left to go by).
+    { domain: 'app.example.com', name: 'c', value: '3', path: '/' },
+    { domain: '.example.com', name: 'd', value: '4', path: '/' },
+  ])));
+  assert.deepEqual(sent.map(c => [c.name, c.hostOnly]), [['a', true], ['b', false], ['c', true], ['d', false]]);
+});

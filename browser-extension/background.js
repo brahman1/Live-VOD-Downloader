@@ -636,8 +636,10 @@ chrome.windows.onRemoved.addListener((windowId) => {
 });
 
 /** Only what a cookies.txt holds; nothing from other sites. */
+// A browser that does not say whether a cookie is for its host alone: one whose domain has no
+// leading dot is taken as such, so it is never widened to the sub-domains.
 const forCookieFile = (cookies) => cookies.map(({ domain, name, value, path, secure, httpOnly, hostOnly, expirationDate }) =>
-  ({ domain, name, value, path, secure, httpOnly, hostOnly, expirationDate }));
+  ({ domain, name, value, path, secure, httpOnly, hostOnly: typeof hostOnly === 'boolean' ? hostOnly : !String(domain).startsWith('.'), expirationDate }));
 
 /** The site of the active tab, when it is a web page. */
 async function activeSite() {
