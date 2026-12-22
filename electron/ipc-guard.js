@@ -29,7 +29,12 @@ function fromMainFrame(event, win) {
   const contents = win.webContents;
   if (!contents || event.sender !== contents) return false;
   // senderFrame is null once the frame is gone (navigated away or destroyed).
-  return Boolean(event.senderFrame) && event.senderFrame === contents.mainFrame;
+  const frame = event.senderFrame;
+  const top = contents.mainFrame;
+  if (!frame || !top) return false;
+  // The same frame: the same object, or the same place in the page's frame tree and process.
+  return frame === top
+    || (frame.frameTreeNodeId !== undefined && frame.frameTreeNodeId === top.frameTreeNodeId && frame.processId === top.processId);
 }
 
 module.exports = { guardIpc, fromMainFrame };
