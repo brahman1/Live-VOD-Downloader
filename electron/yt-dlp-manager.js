@@ -30,9 +30,15 @@ const twitchReady = require('./twitch-ready');
 const { redact } = require('./log-redaction');
 const { NAMES_VERSION, outputTemplate, hiddenNameGuard } = require('./output-names');
 
+// A task id names temporary files and folders: letters, digits, - and _ only.
+const TASK_ID = /^[\w-]{1,64}$/;
+// The browsers yt-dlp can read cookies from ('file': a cookies.txt, 'none': no cookies).
+const COOKIE_BROWSERS = ['none', 'file', 'brave', 'chrome', 'chromium', 'edge', 'firefox', 'opera', 'safari', 'vivaldi', 'whale'];
 
 class YtDlpManager {
-  constructor({ getWindow = () => null, getLicenseStatus = () => 'FREE', taskStore = null, getSettings = () => DEFAULT_SETTINGS, aria2 = null } = {}) {
+  constructor({ getWindow = () => null, getLicenseStatus = () => 'FREE', taskStore = null, getSettings = () => DEFAULT_SETTINGS, aria2 = null, paths = null } = {}) {
+    // The folders and files the user chose (approved-paths.js). Without it (tests) nothing is refused.
+    this.paths = paths;
     // A getter, so a window re-created later (macOS "activate") still receives events.
     this.getWindow = getWindow;
     this.getLicenseStatus = getLicenseStatus;
@@ -602,12 +608,34 @@ class YtDlpManager {
     return null;
   }
 
+  /**
+   * What the window asks for is checked before use: it only shows the interface, and must
+   * not be able to name any folder or file of the disk. Returns an error code, or null.
+   */
+  _refusedOptions(id, options) {
+    if (typeof id !== 'string' || !TASK_ID.test(id)) return 'INVALID_URL';
+    if (options.cookieBrowser && !COOKIE_BROWSERS.includes(options.cookieBrowser)) return 'OPTION_NOT_ALLOWED';
+    if (!this.paths) return null;
+    for (const key of ['outputFolder', 'baseFolder']) {
+      if (options[key] !== undefined && options[key] !== '' && !this.paths.folderAllowed(options[key])) return 'FOLDER_NOT_ALLOWED';
+    }
+    for (const key of ['cookieFilePath', 'torrentFile', 'reencodeSource']) {
+      if (options[key] !== undefined && options[key] !== '' && !this.paths.fileAllowed(options[key])) return 'FILE_NOT_ALLOWED';
+    }
+    return null;
+  }
+
   download(id, url, options) {
     // The link ends up on a command line: refuse what is not a link before anything else.
     options = options && typeof options === 'object' ? options : {};
     const rawStream = options.interceptMode === 'raw' && options.rawUrl !== undefined;
     if (typeof id !== 'string' || !isDownloadLink(url, { fromFile: typeof options.torrentFile === 'string' }) || (rawStream && !isDownloadLink(options.rawUrl))) {
       this.sendToWindow('download-error', { id, error: 'INVALID_URL' });
+      return false;
+    }
+    const unsafe = this._refusedOptions(id, options);
+    if (unsafe) {
+      this.sendToWindow('download-error', { id: typeof id === 'string' ? id.slice(0, 64) : '', error: unsafe });
       return false;
     }
     const refusal = this.tasks.has(id) ? null : this._planRefusal(id, options);
@@ -645,6 +673,12 @@ class YtDlpManager {
       if (rule) {
         options = applyRule(options, rule);
         this.sendLog(id, `Règle du site appliquée : ${rule.domain}`);
+        // The rule's folder comes from the settings, which the window can write too.
+        const unsafeRule = this._refusedOptions(id, options);
+        if (unsafeRule) {
+          this.sendToWindow('download-error', { id, error: unsafeRule });
+          return false;
+        }
       }
     }
     const category = categoryFor({ engine: options.engine, format: options.format, fileName: options.fileName, url });

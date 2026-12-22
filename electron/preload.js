@@ -73,7 +73,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   getFreeSpace: (folder) => ipcRenderer.invoke('get-free-space', folder),
   // Path of a file dropped on the window (File.path no longer exists).
-  pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
+  // The page cannot make up such a File: its path is one the user really dropped, and the
+  // main process is told so here (it only accepts paths it was told about).
+  pathForFile: (file) => {
+    try {
+      const filePath = webUtils.getPathForFile(file);
+      if (filePath) ipcRenderer.send('file-dropped', filePath);
+      return filePath;
+    } catch { return ''; }
+  },
   openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
   getTasks: () => ipcRenderer.invoke('get-tasks'),
   probeUrl: (url) => ipcRenderer.invoke('probe-url', url),

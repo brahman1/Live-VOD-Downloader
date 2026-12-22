@@ -28,6 +28,8 @@ const { applyMacMenu, windowChrome, offerMoveToApplications } = require('./mac-a
 const { scheduleLeftoverCleanup } = require('./temp-cleanup');
 const { oldestRunStart } = require('./yt-dlp-runs');
 const { markFromInternet, isRisky } = require('./web-mark');
+const { ApprovedPaths } = require('./approved-paths');
+const { guardIpc, fromMainFrame } = require('./ipc-guard');
 
 // The installed app does not start with debugging switches: they would let anyone drive it from
 // outside (the licence included). Development runs keep them.
@@ -49,11 +51,29 @@ const store = new SimpleStore('config', () => app.getPath('userData'));
 const taskStore = new TaskStore(path.join(appDataPath, 'tasks.json'));
 taskStore.load();
 
+// The folders and files the user chose: the only paths the window may name (approved-paths.js).
+const approvedPaths = new ApprovedPaths({
+  store,
+  ownFolders: () => [app.getPath('downloads')],
+  readFolders: () => [path.join(appDataPath, 'accounts'), path.join(appDataPath, 'browser-sessions')],
+});
+approvedPaths.seedOnce({
+  folders: [
+    store.get('output_folder', ''),
+    ...((store.get('settings', {}) || {}).siteRules || []).map((rule) => rule && rule.folder),
+    ...(Array.isArray(store.get('watchlist', [])) ? store.get('watchlist', []) : []).map((item) => item && item.outputFolder),
+    ...taskStore.all().flatMap((record) => [record.options && record.options.baseFolder, record.options && record.options.outputFolder]),
+  ],
+  files: taskStore.all().flatMap((record) => [record.options && record.options.cookieFilePath, record.options && record.options.torrentFile]),
+});
+
 function getSettings() {
   return normalizeSettings(store.get('settings', {}));
 }
 
 let mainWindow;
+// Requests are only taken from the app's own page (see ipc-guard.js). Set before any handler.
+guardIpc(ipcMain, (event) => fromMainFrame(event, mainWindow));
 let dlManager = null;
 let desktop = null;
 let bridge = null;
@@ -459,7 +479,15 @@ ipcMain.handle('select-torrent-file', async () => {
     properties: ['openFile'],
     filters: [{ name: 'Torrent / Metalink', extensions: ['torrent', 'metalink', 'meta4'] }],
   });
-  return result.canceled ? null : result.filePaths[0];
+  if (result.canceled) return null;
+  approvedPaths.approveFile(result.filePaths[0]);
+  return result.filePaths[0];
+});
+
+// A file dropped on the window (sent by the preload script, see pathForFile): only a
+// torrent or metalink description is taken this way.
+ipcMain.on('file-dropped', (_event, filePath) => {
+  if (typeof filePath === 'string' && /\.(torrent|metalink|meta4)$/i.test(filePath)) approvedPaths.approveFile(filePath);
 });
 
 // Files produced by the cutter, the only raw paths the renderer may reveal.
@@ -477,12 +505,15 @@ ipcMain.handle('select-cookie-file', async () => {
     title: getSettings().language === 'fr' ? 'Sélectionner le fichier cookies.txt' : 'Select your cookies.txt file'
   });
   if (result.canceled) return null;
+  approvedPaths.approveFile(result.filePaths[0]);
   return result.filePaths[0];
 });
 
 // No file given: the Twitch account signed in to the app.
 ipcMain.handle('fetch-twitch-follows', (_event, cookieFilePath) => fetchTwitchFollows(
-  cookieFilePath || (siteLogin.cookieFileFor('https://www.twitch.tv/') || {}).file || '',
+  // A cookies file the user picked, else the Twitch account signed in from the app.
+  (cookieFilePath && approvedPaths.fileAllowed(cookieFilePath) ? cookieFilePath : '')
+    || (siteLogin.cookieFileFor('https://www.twitch.tv/') || {}).file || '',
 ));
 
 /** macOS menu bar, in the app's language: its commands open screens of the window. */
@@ -603,6 +634,7 @@ app.whenReady().then(async () => {
       properties: ['openDirectory']
     });
     if (result.canceled) return null;
+    approvedPaths.approveFolder(result.filePaths[0]);
     return result.filePaths[0];
   });
 
@@ -612,6 +644,7 @@ app.whenReady().then(async () => {
       filters: [{ name: 'Videos', extensions: ['mp4', 'mkv', 'webm', 'mov'] }]
     });
     if (result.canceled) return null;
+    approvedPaths.approveFile(result.filePaths[0]);
     return result.filePaths[0];
   });
 
@@ -642,7 +675,8 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.on('save-output-folder', (event, folder) => {
-    store.set('output_folder', folder);
+    // Only a folder picked in the system dialog becomes the default one.
+    if (approvedPaths.folderAllowed(folder)) store.set('output_folder', folder);
   });
 
   updater.registerIpc(ipcMain);
@@ -739,7 +773,7 @@ app.whenReady().then(async () => {
     });
 
   const aria2 = new Aria2Engine({ binPath: binaries.aria2Path(), dataDir: appDataPath, log: (message) => console.log(message) });
-  dlManager = new YtDlpManager({ getWindow: () => mainWindow, getLicenseStatus: () => license.status, taskStore, getSettings, aria2 });
+  dlManager = new YtDlpManager({ getWindow: () => mainWindow, getLicenseStatus: () => license.status, taskStore, getSettings, aria2, paths: approvedPaths });
   dlManager.restore();
   desktop = setupDesktopIntegration({ manager: dlManager, getSettings, getWindow: () => mainWindow, taskStore });
   dlManager.checkForUpdates();

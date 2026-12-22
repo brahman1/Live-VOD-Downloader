@@ -113,6 +113,8 @@ export type Tone = 'err' | 'warn' | 'muted';
 const ERROR_KEYS: Array<[test: (message: string) => boolean, key: string, tone: Tone]> = [
   [m => m.includes('PLAN_PRO_ONLY'), 'ERR_PLAN_PRO_ONLY', 'warn'],
   [m => m.includes('PLAN_LIVE_LIMIT'), 'ERR_PLAN_LIVE_LIMIT', 'warn'],
+  [m => m.includes('FOLDER_NOT_ALLOWED'), 'ERR_FOLDER_NOT_ALLOWED', 'warn'],
+  [m => m.includes('FILE_NOT_ALLOWED'), 'ERR_FILE_NOT_ALLOWED', 'warn'],
   [m => m.includes('ARIA2_MISSING'), 'ERR_ARIA2_MISSING', 'err'],
   [m => m.includes('ARIA2_PROXY_UNSUPPORTED'), 'ERR_ARIA2_PROXY', 'warn'],
   [m => m.includes('ARIA2_TORRENT_PROXY'), 'ERR_TORRENT_PROXY', 'warn'],

@@ -40,7 +40,8 @@ class MediaTools {
           
           let usedCookies = false;
           if (options.useCookies) {
-              if (options.cookieBrowser === 'file' && typeof options.cookieFilePath === 'string' && options.cookieFilePath) {
+              if (options.cookieBrowser === 'file' && typeof options.cookieFilePath === 'string' && options.cookieFilePath
+                  && (!this.paths || this.paths.fileAllowed(options.cookieFilePath))) {
                   args.push('--cookies', options.cookieFilePath);
                   usedCookies = true;
               } else if (PREVIEW_COOKIE_BROWSERS.includes(options.cookieBrowser)) {
@@ -112,6 +113,8 @@ class MediaTools {
   ffmpegCutVideo(options) {
       return new Promise((resolve) => {
           const { input, start, end, mode } = options;
+          // Only a video the user picked, or one in a folder they chose for downloads.
+          if (this.paths && !this.paths.fileAllowed(input)) return resolve({ success: false, error: 'CUT_SOURCE_MISSING' });
           if (typeof input !== 'string' || !input || !fs.existsSync(input) || !fs.statSync(input).isFile()) {
               return resolve({ success: false, error: 'CUT_SOURCE_MISSING' });
           }
