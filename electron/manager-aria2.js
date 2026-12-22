@@ -10,6 +10,7 @@ const { sanitizeFileName } = require('./url-router');
 const { torrentInfo } = require('./url-router');
 const { aria2Checksum } = require('./checksum');
 const { USER_AGENTS } = require('./user-agents');
+const { cookieSafeTarget } = require('./cookie-redirects');
 
 /**
  * YtDlpManager methods for the aria2 engine: plain files over HTTP(S)/FTP with
@@ -55,9 +56,19 @@ class Aria2Tasks {
       const headers = [`User-Agent: ${browserAgent ? browserAgent[1].replace(/[\r\n]/g, '').trim() : USER_AGENTS[0]}`];
       const referer = header('referer');
       if (referer && typeof referer[1] === 'string') headers.push(`Referer: ${referer[1].replace(/[\r\n]/g, '').trim()}`);
-      // Cookies forwarded by the extension (user opt-in), for downloads behind a login.
-      if (options.includeBrowserSession === true && typeof options.customCookies === 'string' && options.customCookies) {
-        headers.push(`Cookie: ${options.customCookies.replace(/[\r\n]/g, '')}`);
+      // Cookies forwarded by the extension (user opt-in), for downloads behind a login. They
+      // only go to the site they belong to: aria2 would also send them after a redirect
+      // to another site (see cookie-redirects.js).
+      let target = task.url;
+      if (!isTorrent && options.includeBrowserSession === true && typeof options.customCookies === 'string' && options.customCookies) {
+        const cookie = options.customCookies.replace(/[\r\n]/g, '');
+        // With a proxy, nothing is fetched outside aria2 (it would bypass the proxy).
+        const safe = this.getSettings().proxy
+          ? { url: task.url, keepCookie: true }
+          : await cookieSafeTarget(task.url, { cookie, headers: { 'User-Agent': headers[0].slice('User-Agent: '.length) } });
+        target = safe.url;
+        if (safe.keepCookie) headers.push(`Cookie: ${cookie}`);
+        else this.sendLog(id, 'aria2 : le lien mène à un autre site, les cookies ne sont pas envoyés.');
       }
 
       const connections = Number(options.connections) > 0 ? Number(options.connections) : CONNECTIONS_PER_DOWNLOAD;
@@ -68,7 +79,7 @@ class Aria2Tasks {
         ? await this.aria2.addTorrent(options.torrentFile, { dir, pause: addedPaused })
         : isTorrent
           ? await this.aria2.add(task.url, { dir })
-          : await this.aria2.add(task.url, { dir, out, headers, connections, checksum });
+          : await this.aria2.add(target, { dir, out, headers, connections, checksum, plainFile: true, fresh: !known });
       task.gid = gid;
       this.gidToTask.set(gid, id);
       this.sendLog(id, isTorrent ? `aria2 : torrent -> ${dir}` : `aria2 : ${connections} connexions -> ${dir}${checksum ? ' (empreinte vérifiée à la fin)' : ''}`);
@@ -152,17 +163,47 @@ class Aria2Tasks {
       await this.aria2.unpause(gid).catch(() => {});
       return;
     }
+    const status = await this.aria2.tellStatus(gid, ['dir', 'bittorrent']).catch(() => ({}));
+    files = await this._keepUserFiles(id, gid, files, status) || files;
     if (files.length <= 1) {
       if (!task.isPaused) await this.aria2.unpause(gid).catch(() => {});
       return;
     }
-    const status = await this.aria2.tellStatus(gid, ['dir', 'bittorrent']).catch(() => ({}));
     const name = (status.bittorrent && status.bittorrent.info && status.bittorrent.info.name) || task.options.title || '';
     task.awaitingFiles = {
       gid, name, dir: status.dir || '',
       files: files.map(file => ({ index: file.index, path: displayPath(file.path, status.dir, name), length: file.length, fullPath: file.path })),
     };
     this._sendFileChoice(id);
+  }
+
+  /**
+   * A torrent writes its files where its own paths say, and aria2 checks and overwrites a file
+   * already there under the same name. When one of them is a file the user already has (no
+   * .aria2 control file next to it, so not an unfinished download of this torrent), the
+   * torrent goes to a folder of its own instead. Returns the new file list, or null.
+   */
+  async _keepUserFiles(id, gid, files, status) {
+    const dir = status.dir || '';
+    const name = (status.bittorrent && status.bittorrent.info && status.bittorrent.info.name) || '';
+    if (!dir) return null;
+    const control = name ? path.join(dir, `${name}.aria2`) : '';
+    if (control && fs.existsSync(control)) return null;
+    const clash = files.some((file) => file.path && fs.existsSync(file.path) && !fs.existsSync(`${file.path}.aria2`));
+    if (!clash) return null;
+    const base = sanitizeFileName(name || 'torrent') || 'torrent';
+    let own = path.join(dir, `${base} (Aval)`);
+    for (let n = 2; fs.existsSync(own); n++) own = path.join(dir, `${base} (Aval ${n})`);
+    try {
+      await this.aria2.changeDir(gid, own);
+      this.sendLog(id, `aria2 : un fichier du même nom existe déjà, le torrent va dans « ${path.basename(own)} ».`);
+      return await this.aria2.getFiles(gid);
+    } catch (error) {
+      // Never write over the user's file: stop instead.
+      await this.aria2.remove(gid).catch(() => {});
+      this._finishTask(id, 'failed', `ARIA2_ERROR|${error.message}`);
+      throw error;
+    }
   }
 
   _sendFileChoice(id) {

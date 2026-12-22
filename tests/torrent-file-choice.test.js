@@ -28,7 +28,7 @@ function fakeManager(files, { paused = false } = {}) {
       selectFiles: async (gid, indexes) => calls.push(['select', gid, indexes]),
     },
   };
-  for (const name of ['_offerFileChoice', '_sendFileChoice', 'pendingFileChoices', 'selectTorrentFiles']) manager[name] = proto[name];
+  for (const name of ['_offerFileChoice', '_keepUserFiles', '_sendFileChoice', 'pendingFileChoices', 'selectTorrentFiles']) manager[name] = proto[name];
   return { manager, task, calls, sent };
 }
 
@@ -75,4 +75,29 @@ test('a torrent paused by the user stays paused after the choice', async () => {
 test('aria2 adds the files of a torrent paused', () => {
   const source = fs.readFileSync(path.join(__dirname, '../electron/aria2-engine.js'), 'utf8');
   assert.match(source, /'--pause-metadata=true'/);
+});
+
+test('a torrent never writes over a file the user already has', async () => {
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aval-torrent-'));
+  fs.writeFileSync(path.join(dir, 'setup.exe'), 'the user\'s own file');
+  const moves = [];
+  let current = dir;
+  const calls = [];
+  const manager = {
+    language: 'fr', tasks: new Map([['t1', { options: {}, isPaused: false, finished: false, isCancelled: false }]]),
+    sendLog() {}, sendToWindow() {}, _finishTask() {},
+    aria2: {
+      getFiles: async () => [{ index: 1, path: path.join(current, 'setup.exe'), length: 9 }],
+      tellStatus: async () => ({ dir, bittorrent: { info: { name: 'setup.exe' } } }),
+      changeDir: async (gid, to) => { moves.push(to); current = to; },
+      unpause: async (gid) => calls.push(['unpause', gid]),
+    },
+  };
+  for (const name of ['_offerFileChoice', '_keepUserFiles', '_sendFileChoice']) manager[name] = proto[name];
+  await manager._offerFileChoice('t1', 'g1');
+  assert.deepEqual(moves, [path.join(dir, 'setup.exe (Aval)')], 'moved to a folder of its own');
+  assert.deepEqual(calls, [['unpause', 'g1']]);
+  assert.equal(fs.readFileSync(path.join(dir, 'setup.exe'), 'utf8'), 'the user\'s own file');
+  fs.rmSync(dir, { recursive: true, force: true });
 });

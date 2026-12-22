@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const EventEmitter = require('events');
+const fs = require('fs');
 const {
   Aria2Engine, bitfieldToBuckets, toProgress, formatEta, globalOptionsFromSettings,
 } = require('../electron/aria2-engine');
@@ -16,8 +17,11 @@ function fakeAria2({ spawnError, statuses = {} } = {}) {
   proc.stderr = new EventEmitter();
   proc.kill = () => proc.emit('exit', null);
 
+  let conf = '';
   const spawnFn = (bin, args) => {
     spawnArgs = args;
+    const confArg = args.find(a => a.startsWith('--conf-path='));
+    if (confArg) conf = fs.readFileSync(confArg.slice('--conf-path='.length), 'utf8');
     if (spawnError) setImmediate(() => proc.emit('error', Object.assign(new Error('spawn failed'), { code: spawnError })));
     return proc;
   };
@@ -45,7 +49,7 @@ function fakeAria2({ spawnError, statuses = {} } = {}) {
     }
     return { json: async () => payload };
   };
-  return { spawnFn, fetchFn, calls, proc, get args() { return spawnArgs; } };
+  return { spawnFn, fetchFn, calls, proc, get args() { return spawnArgs; }, get conf() { return conf; } };
 }
 
 test('bitfield buckets reflect completed pieces in order', () => {
@@ -87,10 +91,12 @@ test('engine starts aria2 locked to localhost with a secret, and tracks download
   await engine.start({ 'max-overall-download-limit': '500K' });
 
   assert.ok(fake.args.includes('--rpc-listen-all=false'));
-  assert.ok(fake.args.some(a => a.startsWith('--rpc-secret=')));
+  assert.ok(!fake.args.some(a => a.includes('rpc-secret')), 'the secret is never on the command line');
+  const confPath = fake.args.find(a => a.startsWith('--conf-path=')).slice('--conf-path='.length);
+  assert.equal(fs.existsSync(confPath), false, 'the settings file is gone once aria2 is up');
   assert.ok(fake.args.includes(`--stop-with-process=${process.pid}`));
   assert.ok(fake.args.includes('--max-overall-download-limit=500K'));
-  const secret = fake.args.find(a => a.startsWith('--rpc-secret=')).split('=')[1];
+  const secret = /^rpc-secret=([0-9a-f]{32})$/m.exec(fake.conf)[1];
   assert.ok(fake.calls.every(c => c.params[0] === `token:${secret}`), 'every call is authenticated');
   // (multicall is checked below: its inner calls carry the token)
 
@@ -116,4 +122,16 @@ test('a missing aria2c binary is reported as ARIA2_MISSING', async () => {
   const engine = new Aria2Engine({ binPath: 'aria2c', spawnFn: fake.spawnFn, fetchFn: async () => { throw new Error('refused'); } });
   await assert.rejects(engine.start(), { code: 'ARIA2_MISSING' });
   assert.equal(engine.isRunning(), false);
+});
+
+test('a plain file never turns into a torrent, and a new one never writes into an existing file', async () => {
+  const fake = fakeAria2();
+  const engine = new Aria2Engine({ binPath: 'aria2c', spawnFn: fake.spawnFn, fetchFn: fake.fetchFn, pollMs: 60_000 });
+  await engine.start();
+  await engine.add('https://example.com/a.zip', { dir: 'C:/dl', out: 'a.zip', plainFile: true, fresh: true });
+  const options = fake.calls.find(c => c.method === 'aria2.addUri').params[2];
+  assert.equal(options['follow-torrent'], 'false');
+  assert.equal(options['follow-metalink'], 'false');
+  assert.equal(options.continue, 'false');
+  engine.stop();
 });

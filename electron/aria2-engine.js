@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const net = require('net');
 const EventEmitter = require('events');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const CONNECTIONS_PER_DOWNLOAD = 16;
@@ -100,7 +101,7 @@ function bitfieldToBuckets(hex, numPieces, buckets = 48) {
 }
 
 /** Maps an aria2 status object to the progress fields the app already uses. */
-function downloadOptions({ dir, out, headers = [], connections = CONNECTIONS_PER_DOWNLOAD, checksum, pause } = {}) {
+function downloadOptions({ dir, out, headers = [], connections = CONNECTIONS_PER_DOWNLOAD, checksum, pause, plainFile, fresh } = {}) {
   const options = {
     split: String(connections),
     'max-connection-per-server': String(connections),
@@ -112,6 +113,15 @@ function downloadOptions({ dir, out, headers = [], connections = CONNECTIONS_PER
   if (checksum) options.checksum = checksum;
   // Added paused: a local .torrent waits for the user's choice of files.
   if (pause) options.pause = 'true';
+  // A plain file stays a plain file: aria2 would otherwise switch to BitTorrent when the
+  // server answers with a torrent's content type, reaching peers around the user's proxy.
+  if (plainFile) {
+    options['follow-torrent'] = 'false';
+    options['follow-metalink'] = 'false';
+  }
+  // A new download never writes into a file that is already there: without --continue,
+  // aria2 renames the new one (a partial download keeps its .aria2 file and still resumes).
+  if (fresh) options.continue = 'false';
   return options;
 }
 
@@ -160,6 +170,13 @@ function globalOptionsFromSettings(settings) {
  * Emits `status` (aria2 status object) for every tracked download on each poll
  * and `exit` when the process stops.
  */
+/** A new folder only this user can open (mkdtemp makes it 0700), for aria2's settings file. */
+function privateConfDir(dataDir) {
+  const base = dataDir || os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  return fs.mkdtempSync(path.join(base, 'aria2-rpc-'));
+}
+
 class Aria2Engine extends EventEmitter {
   constructor({ binPath, dataDir = '', spawnFn = spawn, fetchFn = globalThis.fetch, pollMs = 1000, log = () => {} }) {
     super();
@@ -194,11 +211,18 @@ class Aria2Engine extends EventEmitter {
     const port = await freePort();
     this.secret = crypto.randomBytes(16).toString('hex');
     this.url = `http://127.0.0.1:${port}/jsonrpc`;
+    // The secret goes in a file only this user can read: on Mac and Linux any account can
+    // read a process's command line, and the secret lets a caller make aria2 write files.
+    // Naming the file also keeps aria2 from reading a ~/.aria2/aria2.conf.
+    const confDir = privateConfDir(this.dataDir);
+    const confPath = path.join(confDir, 'aria2.conf');
+    fs.writeFileSync(confPath, `rpc-secret=${this.secret}\n`, { mode: 0o600, flag: 'wx' });
+    const forgetConf = () => { try { fs.rmSync(confDir, { recursive: true, force: true }); } catch { /* gone */ } };
     const args = [
+      `--conf-path=${confPath}`,
       '--enable-rpc',
       '--rpc-listen-all=false',
       `--rpc-listen-port=${port}`,
-      `--rpc-secret=${this.secret}`,
       '--continue=true',
       '--auto-file-renaming=true',
       '--allow-overwrite=false',
@@ -257,8 +281,10 @@ class Aria2Engine extends EventEmitter {
       proc.stderr?.on('data', (data) => this.log(`[aria2] ${data.toString().trim()}`));
       proc.stdout?.on('data', (data) => this.log(`[aria2] ${data.toString().trim()}`));
       this._waitReady().then(() => {
+        forgetConf();
         if (!settled) { settled = true; resolve(); }
       }, (error) => {
+        forgetConf();
         if (!settled) { settled = true; reject(error); }
       });
     });
@@ -331,6 +357,11 @@ class Aria2Engine extends EventEmitter {
   /** Downloads only these files (1-based aria2 indexes) of a torrent. */
   selectFiles(gid, indexes) {
     return this.call('aria2.changeOption', gid, { 'select-file': indexes.join(',') });
+  }
+
+  /** Moves a paused download that has not started writing (a torrent waiting for its file choice). */
+  async changeDir(gid, dir) {
+    return this.call('aria2.changeOption', gid, { dir });
   }
 
   async tellStatus(gid, keys) {
