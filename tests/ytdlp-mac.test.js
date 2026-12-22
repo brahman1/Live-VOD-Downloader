@@ -129,7 +129,7 @@ test('a newer yt-dlp is checked, unpacked into its own folder, then used', async
       },
     });
     assert.deepEqual(result, { updated: true, version: '2026.12.20' });
-    assert.deepEqual(ran, [[mac.EXE, ['--version']]]);
+    assert.deepEqual(ran, [[mac.EXE, ['--ignore-config', '--version']]]);
     assert.equal(mac.current(t.bundled, t.user).version, '2026.12.20');
     assert.deepEqual(fs.readdirSync(t.user), [`${mac.UPDATE_PREFIX}2026.12.20`]);
   } finally {

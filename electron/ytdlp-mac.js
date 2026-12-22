@@ -152,7 +152,7 @@ function update({ bundledBinDir, userBinDir, fetchFn = globalThis.fetch, isIdle 
         fs.mkdirSync(unpacked);
         await (unzip || ((z, d) => run('/usr/bin/ditto', ['-x', '-k', z, d], 300000)))(zip, unpacked);
         // Its first start is the slow one (the Mac checks the new files): it happens here, not in a download.
-        const reported = (await runExe(path.join(unpacked, EXE), ['--version'], 180000)).split(/\s/)[0];
+        const reported = (await runExe(path.join(unpacked, EXE), ['--ignore-config', '--version'], 180000)).split(/\s/)[0];
         if (reported !== latest) throw new Error(`the new yt-dlp reports ${reported}, not ${latest}`);
         fs.writeFileSync(path.join(unpacked, VERSION_FILE), `${latest}\n`);
         const target = path.join(userBinDir, `${UPDATE_PREFIX}${latest}`);
