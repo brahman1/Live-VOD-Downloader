@@ -20,6 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const { liveArguments, streamPreference } = require('./platform-adapters');
 const { ownLivePart, ownFilesState } = require('./live-part');
+const { sameDownload } = require('./same-download');
 const { BOT_CHECK } = require('./ytdlp-errors');
 const { movedPath } = require('./ytdlp-output');
 const { DownloadQueue } = require('./download-queue');
@@ -706,6 +707,17 @@ class YtDlpManager {
       return false;
     }
     if (options.language) this.language = options.language;
+    // The same link with the same choices, still in the list: two engines would write one file.
+    if (!this.tasks.has(id)) {
+      let downloads = '';
+      try { downloads = app.getPath('downloads'); } catch (_) { /* no Electron app (tests) */ }
+      const twin = [...this.tasks].find(([other, task]) => other !== id && !task.finished && sameDownload({ url, options }, task, downloads));
+      if (twin) {
+        this.sendLog(id, this.language === 'fr' ? 'Non lancé : ce lien est déjà dans la liste avec les mêmes réglages.' : 'Not started: this link is already in the list with the same settings.');
+        this.sendToWindow('download-error', { id, error: 'ALREADY_IN_LIST' });
+        return false;
+      }
+    }
 
     let isTikTokPhoto = false;
     // TikTok photo workaround to allow audio extraction without crashing yt-dlp
