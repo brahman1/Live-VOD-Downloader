@@ -19,12 +19,19 @@
 - Updates are now signed: Aval only installs an update that carries its publisher's signature, and never an older version presented as a new one.
 - The app only writes to folders, and only reads cookies or torrent files, that you picked yourself.
 - Pictures from websites (thumbnails, avatars) can only be web addresses.
+- The browser extension and the app now prove to each other that they are paired, without ever sending the pairing key. Another program on the computer that takes Aval's place receives no link and no cookie.
+- Cookies from your browser only go with a download from the site you are on: a video hosted elsewhere, or a link to another site, gets none. Nothing is taken from a private window.
+- "Use my session on this site" now counts for that site only, not for every site.
+- A web page can no longer read the extension's settings or act as its window, and a click made by a page's own script on Aval's button is ignored.
+- The pairing key, your licence key and the cookies of the accounts you signed in to from Aval are now encrypted on your disk, with a key your system keeps for your account. A copy of these files (a backup, a synchronised folder) cannot be read elsewhere.
+- Windows and Linux: Aval now updates yt-dlp itself and only installs a version that carries yt-dlp's own signature. At each start, the download engines are checked before they are used.
+- With a proxy set, thumbnails, avatars, the sign-in windows and the list of followed Twitch channels now go through it too.
 
 ### Fixed
 - A download taken over from the browser could end as a tiny file that would not open, when the site answered with a waiting page or an anti-robot check instead of the file (seen with VLC's download page and one of its mirrors). Aval now fetches the file from the address the browser was really receiving it from, or asks again in a way such sites accept, and never shows a web page as a finished download.
-- Chrome, Brave and Edge no longer open their own "Save as" box for a download that Aval takes over: there is one question, in Aval.
+- Chrome, Brave and Edge no longer open their own "Save as" box for a download that Aval takes over: there is one question, in Aval. If you answer no within a few seconds, the browser goes on with the download itself.
 
-Extension 3.4.1: it comes with the app. Restart your browser (or reload the extension) after updating Aval.
+Extension 3.5.0: it comes with the app. Restart your browser (or reload the extension) after updating Aval.
 
 ---
 
@@ -47,12 +54,19 @@ Extension 3.4.1: it comes with the app. Restart your browser (or reload the exte
 - Les mises à jour sont maintenant signées : Aval n'installe qu'une mise à jour portant la signature de son éditeur, et jamais une ancienne version présentée comme nouvelle.
 - L'app n'écrit que dans les dossiers, et ne lit que les fichiers de cookies ou de torrent, que vous avez choisis vous-même.
 - Les images venant des sites (miniatures, avatars) ne peuvent être que des adresses web.
+- L'extension du navigateur et l'app se prouvent maintenant qu'elles sont appairées, sans jamais envoyer la clé d'appairage. Un autre programme de l'ordinateur qui prendrait la place d'Aval ne reçoit ni lien ni cookie.
+- Les cookies de votre navigateur n'accompagnent qu'un téléchargement du site où vous êtes : une vidéo hébergée ailleurs, ou un lien vers un autre site, n'en reçoit aucun. Rien n'est pris dans une fenêtre de navigation privée.
+- « Utiliser ma session sur ce site » ne vaut plus que pour ce site, et non pour tous.
+- Une page web ne peut plus lire les réglages de l'extension ni se faire passer pour sa fenêtre, et un clic fait par le script d'une page sur le bouton d'Aval est ignoré.
+- La clé d'appairage, votre clé de licence et les cookies des comptes connectés depuis Aval sont maintenant chiffrés sur votre disque, avec une clé que votre système garde pour votre compte. Une copie de ces fichiers (sauvegarde, dossier synchronisé) est illisible ailleurs.
+- Windows et Linux : Aval met maintenant yt-dlp à jour lui-même et n'installe qu'une version qui porte la signature de yt-dlp. À chaque démarrage, les moteurs de téléchargement sont vérifiés avant d'être utilisés.
+- Avec un proxy, les miniatures, les avatars, les fenêtres de connexion et la liste des chaînes Twitch suivies passent maintenant par lui aussi.
 
 ### Corrigé
 - Un téléchargement repris depuis le navigateur pouvait finir en un tout petit fichier impossible à ouvrir, quand le site répondait par une page d'attente ou une vérification anti-robot au lieu du fichier (vu sur la page de téléchargement de VLC et l'un de ses miroirs). Aval récupère maintenant le fichier à l'adresse d'où le navigateur le recevait vraiment, ou le redemande d'une façon que ces sites acceptent, et ne présente jamais une page web comme un téléchargement terminé.
-- Chrome, Brave et Edge n'ouvrent plus leur propre boîte « Enregistrer sous » pour un téléchargement qu'Aval reprend : une seule question, dans Aval.
+- Chrome, Brave et Edge n'ouvrent plus leur propre boîte « Enregistrer sous » pour un téléchargement qu'Aval reprend : une seule question, dans Aval. Si vous répondez non dans les secondes qui suivent, le navigateur reprend le téléchargement lui-même.
 
-Extension 3.4.1 : elle est fournie avec l'app. Redémarrez votre navigateur (ou rechargez l'extension) après la mise à jour d'Aval.
+Extension 3.5.0 : elle est fournie avec l'app. Redémarrez votre navigateur (ou rechargez l'extension) après la mise à jour d'Aval.
 
 ---
 
