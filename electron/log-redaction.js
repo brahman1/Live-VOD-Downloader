@@ -20,8 +20,24 @@ const RULES = [
   [/\b[A-Z0-9]{4,}(?:-[A-Z0-9]{4,}){3,}\b/g, '[redacted]'],
 ];
 
+// A parameter that carries a signature or an access key (same names as the rules above).
+const SECRET_NAME = new RegExp(`^(?:${SECRET_PARAMS}|[a-z0-9_.-]*(?:token|key|secret|signature|sig|password|credential|session)|hdnts|hdnea|policy|key-pair-id|__token__)$`, 'i');
+
+/** The address without its signature, access key or password (for what is kept on disk). */
+function withoutSecretParams(url) {
+  let parsed;
+  try { parsed = new URL(String(url)); } catch { return url; }
+  if (!/^(https?|ftp):$/.test(parsed.protocol)) return url;
+  parsed.username = '';
+  parsed.password = '';
+  for (const name of [...parsed.searchParams.keys()]) {
+    if (SECRET_NAME.test(name)) parsed.searchParams.delete(name);
+  }
+  return parsed.href;
+}
+
 function redact(text) {
   return RULES.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), String(text));
 }
 
-module.exports = { redact };
+module.exports = { redact, withoutSecretParams };

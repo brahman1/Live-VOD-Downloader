@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { writePrivate } = require('./simple-store');
+const { withoutSecretParams } = require('./log-redaction');
 
 const INTERRUPTED_STATUSES = new Set(['pending', 'downloading']);
 const HISTORY_STATUSES = new Set(['completed', 'error']);
@@ -20,6 +21,15 @@ function sanitizeOptions(options) {
     );
   }
   return copy;
+}
+
+/** A record as written to disk: a finished one keeps its address without secrets. */
+function forDisk(record) {
+  if (record.status !== 'completed') return record;
+  const options = record.options && typeof record.options.rawUrl === 'string'
+    ? { ...record.options, rawUrl: withoutSecretParams(record.options.rawUrl) }
+    : record.options;
+  return { ...record, url: withoutSecretParams(record.url), options };
 }
 
 /**
@@ -129,8 +139,9 @@ class TaskStore {
       this.saveTimer = null;
     }
     try {
-      // The history lists every address downloaded: private to this account.
-      writePrivate(this.filePath, JSON.stringify(this.all(), null, 2));
+      // The history lists every address downloaded: private to this account. A finished
+      // download no longer needs its signed address: the signature and keys are left out.
+      writePrivate(this.filePath, JSON.stringify(this.all().map(forDisk), null, 2));
     } catch (error) {
       console.error('[TaskStore] Failed to save tasks:', error.message);
     }
