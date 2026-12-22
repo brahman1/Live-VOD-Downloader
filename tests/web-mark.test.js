@@ -44,3 +44,26 @@ test('macOS: the quarantine attribute is set', { skip: process.platform !== 'dar
   assert.match(value.trim(), /^0081;[0-9a-f]+;Aval;[0-9A-F-]{36}$/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('the downloads folder itself is never marked as a whole', async () => {
+  const { coversRoot } = require('../electron/web-mark');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aval-root-'));
+  fs.writeFileSync(path.join(dir, 'mine.exe'), 'x');
+  assert.equal(coversRoot(dir, [dir]), true);
+  assert.equal(coversRoot(path.dirname(dir), [dir]), true, 'nor a folder above it');
+  assert.equal(coversRoot(path.join(dir, 'Pack'), [dir]), false);
+  assert.equal(await markFromInternet(path.join(dir, '.'), {}, { roots: [dir] }), 0);
+  assert.equal(await markFromInternet(dir, {}, { roots: [dir], platform: 'win32' }), 0);
+  assert.equal(fs.existsSync(path.join(dir, 'mine.exe:Zone.Identifier')), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('Windows: a file already marked keeps its mark when opened', { skip: process.platform !== 'win32' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aval-keep-'));
+  const file = path.join(dir, 'a.exe');
+  fs.writeFileSync(file, 'x');
+  await markFromInternet(file, { url: 'https://first.example/a.exe' });
+  assert.equal(await markFromInternet(file, { url: 'https://other.example/' }, { keepExisting: true }), 0);
+  assert.match(fs.readFileSync(`${file}:Zone.Identifier`, 'utf8'), /first\.example/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

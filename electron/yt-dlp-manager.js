@@ -123,7 +123,8 @@ class YtDlpManager {
       // a downloaded program or shortcut runs (see web-mark.js).
       const destination = this.destinations.get(id);
       const referrer = task.options && task.options.rawHeaders && task.options.rawHeaders.referer;
-      if (destination) markFromInternet(destination, { url: task.url, referrer }).catch(() => {});
+      const roots = [task.options && task.options.outputFolder, task.options && task.options.baseFolder, app.getPath('downloads')];
+      if (destination) markFromInternet(destination, { url: task.url, referrer }, { roots }).catch(() => {});
       this.sendToWindow('download-complete', { id });
     }
     if (status === 'cancelled') this.sendToWindow('download-error', { id, error: 'CANCELED' });

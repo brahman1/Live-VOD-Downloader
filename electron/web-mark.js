@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const crypto = require('crypto');
+const os = require('os');
 
 /**
  * Downloaded files carry the system's "came from the internet" mark, as browsers do:
@@ -77,9 +78,35 @@ function run(command, args) {
   return new Promise((resolve) => execFile(command, args, { windowsHide: true }, (error) => resolve(!error)));
 }
 
-/** Marks a finished download (a file, or a folder of files) as coming from the internet. */
-async function markFromInternet(target, source = {}, platform = process.platform) {
+/** True when `target` is one of `roots` or a folder holding one (the downloads folder itself). */
+function coversRoot(target, roots) {
+  const norm = (dir) => path.resolve(dir).replace(/[\\/]+$/, '').toLowerCase();
+  const own = norm(target);
+  return roots.filter(Boolean).some((root) => {
+    const other = norm(root);
+    return other === own || other.startsWith(own + path.sep) || other.startsWith(`${own}/`);
+  }) || path.parse(path.resolve(target)).root.replace(/[\\/]+$/, '').toLowerCase() === own;
+}
+
+function alreadyMarked(target, platform) {
+  if (platform === 'darwin') return run('/usr/bin/xattr', ['-p', 'com.apple.quarantine', target]);
+  if (platform === 'win32') return Promise.resolve(fs.existsSync(`${target}:Zone.Identifier`));
+  return Promise.resolve(false);
+}
+
+/**
+ * Marks a finished download (a file, or a folder of files) as coming from the internet.
+ * - roots: folders never marked as a whole (the downloads folder, home): a torrent named "."
+ *   must not mark everything already there.
+ * - keepExisting: leave a file that has a mark as it is (macOS keeps the user's "Open" choice in it).
+ */
+async function markFromInternet(target, source = {}, { platform = process.platform, roots = [], keepExisting = false } = {}) {
   if (!target) return 0;
+  let stat;
+  try { stat = fs.lstatSync(target); } catch { return 0; }
+  if (stat.isSymbolicLink()) return 0;
+  if (stat.isDirectory() && coversRoot(target, [...roots, os.homedir()])) return 0;
+  if (keepExisting && await alreadyMarked(target, platform)) return 0;
   if (platform === 'darwin') {
     // -r also covers an .app bundle or a torrent's folder.
     return (await run('/usr/bin/xattr', ['-w', '-r', 'com.apple.quarantine', quarantineValue(), target])) ? 1 : 0;
@@ -96,4 +123,4 @@ async function markFromInternet(target, source = {}, platform = process.platform
   return marked;
 }
 
-module.exports = { markFromInternet, isRisky, zoneIdentifier, quarantineValue, plainAddress, filesUnder };
+module.exports = { coversRoot, markFromInternet, isRisky, zoneIdentifier, quarantineValue, plainAddress, filesUnder };

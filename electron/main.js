@@ -395,7 +395,7 @@ ipcMain.handle('open-task-file', async (_event, id) => {
   // A downloaded program or shortcut (a "Facture.pdf.lnk" shows as "Facture.pdf"): say what
   // it is before it runs, and make sure the system's own warning applies too.
   const record = taskStore.get(id) || {};
-  await markFromInternet(destination, { url: record.url }).catch(() => 0);
+  await markFromInternet(destination, { url: record.url }, { roots: [app.getPath('downloads')], keepExisting: true }).catch(() => 0);
   if (isRisky(destination)) {
     const fr = getSettings().language === 'fr';
     const name = path.basename(destination);
@@ -621,7 +621,7 @@ app.whenReady().then(async () => {
     if (result.success) {
       producedFiles.add(result.dest);
       // A copy made by ffmpeg loses the source's "from the internet" mark.
-      markFromInternet(result.dest).catch(() => 0);
+      markFromInternet(result.dest, {}, { roots: [app.getPath('downloads')] }).catch(() => 0);
     }
     return result;
   });
