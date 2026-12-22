@@ -123,6 +123,7 @@ const ERROR_KEYS: Array<[test: (message: string) => boolean, key: string, tone: 
   [m => m.includes('ARIA2_MISSING'), 'ERR_ARIA2_MISSING', 'err'],
   [m => m.includes('ARIA2_PROXY_UNSUPPORTED'), 'ERR_ARIA2_PROXY', 'warn'],
   [m => m.includes('ARIA2_TORRENT_PROXY'), 'ERR_TORRENT_PROXY', 'warn'],
+  [m => m.includes('ARIA2_NOT_A_FILE'), 'ERR_PAGE_NOT_FILE', 'warn'],
   [m => m.startsWith('ARIA2|32|'), 'ERR_CHECKSUM_MISMATCH', 'err'],
   [m => m.startsWith('ARIA2'), 'ERR_ARIA2_FAILED', 'err'],
   [m => m.includes('SUB_ONLY'), 'SUB_ONLY', 'warn'],

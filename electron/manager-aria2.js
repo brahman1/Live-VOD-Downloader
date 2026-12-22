@@ -11,6 +11,7 @@ const { torrentInfo } = require('./url-router');
 const { aria2Checksum } = require('./checksum');
 const { USER_AGENTS } = require('./user-agents');
 const { cookieSafeTarget } = require('./cookie-redirects');
+const { isPageInsteadOfFile } = require('./page-instead');
 
 /**
  * YtDlpManager methods for the aria2 engine: plain files over HTTP(S)/FTP with
@@ -53,7 +54,9 @@ class Aria2Tasks {
       const header = (wanted) => options.rawHeaders && Object.entries(options.rawHeaders)
         .find(([name, value]) => name.toLowerCase() === wanted && typeof value === 'string' && value.trim());
       const browserAgent = header('user-agent');
-      const headers = [`User-Agent: ${browserAgent ? browserAgent[1].replace(/[\r\n]/g, '').trim() : USER_AGENTS[0]}`];
+      // Second try after a web page came in place of the file: under aria2's own name. Sites
+      // that check browsers for robots (Anubis on download mirrors) let a download tool through.
+      const headers = task.ownAgent ? [] : [`User-Agent: ${browserAgent ? browserAgent[1].replace(/[\r\n]/g, '').trim() : USER_AGENTS[0]}`];
       const referer = header('referer');
       if (referer && typeof referer[1] === 'string') headers.push(`Referer: ${referer[1].replace(/[\r\n]/g, '').trim()}`);
       // Cookies forwarded by the extension (user opt-in), for downloads behind a login. They
@@ -65,7 +68,7 @@ class Aria2Tasks {
         // With a proxy, nothing is fetched outside aria2 (it would bypass the proxy).
         const safe = this.getSettings().proxy
           ? { url: task.url, keepCookie: true }
-          : await cookieSafeTarget(task.url, { cookie, headers: { 'User-Agent': headers[0].slice('User-Agent: '.length) } });
+          : await cookieSafeTarget(task.url, { cookie, headers: headers.length ? { 'User-Agent': headers[0].slice('User-Agent: '.length) } : {} });
         target = safe.url;
         if (safe.keepCookie) headers.push(`Cookie: ${cookie}`);
         else this.sendLog(id, 'aria2 : le lien mène à un autre site, les cookies ne sont pas envoyés.');
@@ -81,6 +84,7 @@ class Aria2Tasks {
           ? await this.aria2.add(task.url, { dir })
           : await this.aria2.add(target, { dir, out, headers, connections, checksum, plainFile: true, fresh: !known });
       task.gid = gid;
+      task.plainFile = !isTorrent && !options.torrentFile;
       this.gidToTask.set(gid, id);
       this.sendLog(id, isTorrent ? `aria2 : torrent -> ${dir}` : `aria2 : ${connections} connexions -> ${dir}${checksum ? ' (empreinte vérifiée à la fin)' : ''}`);
 
@@ -139,6 +143,19 @@ class Aria2Tasks {
     } else if (status.status === 'complete') {
       this.gidToTask.delete(status.gid);
       task.gid = null;
+      // A web page saved under the file's name is not the file: never show it as done.
+      const saved = task.plainFile ? this.destinations.get(id) || progress.destination : '';
+      if (saved && isPageInsteadOfFile(saved)) {
+        try { fs.rmSync(saved, { force: true }); } catch { /* already gone */ }
+        if (!task.ownAgent) {
+          task.ownAgent = true;
+          this.sendLog(id, 'aria2 : le site a envoyé une page web à la place du fichier, nouvel essai.');
+          this._executeAria2(task);
+          return;
+        }
+        this._finishTask(id, 'failed', 'ARIA2_NOT_A_FILE');
+        return;
+      }
       this.sendToWindow('download-progress', { id, percent: 100, speed: '', eta: '', size: progress.size });
       this.sendToWindow('download-segments', { id, segments: progress.segments, connections: 0 });
       const leftovers = task.leftoverFiles || [];
