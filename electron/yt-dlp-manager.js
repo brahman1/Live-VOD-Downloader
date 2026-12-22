@@ -20,6 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const { liveArguments, streamPreference } = require('./platform-adapters');
 const { ownLivePart } = require('./live-part');
+const { movedPath } = require('./ytdlp-output');
 const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
 const { globalOptionsFromSettings } = require('./aria2-engine');
@@ -975,15 +976,16 @@ class YtDlpManager {
 
       proc.stdout.on('data', (data) => {
         const text = this._readFileMark(id, this._readLiveMark(id, data.toString()));
-        const output = twitchMode ? this._readTwitchInfo(id, text, workDir) : text;
-        if (!output.trim()) return;
+        const read = twitchMode ? this._readTwitchInfo(id, text, workDir) : text;
+        if (!read.trim()) return;
 
-        const movedPath = output.trim();
-        if (movedPath && !movedPath.includes('[download]') && fs.existsSync(movedPath)) {
-          this.destinations.set(id, movedPath);
-          this.sendToWindow('download-destination', { id, dest: movedPath });
-          return;
+        // The finished file's path, also when it comes with other lines (see ytdlp-output.js).
+        const { moved, rest: output } = movedPath(read);
+        if (moved) {
+          this.destinations.set(id, moved);
+          this.sendToWindow('download-destination', { id, dest: moved });
         }
+        if (!output.trim()) return;
         if (this._publishYtDlpProgress(id, output)) return;
         if (output.includes('[Merger]')) {
            const destMatch = output.match(/into\s+"([^"]+)"/);
