@@ -246,6 +246,8 @@ test('the host is declared to the browsers for this user only', async () => {
     assert.deepEqual(chrome.allowed_origins, setup.allowedChromeIds().map(id => `chrome-extension://${id}/`));
     assert.ok(chrome.allowed_origins.includes('chrome-extension://kkkdbigafnabpocggnodbleaomhhejli/'), 'the Chrome Web Store copy is accepted');
     assert.ok(setup.isAllowedCaller('chrome-extension://kkkdbigafnabpocggnodbleaomhhejli/'));
+    assert.ok(chrome.allowed_origins.includes('chrome-extension://egcpnddcdmghbgpbpjnfngfiecclhjgl/'), 'the Edge Add-ons copy is accepted');
+    assert.ok(setup.isAllowedCaller('chrome-extension://egcpnddcdmghbgpbpjnfngfiecclhjgl/'));
     const firefox = JSON.parse(fs.readFileSync(path.join(dir, 'com.aval.bridge.firefox.json'), 'utf8'));
     assert.deepEqual(firefox.allowed_extensions, ['live-vod-downloader@livevault.app']);
     const adds = calls.filter(args => args[0] === 'add');

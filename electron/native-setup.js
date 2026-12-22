@@ -22,7 +22,7 @@ const BUNDLED_PUBLIC_KEY = fs.readFileSync(path.join(__dirname, 'extension-key.p
 // Ids given by the stores once the extension is published there.
 const STORE_IDS = {
   chrome: 'kkkdbigafnabpocggnodbleaomhhejli',
-  edge: '',
+  edge: 'egcpnddcdmghbgpbpjnfngfiecclhjgl',
 };
 
 /** Chrome's extension id from its public key: SHA-256, first 16 bytes, hex digits mapped to a-p. */

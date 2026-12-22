@@ -6,7 +6,8 @@ Packages: `store/aval-extension-<version>.zip` for Chrome and Edge (content of `
 
 Once a store gives the extension its id, write it in `electron/native-setup.js` (`STORE_IDS`) and
 publish an app update: the app only links by itself to the extension ids it knows.
-Chrome Web Store id: `kkkdbigafnabpocggnodbleaomhhejli` (in the app since 1.7.0). Edge: still to add.
+Chrome Web Store id: `kkkdbigafnabpocggnodbleaomhhejli` (in the app since 1.7.0).
+Edge Add-ons id: `egcpnddcdmghbgpbpjnfngfiecclhjgl`, Store ID `0RDCKFRD6BFV` (in the app from the next version).
 
 ## Store listing
 
