@@ -403,8 +403,16 @@ class YtDlpManager {
     const candidates = [this.destinations.get(id), ...(task?.parts || [])]
       .filter(Boolean)
       .flatMap(file => [file, `${file}.part`, `${file}.ytdl`, `${file}.aria2`]);
+    // Only files this download wrote: one left untouched since before it was added (a file
+    // of the same name yt-dlp found "already downloaded", say) belongs to the user.
+    const record = this.taskStore && this.taskStore.get(id);
+    const since = record && Number(record.createdAt);
+    const ours = (file) => {
+      if (!since) return true;
+      try { return fs.statSync(file).mtimeMs >= since - 2000; } catch (_) { return false; }
+    };
     for (const file of new Set(candidates)) {
-      try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch (error) {
+      try { if (fs.existsSync(file) && fs.statSync(file).isFile() && ours(file)) fs.unlinkSync(file); } catch (error) {
         this.sendLog(id, `Suppression impossible : ${error.message}`);
       }
     }

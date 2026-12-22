@@ -77,3 +77,21 @@ test('a waiting, paused or restored task is checked again when it really starts'
   assert.deepEqual(started, ['video']);
   assert.deepEqual(finished, [['twitch', 'PLAN_PRO_ONLY'], ['live', 'PLAN_LIVE_LIMIT']]);
 });
+
+test('deleting a download never removes a file that was there before it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'remove-old-'));
+  try {
+    const file = path.join(dir, 'setup.exe');
+    fs.writeFileSync(file, 'the user\'s own file');
+    const old = (Date.now() - 3600_000) / 1000;
+    fs.utimesSync(file, old, old);
+    proto.remove.call(fakeManager({ status: 'error', destination: file, createdAt: Date.now() }), 'a', { deleteFiles: true });
+    assert.equal(fs.existsSync(file), true);
+    const fresh = path.join(dir, 'new.mp4');
+    fs.writeFileSync(fresh, 'x');
+    proto.remove.call(fakeManager({ status: 'completed', destination: fresh, createdAt: Date.now() - 1000 }), 'b', { deleteFiles: true });
+    assert.equal(fs.existsSync(fresh), false, 'a file the download wrote goes');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
