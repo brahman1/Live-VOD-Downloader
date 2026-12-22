@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session, clipboard, Tray, Menu, nativeImage, Notification, nativeTheme, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, clipboard, Tray, Menu, nativeImage, Notification, nativeTheme, safeStorage, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -7,6 +7,7 @@ const YtDlpManager = require('./yt-dlp-manager');
 const { TaskStore } = require('./task-store');
 const { SimpleStore } = require('./simple-store');
 const { secretBox } = require('./secret-box');
+const { ProxySessions, signInToProxy } = require('./proxy-session');
 const { setCookieVault, useCookieFile } = require('./cookie-vault');
 const { normalizeSettings, networkArguments } = require('./settings');
 const { Aria2Engine } = require('./aria2-engine');
@@ -175,9 +176,17 @@ function createSignInWindow(site, ses) {
   return win;
 }
 
+// The proxy of the settings also carries what the windows load (thumbnails, avatars, sign-ins).
+const proxies = new ProxySessions({
+  getProxy: () => getSettings().proxy,
+  // The address the app asks for its own updates: nothing new is contacted.
+  signIn: signInToProxy(net, 'https://github.com/'),
+  log: (message) => console.warn(`[Proxy] ${message}`) });
+app.on('login', (event, _webContents, _details, authInfo, callback) => proxies.onLogin(event, authInfo, callback));
+
 const siteLogin = new SiteLogin({
   userDataDir: appDataPath, getSession: accountSession, createWindow: createSignInWindow,
-  box: secrets, isBusy: () => runCount() > 0,
+  box: secrets, isBusy: () => runCount() > 0, prepareSession: (ses) => proxies.add(ses),
 });
 setCookieVault(siteLogin.vault);
 
@@ -398,8 +407,10 @@ ipcMain.handle('bridge-revoke', () => {
 });
 
 ipcMain.handle('set-settings', (_event, patch) => {
-  const next = normalizeSettings(patch, getSettings());
+  const previous = getSettings();
+  const next = normalizeSettings(patch, previous);
   store.set('settings', next);
+  if (next.proxy !== previous.proxy) proxies.refresh();
   if (dlManager) dlManager.applySettings(next);
   if (desktop) desktop.onSettingsChanged();
   if (background) background.onSettingsChanged();
@@ -522,6 +533,8 @@ ipcMain.handle('fetch-twitch-follows', (_event, cookieFilePath) => fetchTwitchFo
   // A cookies file the user picked, else the Twitch account signed in from the app.
   (cookieFilePath && approvedPaths.fileAllowed(cookieFilePath) ? cookieFilePath : '')
     || useCookieFile((siteLogin.cookieFileFor('https://www.twitch.tv/') || {}).file || ''),
+  // With a proxy, Twitch is asked through it (Chromium's network, which follows the setting).
+  getSettings().proxy ? { fetchFn: (url, options) => net.fetch(url, options) } : {},
 ));
 
 /** macOS menu bar, in the app's language: its commands open screens of the window. */
@@ -544,6 +557,8 @@ app.whenReady().then(async () => {
   if (!isFirstInstance) return;
   // macOS: run from Applications, not from the disk image (the app quits and starts again there).
   if (await offerMoveToApplications({ app, dialog, store, language: getSettings().language })) return;
+  // Before any window loads an image.
+  await proxies.add(session.defaultSession);
   refreshMacMenu();
   // Windows and Linux: the window has no menu bar of its own, and Electron's default one opens the
   // developer tools (Ctrl+Shift+I). Copy and paste in text fields work without it.

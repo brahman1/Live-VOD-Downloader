@@ -130,8 +130,11 @@ class SiteLogin {
    * @param {object} options
    * @param {object} [options.box] encrypts the cookies while no yt-dlp uses them (secret-box.js)
    * @param {() => boolean} [options.isBusy] true while a yt-dlp is running
+   * @param {(session: object) => Promise<void>} [options.prepareSession] awaited before a sign-in
+   *   window loads anything (the proxy of the settings)
    */
-  constructor({ userDataDir, getSession, createWindow, box = null, isBusy = () => false }) {
+  constructor({ userDataDir, getSession, createWindow, box = null, isBusy = () => false, prepareSession = null }) {
+    this.prepareSession = prepareSession;
     this.dir = path.join(userDataDir, 'accounts');
     this.vault = new CookieVault({
       dir: this.dir, box, isBusy, keeps: (site, text) => isSignedIn(site, parseNetscape(text)),
@@ -187,6 +190,7 @@ class SiteLogin {
     }
     const session = this.getSession(site);
     try { await session.clearStorageData(); } catch (_) { /* nothing stored */ }
+    if (this.prepareSession) await this.prepareSession(session);
     const win = this.createWindow(site, session);
     this.open.set(site, win);
 
