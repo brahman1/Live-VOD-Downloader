@@ -470,7 +470,7 @@ class YtDlpManager {
 
     const ytDlpPath = this.getYtDlpPath();
         
-    const proc = trackRun(spawn(ytDlpPath, ['-U']));
+    const proc = trackRun(spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, ['-U'])));
     
     proc.stdout.on('data', (data) => this.sendLog(null, data));
     proc.stderr.on('data', (data) => this.sendLog(null, `[UPDATE ERR] ${data}`));

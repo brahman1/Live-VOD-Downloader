@@ -12,9 +12,14 @@ const path = require('path');
 const isYtDlp = (bin) => path.basename(String(bin || '')).toLowerCase().startsWith('yt-dlp');
 
 function ytDlpProcess(bin, args, options = {}, execPath = process.execPath) {
-  if (!isYtDlp(bin) || !execPath) return [args, options];
+  if (!isYtDlp(bin)) return [args, options];
+  // yt-dlp otherwise reads a yt-dlp.conf from the download folder (the "home" path) or the
+  // current folder: a web page can drop one there with an ordinary download, and its
+  // --exec would run when Aval next downloads. Aval passes every option itself.
+  const safe = ['--ignore-config', ...args];
+  if (!execPath) return [safe, options];
   return [
-    [...args, '--js-runtimes', `node:${execPath}`],
+    [...safe, '--js-runtimes', `node:${execPath}`],
     { ...options, env: { ...(options.env || process.env), ELECTRON_RUN_AS_NODE: '1' } },
   ];
 }
