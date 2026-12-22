@@ -13,6 +13,7 @@ const { StringDecoder } = require('string_decoder');
 const rules = require('./twitch-ready');
 const { getPlatform } = require('./platform-adapters');
 const { networkArguments } = require('./settings');
+const { hideSecrets } = require('./private-config');
 
 // Messages ffmpeg can print without failing, although Twitch would receive a broken stream.
 const CHAIN_ERRORS = /missing PTS|Timestamps are unset|non monotonically|Invalid data found|Error (?:muxing|submitting|while)/i;
@@ -122,8 +123,12 @@ class TwitchTasks {
 
   _capture(bin, args, timeout) {
     return new Promise((resolve) => {
-      trackRun(execFile(bin, ...ytDlpProcess(bin, args, { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024 }),
-        (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout || ''), stderr: String(stderr || '') })));
+      const run = hideSecrets(args);
+      trackRun(execFile(bin, ...ytDlpProcess(bin, run.args, { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024 }),
+        (error, stdout, stderr) => {
+          run.dispose();
+          resolve({ ok: !error, stdout: String(stdout || ''), stderr: String(stderr || '') });
+        }));
     });
   }
 

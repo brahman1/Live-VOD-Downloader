@@ -79,7 +79,10 @@ function normalizeSettings(input, base = DEFAULT_SETTINGS) {
   return out;
 }
 
-/** yt-dlp arguments derived from the global network settings. */
+/**
+ * yt-dlp arguments derived from the global network settings. The proxy never goes on a command
+ * line as it is: every place that starts yt-dlp moves it to a private file (private-config.js).
+ */
 function networkArguments(settings) {
   const args = [];
   if (settings.speedLimitKBps > 0) args.push('--limit-rate', `${settings.speedLimitKBps}K`);

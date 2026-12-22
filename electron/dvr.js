@@ -2,6 +2,7 @@
 
 const { ytDlpProcess } = require('./js-runtime');
 const { trackRun } = require('./yt-dlp-runs');
+const { hideSecrets } = require('./private-config');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const { isDownloadLink } = require('./url-router');
@@ -47,12 +48,18 @@ function isLiveNow(ytDlpPath, url, extraArgs = [], spawnFn = spawn) {
       resolve(value);
     };
     let proc;
+    let run = { dispose: () => {} };
     try {
-      proc = trackRun(spawnFn(ytDlpPath, ...ytDlpProcess(ytDlpPath, [url, '--simulate', '--no-playlist', '--print', 'is_live', '--quiet', ...extraArgs], { windowsHide: true })));
+      // The proxy among the extra arguments may hold a password: not on the command line.
+      run = hideSecrets([url, '--simulate', '--no-playlist', '--print', 'is_live', '--quiet', ...extraArgs]);
+      proc = trackRun(spawnFn(ytDlpPath, ...ytDlpProcess(ytDlpPath, run.args, { windowsHide: true })));
     } catch (_) {
+      run.dispose();
       resolve(false);
       return;
     }
+    proc.on('error', run.dispose);
+    proc.on('close', run.dispose);
     let output = '';
     const timer = setTimeout(() => {
       try { proc.kill(); } catch (_) { /* gone */ }

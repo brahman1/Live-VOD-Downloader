@@ -3,6 +3,8 @@
 const { ytDlpProcess } = require('./js-runtime');
 const { trackRun } = require('./yt-dlp-runs');
 const { useCookieFile } = require('./cookie-vault');
+const { hideSecrets } = require('./private-config');
+const { networkArguments } = require('./settings');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -52,6 +54,11 @@ class TikTokPhotoTasks {
           thumbArgs.push(...ghostArgs);
       }
       
+      // The same proxy and speed limit as any other download.
+      const network = networkArguments(this.getSettings());
+      audioArgs.push(...network);
+      thumbArgs.push(...network);
+
       if (options.useCookies) {
           if (options.cookieBrowser === 'file' && options.cookieFilePath) {
              const cookieFile = useCookieFile(options.cookieFilePath);
@@ -111,7 +118,10 @@ class TikTokPhotoTasks {
 
   _runProcessAsync(id, bin, args, context) {
       return new Promise((resolve, reject) => {
-          const proc = trackRun(spawn(bin, ...ytDlpProcess(bin, args)));
+          const run = hideSecrets(args);
+          const proc = trackRun(spawn(bin, ...ytDlpProcess(bin, run.args)));
+          proc.on('close', run.dispose);
+          proc.on('error', run.dispose);
           this.processes.set(id, proc);
           
           proc.stdout.on('data', (data) => {

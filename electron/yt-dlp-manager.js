@@ -1,5 +1,5 @@
 const { ytDlpProcess } = require('./js-runtime');
-const { privateArgs } = require('./private-config');
+const { privateArgs, splitSecrets } = require('./private-config');
 const { markFromInternet } = require('./web-mark');
 const { trackRun, oldestRunStart } = require('./yt-dlp-runs');
 const ytDlpMac = require('./ytdlp-mac');
@@ -915,13 +915,16 @@ class YtDlpManager {
       try { fs.chmodSync(unpackedFfmpeg, '755'); } catch(e) {}
     }
 
-    this.sendLog(id, `Process: ${ytDlpPath} ${this._redactArgs(args).join(' ')}${hiddenArgs.length ? ' [+ cookies]' : ''}`);
+    // The proxy (it may hold a password) joins the cookies in the private file: neither shows
+    // in the list of processes nor in the log.
+    const { open, secret } = splitSecrets(args);
+    this.sendLog(id, `Process: ${ytDlpPath} ${this._redactArgs(open).join(' ')}${hiddenArgs.length ? ' [+ cookies]' : ''}${secret.length ? ' [+ proxy]' : ''}`);
 
     let hidden = { args: [], dispose: () => {} };
     try {
-      hidden = privateArgs(hiddenArgs);
+      hidden = privateArgs([...hiddenArgs, ...secret]);
       // Its own process group on macOS/Linux: stopping it also stops the ffmpeg it runs.
-      const proc = trackRun(spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, [...hidden.args, ...args], ownGroup())));
+      const proc = trackRun(spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, [...hidden.args, ...open], ownGroup())));
       proc.on('close', hidden.dispose);
       proc.on('error', hidden.dispose);
       this.processes.set(id, proc);

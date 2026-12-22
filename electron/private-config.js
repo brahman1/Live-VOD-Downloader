@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 
 /**
- * Options that must not show on a command line (cookies): on Mac and Linux any account on
+ * Options that must not show on a command line (cookies, a proxy's password): on Mac and Linux any account on
  * the computer can read another process's arguments. They go in a yt-dlp config file in a
  * new folder only this user can open, given with --config-locations (still read under
  * --ignore-config), and the folder is removed when the run ends.
@@ -53,4 +53,32 @@ function privateArgs(args, baseDir = os.tmpdir()) {
   return { args: ['--config-locations', file], dispose };
 }
 
-module.exports = { privateArgs, configText, quote };
+/** Options whose value is a secret wherever it appears: a proxy address may hold a password. */
+const SECRET_OPTIONS = ['--proxy'];
+
+/** A command line in two parts: what may show in the list of processes, and what must not. */
+function splitSecrets(args) {
+  const open = [];
+  const secret = [];
+  for (let i = 0; i < args.length; i++) {
+    if (SECRET_OPTIONS.includes(args[i]) && i + 1 < args.length) {
+      secret.push(args[i], args[i + 1]);
+      i += 1;
+    } else {
+      open.push(args[i]);
+    }
+  }
+  return { open, secret };
+}
+
+/**
+ * The same command line with its secrets in a private file. Returns the arguments to run with,
+ * and `dispose` to call when the process has ended.
+ */
+function hideSecrets(args, baseDir) {
+  const { open, secret } = splitSecrets(args);
+  const hidden = privateArgs(secret, baseDir);
+  return { args: [...hidden.args, ...open], dispose: hidden.dispose };
+}
+
+module.exports = { privateArgs, configText, quote, splitSecrets, hideSecrets };
