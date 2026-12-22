@@ -40,7 +40,9 @@ const TASK_ID = /^[\w-]{1,64}$/;
 const COOKIE_BROWSERS = ['none', 'file', 'brave', 'chrome', 'chromium', 'edge', 'firefox', 'opera', 'safari', 'vivaldi', 'whale'];
 
 class YtDlpManager {
-  constructor({ getWindow = () => null, getLicenseStatus = () => 'FREE', taskStore = null, getSettings = () => DEFAULT_SETTINGS, aria2 = null, paths = null } = {}) {
+  constructor({ getWindow = () => null, getLicenseStatus = () => 'FREE', taskStore = null, getSettings = () => DEFAULT_SETTINGS, aria2 = null, paths = null, fetchFn = undefined } = {}) {
+    // How yt-dlp's own update is fetched (through the proxy when one is set, see main.js).
+    this.fetchFn = fetchFn;
     // The folders and files the user chose (approved-paths.js). Without it (tests) nothing is refused.
     this.paths = paths;
     // A getter, so a window re-created later (macOS "activate") still receives events.
@@ -524,6 +526,7 @@ class YtDlpManager {
     ytDlpUpdate.update({
       file,
       name: binaries.ytDlpBinName(),
+      fetchFn: this.fetchFn,
       isIdle: () => oldestRunStart() === null,
       log: (line) => this.sendLog(null, line),
     }).then((result) => {

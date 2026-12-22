@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { chromiumProxy, ProxySessions } = require('../electron/proxy-session');
+const { chromiumProxy, ProxySessions, carriedByChromium, chromiumFetch } = require('../electron/proxy-session');
+const { EventEmitter } = require('events');
 
 test('the proxy of the settings becomes Chromium\'s, and never a direct connection by accident', () => {
   assert.deepEqual(chromiumProxy(''), { config: { mode: 'direct' }, credentials: null });
@@ -90,4 +91,39 @@ test('a proxy with a password: the session is given it by a request of the app\'
   proxy = '';
   await proxies.refresh();
   assert.deepEqual(signedIn, ['forgotten', 'user', 'forgotten']);
+});
+
+test('the update lookups go through Chromium when it can carry the proxy, redirects included', async () => {
+  assert.equal(carriedByChromium(''), false);
+  assert.equal(carriedByChromium('http://proxy.example:8080'), true);
+  assert.equal(carriedByChromium('http://alice:pw@proxy.example:8080'), true);
+  assert.equal(carriedByChromium('socks5://proxy.example'), true);
+  assert.equal(carriedByChromium('socks5://alice:pw@proxy.example'), false, 'Chromium cannot sign in to a SOCKS proxy');
+  assert.equal(carriedByChromium('not a proxy'), false);
+
+  const requests = [];
+  const net = {
+    fetch: async (url, init) => ({ via: 'fetch', url, init }),
+    request: (options) => {
+      const request = new EventEmitter();
+      Object.assign(request, { options, headers: {}, aborted: false, setHeader(name, value) { this.headers[name] = value; }, abort() { this.aborted = true; },
+        end() { setImmediate(() => (options.url.includes('/latest') ? this.emit('redirect', 302, 'GET', 'https://github.com/o/r/releases/tag/1.2.3') : this.emit('response', Object.assign(new EventEmitter(), { statusCode: 200 })))); } });
+      requests.push(request);
+      return request;
+    },
+  };
+  const fetchFn = chromiumFetch(net);
+  assert.equal((await fetchFn('https://api.example/x', { headers: { a: '1' } })).via, 'fetch', 'an ordinary request is Chromium\'s fetch');
+
+  const stopped = await fetchFn('https://github.com/o/r/releases/latest', { method: 'HEAD', redirect: 'manual', headers: { 'User-Agent': 'Aval-App' } });
+  assert.equal(stopped.status, 302);
+  assert.equal(stopped.headers.get('location'), 'https://github.com/o/r/releases/tag/1.2.3');
+  assert.equal(requests[0].options.method, 'HEAD');
+  assert.equal(requests[0].options.redirect, 'manual');
+  assert.equal(requests[0].headers['User-Agent'], 'Aval-App');
+  assert.equal(requests[0].aborted, true, 'the redirect is read, not followed');
+
+  const direct = await fetchFn('https://github.com/o/r/page', { redirect: 'manual' });
+  assert.equal(direct.status, 200);
+  assert.equal(direct.ok, true);
 });

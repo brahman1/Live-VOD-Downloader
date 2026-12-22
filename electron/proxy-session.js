@@ -29,6 +29,39 @@ function chromiumProxy(proxy) {
   return { config: { mode: 'fixed_servers', proxyRules: `${scheme}://${url.hostname}:${port}` }, credentials };
 }
 
+/** Whether Chromium can send requests through this proxy setting (not a SOCKS proxy with a password). */
+function carriedByChromium(proxy) {
+  const { config } = chromiumProxy(proxy);
+  return Boolean(proxy) && config.mode === 'fixed_servers' && config !== NOWHERE;
+}
+
+/**
+ * fetch for the app's own lookups (is there an update?) through Chromium's network, which
+ * follows the proxy. net.fetch cannot stop at a redirect, which the "latest release" lookups
+ * read: that one case is done with net.request.
+ * @param {Electron.Net} net Electron's net module
+ */
+function chromiumFetch(net) {
+  return (url, init = {}) => {
+    if (init.redirect !== 'manual') return net.fetch(url, init);
+    return new Promise((resolve, reject) => {
+      const request = net.request({ url, method: init.method || 'GET', redirect: 'manual' });
+      for (const [name, value] of Object.entries(init.headers || {})) request.setHeader(name, value);
+      const answer = (status, headers) => resolve({ status, ok: status >= 200 && status < 300, headers: new Headers(headers) });
+      request.on('redirect', (status, _method, location) => {
+        answer(status, { location });
+        request.abort();
+      });
+      request.on('response', (response) => {
+        response.on('data', () => {});
+        answer(response.statusCode, {});
+      });
+      request.on('error', reject);
+      request.end();
+    });
+  };
+}
+
 /**
  * Chromium asks for a proxy's password when a page is opened through it, not for an image in a
  * page: the app's window is a local page, so its images would all be refused by a proxy that
@@ -119,4 +152,4 @@ class ProxySessions {
   }
 }
 
-module.exports = { chromiumProxy, ProxySessions, signInToProxy };
+module.exports = { chromiumProxy, ProxySessions, signInToProxy, carriedByChromium, chromiumFetch };

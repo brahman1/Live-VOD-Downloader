@@ -7,7 +7,7 @@ const YtDlpManager = require('./yt-dlp-manager');
 const { TaskStore } = require('./task-store');
 const { SimpleStore } = require('./simple-store');
 const { secretBox } = require('./secret-box');
-const { ProxySessions, signInToProxy } = require('./proxy-session');
+const { ProxySessions, signInToProxy, carriedByChromium, chromiumFetch } = require('./proxy-session');
 const { setCookieVault, useCookieFile } = require('./cookie-vault');
 const { normalizeSettings, networkArguments } = require('./settings');
 const { Aria2Engine } = require('./aria2-engine');
@@ -105,8 +105,24 @@ const license = new License({
   userDataDir: appDataPath,
   masterKeys: app.isPackaged ? [] : (process.env.LIVEVOD_MASTER_KEYS || '').split(',').map(key => key.trim()).filter(Boolean),
 });
+// The app's own lookups (is there an update, of Aval or of yt-dlp?) follow the proxy setting
+// too, through Chromium's network. Two cases stay direct: a SOCKS proxy with a password, which
+// Chromium cannot use (an app that can no longer update itself would be worse), and the licence
+// check, which names its buyer to the shop whatever the route.
+const viaProxy = () => carriedByChromium(getSettings().proxy);
+const throughChromium = chromiumFetch(net);
+const appFetch = (url, init) => (viaProxy() ? app.whenReady().then(() => throughChromium(url, init)) : fetch(url, init));
+
 const updater = new AppUpdater({
   getWindow: () => mainWindow,
+  fetchFn: appFetch,
+  request: (url, onResponse) => {
+    if (!viaProxy()) return require('https').get(url, onResponse);
+    const request = net.request(url);
+    request.on('response', onResponse);
+    request.end();
+    return request;
+  },
   // The banner shows in the window; a notification tells it when the app sits in the tray.
   onNewVersion: (version) => {
     if (!getSettings().notifications || !Notification.isSupported()) return;
@@ -814,7 +830,7 @@ app.whenReady().then(async () => {
     });
 
   const aria2 = new Aria2Engine({ binPath: binaries.aria2Path(), dataDir: appDataPath, log: (message) => console.log(message) });
-  dlManager = new YtDlpManager({ getWindow: () => mainWindow, getLicenseStatus: () => license.status, taskStore, getSettings, aria2, paths: approvedPaths });
+  dlManager = new YtDlpManager({ fetchFn: appFetch, getWindow: () => mainWindow, getLicenseStatus: () => license.status, taskStore, getSettings, aria2, paths: approvedPaths });
   dlManager.restore();
   desktop = setupDesktopIntegration({ manager: dlManager, getSettings, getWindow: () => mainWindow, taskStore });
   dlManager.checkForUpdates();

@@ -91,7 +91,7 @@ async function releaseFromPage(fetchFn, platform = os.platform(), arch = os.arch
 }
 
 class AppUpdater {
-  constructor({ getWindow, fetchFn = globalThis.fetch, launch, onNewVersion = () => {}, getVersion = () => app.getVersion(), macInstaller, verifySignature = verifyRelease }) {
+  constructor({ getWindow, fetchFn = globalThis.fetch, request = (url, onResponse) => https.get(url, onResponse), launch, onNewVersion = () => {}, getVersion = () => app.getVersion(), macInstaller, verifySignature = verifyRelease }) {
     this.verifySignature = verifySignature;
     this.getWindow = getWindow;
     this.getVersion = getVersion;
@@ -104,6 +104,8 @@ class AppUpdater {
     // macOS: checks the new app and swaps it in once this one has quit (see mac-update.js).
     this.macInstaller = macInstaller || require('./mac-update');
     this.fetchFn = fetchFn;
+    // Asks for the installer's file; replaced when the request must go through a proxy.
+    this.request = request;
     this.latest = null;
     this.lastCheckTime = 0;
     this.updateFilePath = null;
@@ -229,7 +231,7 @@ class AppUpdater {
       this._send('app-update-error', message);
     };
     const get = (url, redirects = 0) => {
-      https.get(url, (response) => {
+      this.request(url, (response) => {
         if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location && redirects < 5) {
           response.resume();
           get(new URL(response.headers.location, url).toString(), redirects + 1);
