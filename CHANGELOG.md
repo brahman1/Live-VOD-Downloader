@@ -26,6 +26,10 @@
 - The pairing key, your licence key and the cookies of the accounts you signed in to from Aval are now encrypted on your disk, with a key your system keeps for your account. A copy of these files (a backup, a synchronised folder) cannot be read elsewhere.
 - Windows and Linux: Aval now updates yt-dlp itself and only installs a version that carries yt-dlp's own signature. At each start, the download engines are checked before they are used.
 - With a proxy set, thumbnails, avatars, the sign-in windows and the list of followed Twitch channels now go through it too.
+- Mac: an update is installed only if it is signed by Aval's developer and is the version that was announced. Anything else is deleted instead of being opened.
+- Mac: other programs can no longer load their own code into Aval.
+- Mac: when Aval updates yt-dlp, its download engine, it now checks the publisher's signature, and checks before each use that the engine is still the one it installed.
+- Mac: Aval no longer declares access to the camera, the microphone and Bluetooth, which it never used.
 
 ### Changed
 - A video or a live sent from the browser extension now opens in the add bar with the same choices as a pasted link: format, quality, video or live, destination folder. It used to start at once in the best quality.
@@ -65,6 +69,10 @@ Extension 3.5.0: it comes with the app. Restart your browser (or reload the exte
 - La clé d'appairage, votre clé de licence et les cookies des comptes connectés depuis Aval sont maintenant chiffrés sur votre disque, avec une clé que votre système garde pour votre compte. Une copie de ces fichiers (sauvegarde, dossier synchronisé) est illisible ailleurs.
 - Windows et Linux : Aval met maintenant yt-dlp à jour lui-même et n'installe qu'une version qui porte la signature de yt-dlp. À chaque démarrage, les moteurs de téléchargement sont vérifiés avant d'être utilisés.
 - Avec un proxy, les miniatures, les avatars, les fenêtres de connexion et la liste des chaînes Twitch suivies passent maintenant par lui aussi.
+- Mac : une mise à jour n'est installée que si elle est signée par le développeur d'Aval et si c'est bien la version annoncée. Sinon elle est supprimée au lieu d'être ouverte.
+- Mac : un autre programme ne peut plus charger son propre code dans Aval.
+- Mac : quand Aval met à jour yt-dlp, son moteur de téléchargement, il vérifie maintenant la signature de l'éditeur, et contrôle avant chaque utilisation que le moteur est bien celui qu'il a installé.
+- Mac : Aval ne déclare plus d'accès à la caméra, au micro et au Bluetooth, qu'il n'a jamais utilisés.
 
 ### Modifié
 - Une vidéo ou un live envoyé depuis l'extension du navigateur s'ouvre maintenant dans la barre d'ajout, avec les mêmes choix qu'un lien collé : format, qualité, vidéo ou live, dossier de destination. Avant, le téléchargement partait tout de suite en meilleure qualité.
