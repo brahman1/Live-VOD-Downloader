@@ -13,11 +13,11 @@ Chrome Web Store id: `kkkdbigafnabpocggnodbleaomhhejli` (in the app since 1.7.0)
 - **Category**: Workflow & Planning (Productivity)
 - **Language**: English (default); name and short description are localized in the package (en, fr, de, es, pt_BR).
 - **Homepage**: https://avaldownloader.com/
-- **Support**: https://github.com/brahman1/DownloaderWebSite/issues
+- **Support**: https://x.com/avaldownloader (direct messages)
 
 ### Detailed description (English)
 
-Aval is a free download manager for Windows. This extension is its link with your browser: it sends what you want to download to the Aval app, which does the downloading.
+Aval is a free download manager for Windows, Mac and Linux. This extension is its link with your browser: it sends what you want to download to the Aval app, which does the downloading.
 
 The extension needs the Aval desktop app, installed and running on the same computer. Without the app it does nothing.
 
@@ -40,7 +40,7 @@ Only download content you have the right to download.
 
 ### Description détaillée (français)
 
-Aval est un gestionnaire de téléchargement gratuit pour Windows. Cette extension fait le lien avec votre navigateur : elle envoie ce que vous voulez télécharger à l'app Aval, qui s'occupe du téléchargement.
+Aval est un gestionnaire de téléchargement gratuit pour Windows, Mac et Linux. Cette extension fait le lien avec votre navigateur : elle envoie ce que vous voulez télécharger à l'app Aval, qui s'occupe du téléchargement.
 
 L'extension a besoin de l'app Aval, installée et lancée sur le même ordinateur. Sans l'app, elle ne fait rien.
 
