@@ -8,6 +8,9 @@ const { ownGroup, signalTree } = require('./process-tree');
 
 /** Printed by yt-dlp just before it downloads, on the free plan: tells a live from a video. */
 const LIVE_MARK = 'AVAL_LIVE=';
+// Before a live's download starts, yt-dlp prints the name of the file it will write: the
+// recording follows that file and no other of the folder (see live-part.js).
+const FILE_MARK = 'AVAL_FILE=';
 const { app } = require('electron');
 const { spawn, execFile, spawnSync } = require('child_process');
 const { winTool } = require('./system-tools');
@@ -16,6 +19,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { liveArguments, streamPreference } = require('./platform-adapters');
+const { ownLivePart } = require('./live-part');
 const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
 const { globalOptionsFromSettings } = require('./aria2-engine');
@@ -223,17 +227,8 @@ class YtDlpManager {
     const sample = () => {
       const currentTask = this.tasks.get(id);
       if (!currentTask || currentTask.finished || currentTask.isCancelled) return;
-      let file;
-      try {
-        file = fs.readdirSync(workDir, { withFileTypes: true })
-          .filter((entry) => entry.isFile() && /\.(part|ytdl)$/i.test(entry.name))
-          .map((entry) => {
-            const fullPath = path.join(workDir, entry.name);
-            return { fullPath, stat: fs.statSync(fullPath) };
-          })
-          .filter((candidate) => candidate.stat.mtimeMs >= currentTask.liveStartedAt)
-          .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs || b.stat.size - a.stat.size)[0];
-      } catch (_) { return; }
+      // This recording's own file, never the newest of the folder: other downloads write there too.
+      const file = ownLivePart(workDir, currentTask.announced, currentTask.liveStartedAt);
       if (!file || file.stat.size <= currentTask.liveLastSize) return;
 
       const now = Date.now();
@@ -566,6 +561,20 @@ class YtDlpManager {
     return text.split(/\r?\n/).filter(line => !line.startsWith(LIVE_MARK)).join('\n');
   }
 
+  /** Reads (and removes) the file name yt-dlp announces for a live (FILE_MARK). */
+  _readFileMark(id, text) {
+    if (!text.includes(FILE_MARK)) return text;
+    const task = this.tasks.get(id);
+    const lines = text.split(/\r?\n/);
+    for (const line of lines) {
+      if (!line.startsWith(FILE_MARK) || !task) continue;
+      // The name alone: it is looked for in the download's own folder, whatever the line says.
+      const name = path.win32.basename(line.slice(FILE_MARK.length).trim());
+      if (name) task.announced = [...new Set([...(task.announced || []), name])];
+    }
+    return lines.filter(line => !line.startsWith(FILE_MARK)).join('\n');
+  }
+
   _processQueue() {
     let id;
     while (!this.held && (id = this.queue.startNext()) !== null) {
@@ -878,6 +887,7 @@ class YtDlpManager {
     // The free plan records one live at a time. A live sent as a video (Type set to "Video", a
     // stream link from the extension) is told apart by yt-dlp just before it downloads.
     if (this.planLimits().maxLives && !options.isLive) args.push('--print', `before_dl:${LIVE_MARK}%(is_live)s`);
+    if (options.isLive) args.push('--print', `before_dl:${FILE_MARK}%(filename)s`);
 
     if (twitchMode) {
       // A missing fragment must stop the download, not leave a hole in the video.
@@ -944,7 +954,7 @@ class YtDlpManager {
       });
 
       proc.stdout.on('data', (data) => {
-        const text = this._readLiveMark(id, data.toString());
+        const text = this._readFileMark(id, this._readLiveMark(id, data.toString()));
         const output = twitchMode ? this._readTwitchInfo(id, text, workDir) : text;
         if (!output.trim()) return;
 
