@@ -7,6 +7,25 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const mac = require('../electron/ytdlp-mac');
+const { verifyDetached } = require('../electron/openpgp-verify');
+
+// A signing key of our own, standing in for yt-dlp's.
+const TEST_KEYS = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const TEST_KEY = (({ n, e }) => ({ n, e }))(TEST_KEYS.publicKey.export({ format: 'jwk' }));
+
+/** A detached OpenPGP signature of `data`, as `gpg --detach-sign` writes it (version 4, RSA, SHA-256). */
+function sign(data, privateKey = TEST_KEYS.privateKey) {
+  const hashed = Buffer.from([4, 0, 1, 8, 0, 0]);
+  const trailer = Buffer.from([4, 0xff, 0, 0, 0, hashed.length]);
+  let value = crypto.createSign('sha256').update(data).update(hashed).update(trailer).sign(privateKey);
+  while (value[0] === 0) value = value.subarray(1);
+  const bits = Buffer.alloc(2);
+  bits.writeUInt16BE(value.length * 8 - Math.clz32(value[0]) + 24);
+  const body = Buffer.concat([hashed, Buffer.from([0, 0, 0xab, 0xcd]), bits, value]);
+  return Buffer.concat([Buffer.from([0xc2, ((body.length - 192) >> 8) + 192, (body.length - 192) & 0xff]), body]);
+}
+
+const bytesOf = (buffer) => buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.length);
 
 function tmp() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ytdlp-mac-'));
@@ -24,11 +43,21 @@ function folder(dir, version) {
   return dir;
 }
 
+/** A folder as Aval leaves it after an update: named after its version, and remembered. */
+function installed(user, version) {
+  const dir = folder(path.join(user, `${mac.UPDATE_PREFIX}${version}`), version);
+  fs.mkdirSync(path.join(dir, '_internal'));
+  fs.writeFileSync(path.join(dir, '_internal', 'lib.so'), 'library');
+  mac.remember(user, dir);
+  return dir;
+}
+
 const ZIP_BYTES = Buffer.from('a yt-dlp zip');
 const ZIP_HASH = crypto.createHash('sha256').update(ZIP_BYTES).digest('hex');
 
 /** A fetch that answers like GitHub for release `latest`. */
-function fakeGitHub(latest, { hash = ZIP_HASH } = {}) {
+function fakeGitHub(latest, { hash = ZIP_HASH, signed = true } = {}) {
+  const sums = Buffer.from(`${'1'.repeat(64)}  yt-dlp_macos\n${hash}  yt-dlp_macos.zip\n${'2'.repeat(64)}  yt-dlp.exe\n`);
   const calls = [];
   const fetchFn = async (url, options = {}) => {
     calls.push(url);
@@ -36,8 +65,10 @@ function fakeGitHub(latest, { hash = ZIP_HASH } = {}) {
       assert.equal(options.redirect, 'manual');
       return { ok: false, status: 302, headers: { get: (h) => (h === 'location' ? `https://github.com/yt-dlp/yt-dlp/releases/tag/${latest}` : null) } };
     }
-    if (url.endsWith('/SHA2-256SUMS')) {
-      return { ok: true, status: 200, text: async () => `${'1'.repeat(64)}  yt-dlp_macos\n${hash}  yt-dlp_macos.zip\n${'2'.repeat(64)}  yt-dlp.exe\n` };
+    if (url.endsWith('/SHA2-256SUMS')) return { ok: true, status: 200, arrayBuffer: async () => bytesOf(sums) };
+    if (url.endsWith('/SHA2-256SUMS.sig')) {
+      // Unsigned: a signature of something else, as someone without the key could give.
+      return { ok: true, status: 200, arrayBuffer: async () => bytesOf(sign(signed ? sums : Buffer.from('other'))) };
     }
     if (url.endsWith('/yt-dlp_macos.zip')) {
       return { ok: true, status: 200, body: new Blob([ZIP_BYTES]).stream() };
@@ -60,10 +91,10 @@ test('macOS runs the newest yt-dlp folder, the bundled one on a tie', () => {
     assert.equal(mac.current(t.bundled, t.user), null);
     folder(path.join(t.bundled, mac.DIR_NAME), '2026.12.12');
     assert.equal(mac.current(t.bundled, t.user).bundled, true);
-    folder(path.join(t.user, `${mac.UPDATE_PREFIX}2026.12.06`), '2026.12.06');
-    folder(path.join(t.user, `${mac.UPDATE_PREFIX}2026.12.12`), '2026.12.12');
+    installed(t.user, '2026.12.06');
+    installed(t.user, '2026.12.12');
     assert.equal(mac.current(t.bundled, t.user).bundled, true);
-    folder(path.join(t.user, `${mac.UPDATE_PREFIX}2026.12.20`), '2026.12.20');
+    installed(t.user, '2026.12.20');
     const newest = mac.current(t.bundled, t.user);
     assert.equal(newest.version, '2026.12.20');
     assert.equal(newest.exe, path.join(t.user, `${mac.UPDATE_PREFIX}2026.12.20`, mac.EXE));
@@ -81,8 +112,8 @@ test('only downloaded yt-dlp folders other than the one in use are removed', () 
   const t = tmp();
   try {
     folder(path.join(t.bundled, mac.DIR_NAME), '2026.12.12');
-    const old = folder(path.join(t.user, `${mac.UPDATE_PREFIX}2026.12.06`), '2026.12.06');
-    const used = folder(path.join(t.user, `${mac.UPDATE_PREFIX}2026.12.20`), '2026.12.20');
+    const old = installed(t.user, '2026.12.06');
+    const used = installed(t.user, '2026.12.20');
     const leftover = fs.mkdtempSync(path.join(t.user, '.yt-dlp-update-'));
     fs.writeFileSync(path.join(t.user, 'ffmpeg'), 'x');
     assert.equal(mac.pruneOld(t.bundled, t.user), 2);
@@ -119,6 +150,7 @@ test('a newer yt-dlp is checked, unpacked into its own folder, then used', async
       bundledBinDir: t.bundled,
       userBinDir: t.user,
       fetchFn: gh.fetchFn,
+      signingKey: TEST_KEY,
       unzip: async (zip, dir) => {
         assert.deepEqual(fs.readFileSync(zip), ZIP_BYTES);
         folder(dir);
@@ -131,7 +163,9 @@ test('a newer yt-dlp is checked, unpacked into its own folder, then used', async
     assert.deepEqual(result, { updated: true, version: '2026.12.20' });
     assert.deepEqual(ran, [[mac.EXE, ['--ignore-config', '--version']]]);
     assert.equal(mac.current(t.bundled, t.user).version, '2026.12.20');
-    assert.deepEqual(fs.readdirSync(t.user), [`${mac.UPDATE_PREFIX}2026.12.20`]);
+    assert.deepEqual(fs.readdirSync(t.user).sort(), [mac.INSTALLED_FILE, `${mac.UPDATE_PREFIX}2026.12.20`]);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(t.user, mac.INSTALLED_FILE)).mode & 0o777, 0o600);
+    assert.ok(gh.calls.some(url => url.endsWith('/SHA2-256SUMS.sig')), 'the signature of the checksums is asked for');
   } finally {
     t.done();
   }
@@ -147,6 +181,7 @@ test('a yt-dlp zip with another SHA-256 is rejected and nothing changes', async 
       bundledBinDir: t.bundled,
       userBinDir: t.user,
       fetchFn: gh.fetchFn,
+      signingKey: TEST_KEY,
       unzip: async () => { unpacked = true; },
       runExe: async () => '2026.12.20',
     });
@@ -169,6 +204,7 @@ test('a new yt-dlp that does not start as the expected version is not used', asy
       bundledBinDir: t.bundled,
       userBinDir: t.user,
       fetchFn: fakeGitHub('2026.12.20').fetchFn,
+      signingKey: TEST_KEY,
       unzip: async (zip, dir) => folder(dir),
       runExe: async () => { throw new Error('killed'); },
     });
@@ -189,6 +225,92 @@ test('two update requests at once share one download', async () => {
     const [a, b] = await Promise.all([mac.update(options), mac.update(options)]);
     assert.deepEqual(a, b);
     assert.equal(gh.calls.length, 1);
+  } finally {
+    t.done();
+  }
+});
+
+test('checksums that yt-dlp did not sign are refused before anything is downloaded', async () => {
+  const t = tmp();
+  try {
+    folder(path.join(t.bundled, mac.DIR_NAME), '2026.12.12');
+    for (const options of [{ gh: fakeGitHub('2026.12.20', { signed: false }), signingKey: TEST_KEY }, { gh: fakeGitHub('2026.12.20') /* yt-dlp's real key */ }]) {
+      const result = await mac.update({ bundledBinDir: t.bundled, userBinDir: t.user, fetchFn: options.gh.fetchFn, signingKey: options.signingKey,
+        unzip: async () => assert.fail('nothing to unpack'), runExe: async () => assert.fail('nothing to run') });
+      assert.equal(result.updated, false);
+      assert.match(result.error, /not signed by yt-dlp/);
+      assert.equal(options.gh.calls.some(url => url.endsWith('.zip')), false);
+      assert.deepEqual(fs.readdirSync(t.user), []);
+    }
+  } finally {
+    t.done();
+  }
+});
+
+test('the embedded key is yt-dlp\'s, and checks a real release of theirs', () => {
+  const key = mac.YTDLP_SIGNING_KEY;
+  // The key's fingerprint, as OpenPGP computes it (version 4, RSA).
+  const mpi = (text) => {
+    const value = Buffer.from(text, 'base64url');
+    const bits = Buffer.alloc(2);
+    bits.writeUInt16BE(value.length * 8 - Math.clz32(value[0]) + 24);
+    return Buffer.concat([bits, value]);
+  };
+  const created = Buffer.alloc(4);
+  created.writeUInt32BE(key.created);
+  const body = Buffer.concat([Buffer.from([4]), created, Buffer.from([1]), mpi(key.n), mpi(key.e)]);
+  const head = Buffer.from([0x99, body.length >> 8, body.length & 0xff]);
+  assert.equal(crypto.createHash('sha1').update(head).update(body).digest('hex').toUpperCase(), 'AC0CBBE6848D6A873464AF4E57CF65933B5A7581');
+
+  const fixture = (name) => fs.readFileSync(path.join(__dirname, 'fixtures', name));
+  const sums = fixture('yt-dlp-2026.12.12-SHA2-256SUMS');
+  const signature = fixture('yt-dlp-2026.12.12-SHA2-256SUMS.sig');
+  assert.equal(verifyDetached(sums, signature, key), true);
+  const changed = Buffer.from(sums);
+  changed[0] ^= 1;
+  assert.equal(verifyDetached(changed, signature, key), false, 'one changed byte');
+  assert.equal(verifyDetached(sums, signature, TEST_KEY), false, 'another key');
+  assert.equal(verifyDetached(sums, signature.subarray(0, 200), key), false, 'a signature cut short');
+  assert.equal(verifyDetached(sums, Buffer.alloc(0), key), false);
+  assert.equal(verifyDetached(sums, sign(sums), TEST_KEY), true, 'our own test signature is well formed');
+});
+
+test('a downloaded yt-dlp runs only while it is what Aval installed', () => {
+  const t = tmp();
+  try {
+    folder(path.join(t.bundled, mac.DIR_NAME), '2026.12.12');
+    // Dropped there by something else: never remembered, never run.
+    folder(path.join(t.user, `${mac.UPDATE_PREFIX}2027.03.03`), '2027.03.03');
+    assert.equal(mac.current(t.bundled, t.user).bundled, true);
+    // Installed by Aval, but under a name that is not its version.
+    const misnamed = folder(path.join(t.user, `${mac.UPDATE_PREFIX}2027.09.09`), '2027.02.02');
+    fs.writeFileSync(path.join(t.user, mac.INSTALLED_FILE), JSON.stringify({ '2027.02.02': mac.folderDigest(misnamed) }));
+    assert.equal(mac.current(t.bundled, t.user).bundled, true);
+
+    const dir = installed(t.user, '2027.01.01');
+    assert.equal(mac.current(t.bundled, t.user).dir, dir);
+    // Its program replaced: seen at the next start.
+    fs.writeFileSync(path.join(dir, mac.EXE), '#!/bin/sh\necho changed\n');
+    assert.equal(mac.current(t.bundled, t.user).bundled, true);
+    // A library changed, a file added or a link set in place of a file: a different digest.
+    const other = installed(t.user, '2027.01.02');
+    const before = mac.folderDigest(other);
+    fs.writeFileSync(path.join(other, '_internal', 'lib.so'), 'LIBRARY');
+    assert.notEqual(mac.folderDigest(other), before);
+    fs.writeFileSync(path.join(other, '_internal', 'lib.so'), 'library');
+    assert.equal(mac.folderDigest(other), before);
+    fs.writeFileSync(path.join(other, '_internal', 'extra.py'), '');
+    assert.notEqual(mac.folderDigest(other), before);
+    fs.rmSync(path.join(other, '_internal', 'extra.py'));
+    if (process.platform !== 'win32') {
+      fs.rmSync(path.join(other, '_internal', 'lib.so'));
+      fs.symlinkSync(path.join(t.root, 'elsewhere'), path.join(other, '_internal', 'lib.so'));
+      assert.notEqual(mac.folderDigest(other), before);
+      // The folder itself replaced by a link.
+      const linked = path.join(t.user, `${mac.UPDATE_PREFIX}2027.05.05`);
+      fs.symlinkSync(dir, linked);
+      assert.equal(mac.isInstalled(t.user, linked), false);
+    }
   } finally {
     t.done();
   }
