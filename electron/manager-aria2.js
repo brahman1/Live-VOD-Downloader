@@ -14,6 +14,35 @@ const { cookieSafeTarget } = require('./cookie-redirects');
 const { isPageInsteadOfFile } = require('./page-instead');
 
 /**
+ * A server that refuses a file asked over many connections ("too many requests", HTTP 429, or
+ * 503), or that cuts the connection: the file is asked again, later and over fewer connections,
+ * and what was received is kept. aria2 itself gives up when every connection is refused.
+ *
+ * A cut connection is often a server that drops what calls itself a browser without being one:
+ * the tries then alternate between aria2's own name and the browser's (`ownAgent`).
+ */
+const GENTLE_STEPS = [
+  { connections: 4, waitMs: 5000, ownAgent: true },
+  { connections: 1, waitMs: 15000, ownAgent: false },
+  { connections: 1, waitMs: 30000, ownAgent: true },
+];
+/** Refused for asking too much, which the name given has nothing to do with. */
+const tooManyRequests = (status) => String(status.errorCode) === '22';
+function refusedOrCut(status) {
+  const code = String(status.errorCode);
+  const message = status.errorMessage || '';
+  if (code === '22') return /status=(429|503)\b/.test(message);
+  // 2: timeout, 6: network problem, 1: "unknown", told apart by its message.
+  return code === '2' || code === '6' || (code === '1' && /\bEOF\b|network problem/i.test(message));
+}
+
+/** The next, gentler try after `tries` of them, never over more connections than before. */
+function gentlerTry(tries, connections) {
+  const step = GENTLE_STEPS[tries];
+  return step ? { ...step, connections: Math.max(1, Math.min(step.connections, connections)) } : null;
+}
+
+/**
  * YtDlpManager methods for the aria2 engine: plain files over HTTP(S)/FTP with
  * many connections per file, torrents and metalinks. Mixed into the manager.
  */
@@ -78,7 +107,7 @@ class Aria2Tasks {
         else this.sendLog(id, 'aria2 : le lien mène à un autre site, les cookies ne sont pas envoyés.');
       }
 
-      const connections = Number(options.connections) > 0 ? Number(options.connections) : CONNECTIONS_PER_DOWNLOAD;
+      const connections = task.gentleConnections || (Number(options.connections) > 0 ? Number(options.connections) : CONNECTIONS_PER_DOWNLOAD);
       const checksum = options.checksum ? aria2Checksum(options.checksum) : null;
       // A local .torrent is added paused, so the user can pick its files first.
       const addedPaused = Boolean(options.torrentFile && /\.torrent$/i.test(options.torrentFile));
@@ -183,8 +212,35 @@ class Aria2Tasks {
     } else if (status.status === 'error') {
       this.gidToTask.delete(status.gid);
       task.gid = null;
+      if (this._retryGently(id, task, status)) return;
       this._finishTask(id, 'failed', `ARIA2|${status.errorCode || ''}|${status.errorMessage || ''}`);
     }
+  }
+
+  /** After a refusal or a cut: plans the next, gentler try (see GENTLE_STEPS). False when there is none left. */
+  _retryGently(id, task, status) {
+    if (!task.plainFile || task.isCancelled || !refusedOrCut(status)) return false;
+    const before = task.gentleConnections || (Number(task.options.connections) > 0 ? Number(task.options.connections) : CONNECTIONS_PER_DOWNLOAD);
+    const next = gentlerTry(task.gentleTries || 0, before);
+    if (!next) return false;
+    task.gentleTries = (task.gentleTries || 0) + 1;
+    task.gentleConnections = next.connections;
+    if (!tooManyRequests(status)) task.ownAgent = next.ownAgent;
+    this.sendLog(id, `aria2 : le serveur a refusé ou coupé la connexion (${status.errorMessage || status.errorCode}) ; nouvel essai dans ${Math.round(next.waitMs / 1000)} s avec ${next.connections} connexion(s)${task.ownAgent ? ', sans nom de navigateur' : ''}, ce qui est reçu est gardé.`);
+    // Paused meanwhile: resuming starts the gentler try.
+    if (task.isPaused) return true;
+    this.sendToWindow('download-progress', {
+      id,
+      percent: toProgress(status).percent,
+      speed: this.language === 'fr' ? 'Le serveur a refusé ; nouvel essai...' : 'The server refused; retrying...',
+      eta: '',
+      size: toProgress(status).size,
+    });
+    task.retryTimer = setTimeout(() => {
+      task.retryTimer = null;
+      if (!task.finished && !task.isCancelled && !task.isPaused) this._executeAria2(task);
+    }, next.waitMs);
+    return true;
   }
 
   /**
@@ -353,4 +409,5 @@ function insideDir(filePath, dir) {
 }
 
 Aria2Tasks.displayPath = displayPath;
+Aria2Tasks.gentlerTry = gentlerTry;
 module.exports = Aria2Tasks;
