@@ -57,10 +57,9 @@ class YtDlpManager {
     const settings = getSettings();
     this.queue = new DownloadQueue(this._maxConcurrent(settings));
     this.language = settings.language || 'en';
-    this.tempDir = path.join(os.tmpdir(), 'livevault-temp');
-    if (!fs.existsSync(this.tempDir)) {
-      try { fs.mkdirSync(this.tempDir, { recursive: true }); } catch (e) {}
-    }
+    // A folder of its own, made when first needed: a fixed name in the shared temp folder
+    // could be made beforehand by another account (Mac, Linux) and read or replaced there.
+    this.tempDir = null;
     this.ensureBinariesReady();
   }
 
@@ -1370,7 +1369,7 @@ class YtDlpManager {
         return false;
       }
     }
-    fs.mkdirSync(this.tempDir, { recursive: true });
+    if (!this.tempDir || !fs.existsSync(this.tempDir)) this.tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aval-temp-'));
     const list = path.join(this.tempDir, `concat_${id}.txt`);
     fs.writeFileSync(list, segments.map(file => `file '${file.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
     const ok = await this._runFfmpeg(id, ['-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', destination]);
