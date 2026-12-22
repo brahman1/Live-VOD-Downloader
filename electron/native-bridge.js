@@ -20,8 +20,11 @@ const MAX_COOKIES = 3000;
 const COOKIE_TIMEOUT_MS = 2 * 60 * 1000;   // the user may take a moment to answer in the browser
 const HELLO_TIMEOUT_MS = 5000;
 
-function pipeAddress(user = os.userInfo().username, platform = process.platform) {
-  const tag = crypto.createHash('sha256').update(String(user)).digest('hex').slice(0, 16);
+// A new name at each launch (the host reads it from pipe.txt): a fixed one could be taken
+// first by another account of the computer, which would keep the bridge from starting.
+// Kept short: a macOS socket path is limited to 104 bytes.
+function pipeAddress(user = os.userInfo().username, platform = process.platform, nonce = crypto.randomBytes(6).toString('hex')) {
+  const tag = `${crypto.createHash('sha256').update(String(user)).digest('hex').slice(0, 16)}-${nonce}`;
   return platform === 'win32' ? `\\\\.\\pipe\\aval-bridge-${tag}` : path.join(os.tmpdir(), `aval-bridge-${tag}.sock`);
 }
 

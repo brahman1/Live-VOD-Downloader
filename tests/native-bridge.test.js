@@ -306,3 +306,10 @@ test('macOS: the host is declared to the browsers that are there, and only to th
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('the channel gets a new name at each launch, short enough for a macOS socket', () => {
+  const { pipeAddress } = require('../electron/native-bridge');
+  assert.notEqual(pipeAddress('me', 'win32'), pipeAddress('me', 'win32'));
+  const mac = pipeAddress('me', 'darwin');
+  assert.ok(Buffer.byteLength('/var/folders/ab/abcdefghijklmnopqrstuvwxyz0123/T/') + Buffer.byteLength(require('path').basename(mac)) < 104);
+});
