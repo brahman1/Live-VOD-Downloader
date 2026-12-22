@@ -1,4 +1,4 @@
-import { ArrowDown, Clock, Gauge, HardDrive, Terminal } from 'lucide-react';
+import { ArrowDown, Clock, Gauge, HardDrive } from 'lucide-react';
 import { AppSettings, DownloadTask } from '../types';
 import { Translator, Language } from '../App';
 import { formatBytes, parseRate, statusGroup } from '../taskDisplay';
@@ -10,9 +10,7 @@ interface StatusBarProps {
   /** Free bytes on the drive of the download folder; null when unknown. */
   freeSpace: number | null;
   folder: string;
-  logCount: number;
   appVersion: string;
-  onOpenLogs: () => void;
   onOpenSettings: () => void;
   t: Translator;
   language: Language;
@@ -22,7 +20,7 @@ const ITEM = 'flex items-center gap-1.5 whitespace-nowrap [&>svg]:w-3.5 [&>svg]:
 const LINK = `${ITEM} rounded px-1 -mx-1 hover:text-ink hover:bg-raised`;
 
 /** What the app is doing right now, always in view. */
-export default function StatusBar({ tasks, settings, queueHeld, freeSpace, folder, logCount, appVersion, onOpenLogs, onOpenSettings, t, language }: StatusBarProps) {
+export default function StatusBar({ tasks, settings, queueHeld, freeSpace, folder, appVersion, onOpenSettings, t, language }: StatusBarProps) {
   const active = tasks.filter(task => statusGroup(task) === 'active');
   const waiting = tasks.filter(task => statusGroup(task) === 'waiting').length;
   const rate = active.reduce((sum, task) => sum + parseRate(task.speed), 0);
@@ -53,9 +51,6 @@ export default function StatusBar({ tasks, settings, queueHeld, freeSpace, folde
 
       <span className="flex-1" />
 
-      <button type="button" onClick={onOpenLogs} className={LINK}>
-        <Terminal /> {t('STATUS_LOGS')}{logCount > 0 && <span className="text-ink3">{logCount}</span>}
-      </button>
       {freeSpace !== null && (
         <span className={ITEM} title={folder}>
           <HardDrive /> {t(drive ? 'STATUS_FREE_ON' : 'STATUS_FREE').replace('{0}', formatBytes(freeSpace, language)).replace('{1}', drive)}

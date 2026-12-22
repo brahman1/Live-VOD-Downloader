@@ -719,7 +719,7 @@ export default function App() {
           )}
           {view === 'settings' && (
             <div className="flex-1 min-h-0 overflow-auto p-5">
-              <Settings isFree={licenseStatus === 'FREE'} language={language} setLanguage={changeLanguage} settings={settings} onUpdateSettings={updateSettings} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} appVersion={appVersion} />
+              <Settings isFree={licenseStatus === 'FREE'} language={language} setLanguage={changeLanguage} settings={settings} onUpdateSettings={updateSettings} t={t} outputFolder={outputFolder} setOutputFolder={setOutputFolder} defaultFolder={defaultFolder} appUpdate={appUpdate} setAppUpdate={setAppUpdate} appVersion={appVersion} onOpenLogs={() => setShowSupportWindow(true)} />
             </div>
           )}
         </main>
@@ -731,9 +731,7 @@ export default function App() {
         queueHeld={queueHeld}
         freeSpace={freeSpace}
         folder={targetFolder}
-        logCount={Math.min(logs.length, 199)}
         appVersion={appVersion}
-        onOpenLogs={() => setShowSupportWindow(true)}
         onOpenSettings={() => setView('settings')}
         t={t}
         language={language}

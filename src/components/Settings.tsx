@@ -18,6 +18,8 @@ interface SettingsProps {
   appUpdate?: any;
   setAppUpdate?: any;
   appVersion?: string;
+  /** Opens the session's log, for a problem report. */
+  onOpenLogs?: () => void;
 }
 
 type Part = Pick<SettingsProps, 'settings' | 'onUpdateSettings' | 't' | 'isFree'>;
@@ -429,7 +431,7 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
   );
 }
 
-function AboutSettings({ appUpdate, setAppUpdate, appVersion, t }: Pick<SettingsProps, 'appUpdate' | 'setAppUpdate' | 'appVersion' | 't'>) {
+function AboutSettings({ appUpdate, setAppUpdate, appVersion, onOpenLogs, t }: Pick<SettingsProps, 'appUpdate' | 'setAppUpdate' | 'appVersion' | 'onOpenLogs' | 't'>) {
   const checked = appUpdate?.notAvailable || appUpdate?.rateLimited;
   const [checking, setChecking] = useState(false);
   // An answer ends the check; "Up to date" fades after a while so a later check means something.
@@ -466,6 +468,16 @@ function AboutSettings({ appUpdate, setAppUpdate, appVersion, t }: Pick<Settings
           </Button>
         </span>
       </div>
+      {/* The log is for a problem report, not for everyday use: it lives here, out of the main screen. */}
+      {onOpenLogs && (
+        <div className="flex items-center justify-between gap-6 px-3.5 py-2.5">
+          <span>
+            <span className="block font-semibold text-ink">{t('LOGS_ROW_TITLE')}</span>
+            <span className="block text-xs text-ink2">{t('LOGS_ROW_DESC')}</span>
+          </span>
+          <Button onClick={onOpenLogs}>{t('LOGS_ROW_OPEN')}</Button>
+        </div>
+      )}
     </Section>
   );
 }
@@ -481,7 +493,7 @@ export default function Settings(props: SettingsProps) {
       <SiteRulesSettings settings={settings} onUpdateSettings={onUpdateSettings} t={t} />
       <AccountsSettings t={t} />
       <BrowserExtensionSettings t={t} />
-      <AboutSettings appUpdate={props.appUpdate} setAppUpdate={props.setAppUpdate} appVersion={props.appVersion} t={t} />
+      <AboutSettings appUpdate={props.appUpdate} setAppUpdate={props.setAppUpdate} appVersion={props.appVersion} onOpenLogs={props.onOpenLogs} t={t} />
     </div>
   );
 }

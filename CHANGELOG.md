@@ -2,6 +2,9 @@
 
 ## 1.7.8
 
+### Changed
+- The "Logs" button has left the bottom bar: the log is for a problem report, not for everyday use. It is now under Settings › About, "Troubleshooting log".
+
 ### Fixed
 - TikTok lives record again. Aval asked for a stream that TikTok's servers refuse, so the recording stayed on "Connecting" and gave up after five tries; it now takes the stream TikTok serves. The recording is saved as an MP4, like the other lives.
 - On TikTok's lists of lives (the LIVE page, a search for lives), the download button now sends the live under the pointer. It sent the address of the list, which Aval cannot record.
@@ -15,6 +18,9 @@ Extension 3.5.1: it comes with the app. Restart your browser (or reload the exte
 ---
 
 ## 1.7.8 (français)
+
+### Modifié
+- Le bouton « Journal » a quitté la barre du bas : le journal sert à signaler un problème, pas à l'usage de tous les jours. Il se trouve maintenant dans Paramètres › À propos, « Journal de dépannage ».
 
 ### Corrigé
 - Les lives TikTok s'enregistrent de nouveau. Aval demandait un flux que les serveurs de TikTok refusent : l'enregistrement restait sur « Connexion » puis abandonnait après cinq essais. Il prend maintenant le flux que TikTok sert. L'enregistrement est gardé en MP4, comme les autres lives.
