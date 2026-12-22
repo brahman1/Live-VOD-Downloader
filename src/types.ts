@@ -131,6 +131,8 @@ export interface DownloadOptions {
   /** Explicitly enabled only by the browser extension's direct-stream action. */
   interceptMode?: 'raw';
   rawUrl?: string;
+  /** Where the browser was receiving the file from: tried when the link gives a web page instead. */
+  fallbackUrl?: string;
   cookies?: string;
   customCookies?: string;
   /** Browser session passed only after an explicit extension consent. */
@@ -144,7 +146,7 @@ export interface BrowserLinks {
   pageUrl: string;
   referer: string;
   cookies: string;
-  links: Array<{ url: string; fileName: string; text: string; size: number | null }>;
+  links: Array<{ url: string; finalUrl?: string; fileName: string; text: string; size: number | null }>;
 }
 
 export interface BridgeStatus {

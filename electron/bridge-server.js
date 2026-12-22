@@ -78,6 +78,8 @@ function sanitizeLinks(data) {
     seen.add(url);
     links.push({
       url,
+      // Where the browser was receiving the file from, when the first address redirected.
+      finalUrl: (item.finalUrl && linkUrl(item.finalUrl) !== url && linkUrl(item.finalUrl)) || undefined,
       fileName: cleanText(item.fileName, 255),
       text: cleanText(item.text, 200),
       size: Number.isFinite(item.size) && item.size > 0 ? item.size : null,

@@ -497,7 +497,7 @@ export default function App() {
       return;
     }
     const { skipped } = await queueLinks(
-      selected.map(link => ({ url: link.url, fileName: link.fileName || undefined, knownFile: data.source === 'download' })),
+      selected.map(link => ({ url: link.url, fileName: link.fileName || undefined, knownFile: data.source === 'download', fallbackUrl: link.finalUrl })),
       {
         onStartDownload: handleStartDownload,
         outputFolder,

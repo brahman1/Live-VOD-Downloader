@@ -87,11 +87,12 @@ test('a finished download is kept on disk without its signature', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aval-sign-'));
   const file = path.join(dir, 'tasks.json');
   const store = new TaskStore(file);
-  store.create({ id: 'done', url: 'https://cdn.example/a.zip?X-Amz-Signature=s1&v=2', status: 'completed', options: { rawUrl: 'https://cdn.example/m.m3u8?token=t1' } });
+  store.create({ id: 'done', url: 'https://cdn.example/a.zip?X-Amz-Signature=s1&v=2', status: 'completed', options: { rawUrl: 'https://cdn.example/m.m3u8?token=t1', fallbackUrl: 'https://mirror.example/a.zip?sig=f1' } });
   store.create({ id: 'paused', url: 'https://cdn.example/b.zip?X-Amz-Signature=s2', status: 'paused' });
   store.flush();
   const text = fs.readFileSync(file, 'utf8');
   assert.ok(!text.includes('s1') && !text.includes('t1'), 'the finished one has no signature');
+  assert.ok(!text.includes('fallbackUrl') && !text.includes('f1'), 'nor the address its browser ended on');
   assert.ok(text.includes('v=2'));
   assert.ok(text.includes('s2'), 'an unfinished one keeps what it needs to resume');
   assert.equal(store.get('done').url, 'https://cdn.example/a.zip?X-Amz-Signature=s1&v=2', 'unchanged in memory');

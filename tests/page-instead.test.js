@@ -34,10 +34,10 @@ test('a web page under a file\'s name is recognised, a real file or a wanted pag
 });
 
 /** The manager around one file download, with an aria2 that "downloads" what `serve` gives. */
-function fakeManager(t, serve) {
+function fakeManager(t, serve, extra = {}) {
   const added = [];
   const finished = [];
-  const task = { id: 't1', url: 'https://mirror.example/vlc.dmg', options: { fileName: 'vlc.dmg', outputFolder: t.root, rawHeaders: { 'user-agent': 'Mozilla/5.0 Browser' } }, finished: false };
+  const task = { id: 't1', url: 'https://mirror.example/vlc.dmg', options: { fileName: 'vlc.dmg', outputFolder: t.root, rawHeaders: { 'user-agent': 'Mozilla/5.0 Browser' }, ...extra }, finished: false };
   const manager = {
     tasks: new Map([['t1', task]]),
     gidToTask: new Map(),
@@ -50,9 +50,9 @@ function fakeManager(t, serve) {
       start: async () => {},
       has: () => false,
       add: async (url, options) => {
-        added.push(options);
+        added.push({ ...options, url });
         const gid = `g${added.length}`;
-        fs.writeFileSync(path.join(options.dir, options.out), serve(options));
+        fs.writeFileSync(path.join(options.dir, options.out), serve({ ...options, url }));
         // aria2 reports the end later, as it does for real.
         setImmediate(() => manager._onAria2Status({ gid, status: 'complete', totalLength: '10', completedLength: '10', files: [{ path: path.join(options.dir, options.out) }] }));
         return gid;
@@ -104,6 +104,40 @@ test('a real file is finished as before, in one go', async () => {
     await settled();
     assert.equal(added.length, 1);
     assert.deepEqual(finished, [['completed', undefined]]);
+  } finally {
+    t.done();
+  }
+});
+
+test('a waiting page in place of the file: the address the browser ended on is tried first, without the cookies', async () => {
+  const t = tmp();
+  try {
+    const { manager, task, added, finished, settled } = fakeManager(
+      t,
+      (options) => (options.url.startsWith('https://mirror.example/') ? PAGE : 'MZ the real program'),
+      { fallbackUrl: 'https://cdn.example/pub/vlc.dmg', includeBrowserSession: true, customCookies: 'session=secret' },
+    );
+    manager.getSettings = () => ({ proxy: 'http://127.0.0.1:8080' }); // cookies kept without looking the link up
+    await manager._executeAria2(task);
+    await settled();
+    assert.deepEqual(added.map(a => a.url), ['https://mirror.example/vlc.dmg', 'https://cdn.example/pub/vlc.dmg']);
+    assert.ok(added[0].headers.includes('Cookie: session=secret'), 'the link\'s own site gets its cookies');
+    assert.ok(!added[1].headers.some(header => header.startsWith('Cookie:')), 'the other address does not');
+    assert.equal(asBrowser(added[1]), true, 'still as the browser, which was being served the file there');
+    assert.deepEqual(finished, [['completed', undefined]]);
+  } finally {
+    t.done();
+  }
+});
+
+test('pages everywhere: the other address, then aria2\'s own name, then a clear failure', async () => {
+  const t = tmp();
+  try {
+    const { manager, task, added, finished, settled } = fakeManager(t, () => PAGE, { fallbackUrl: 'https://cdn.example/pub/vlc.dmg' });
+    await manager._executeAria2(task);
+    await settled();
+    assert.deepEqual(added.map(a => [a.url, a.headers.length]), [['https://mirror.example/vlc.dmg', 1], ['https://cdn.example/pub/vlc.dmg', 1], ['https://mirror.example/vlc.dmg', 0]]);
+    assert.deepEqual(finished, [['failed', 'ARIA2_NOT_A_FILE']]);
   } finally {
     t.done();
   }

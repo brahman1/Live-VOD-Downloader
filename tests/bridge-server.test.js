@@ -116,6 +116,13 @@ test('links are validated, deduplicated and capped', () => {
   assert.deepEqual(data.links.map(l => l.url), ['https://site.example/a.zip', 'ftp://mirror.example/b.iso']);
   assert.equal(data.referer, 'https://site.example/list');
   assert.throws(() => sanitizeLinks({ links: [{ url: 'javascript:1' }] }));
+  // The address the browser ended on travels with its link, when it is a real, different one.
+  const followed = sanitizeLinks({ source: 'download', links: [
+    { url: 'https://get.example/app.exe', finalUrl: 'https://mirror.example/pub/app.exe' },
+    { url: 'https://get.example/b.exe', finalUrl: 'javascript:alert(1)' },
+    { url: 'https://get.example/c.exe', finalUrl: 'https://get.example/c.exe' },
+  ] });
+  assert.deepEqual(followed.links.map(l => l.finalUrl), ['https://mirror.example/pub/app.exe', undefined, undefined]);
   const injected = sanitizeLinks({ cookies: 'a=1\r\nX-Evil: 1', links: [{ url: 'https://x.example/f.bin' }] });
   assert.equal(injected.cookies, 'a=1X-Evil: 1');
   const many = sanitizeLinks({ links: Array.from({ length: 900 }, (_, i) => ({ url: `https://x.example/${i}.bin` })) });

@@ -628,6 +628,8 @@ class YtDlpManager {
   _refusedOptions(id, options) {
     if (typeof id !== 'string' || !TASK_ID.test(id)) return 'INVALID_URL';
     if (options.cookieBrowser && !COOKIE_BROWSERS.includes(options.cookieBrowser)) return 'OPTION_NOT_ALLOWED';
+    // A second address for the same file: a web address, like the first.
+    if (options.fallbackUrl !== undefined && !(typeof options.fallbackUrl === 'string' && /^https?:\/\//i.test(options.fallbackUrl) && isDownloadLink(options.fallbackUrl))) return 'INVALID_URL';
     if (!this.paths) return null;
     for (const key of ['outputFolder', 'baseFolder']) {
       if (options[key] !== undefined && options[key] !== '' && !this.paths.folderAllowed(options[key])) return 'FOLDER_NOT_ALLOWED';

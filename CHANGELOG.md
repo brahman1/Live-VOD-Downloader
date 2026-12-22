@@ -20,6 +20,12 @@
 - The app only writes to folders, and only reads cookies or torrent files, that you picked yourself.
 - Pictures from websites (thumbnails, avatars) can only be web addresses.
 
+### Fixed
+- A download taken over from the browser could end as a tiny file that would not open, when the site answered with a waiting page or an anti-robot check instead of the file (seen with VLC's download page and one of its mirrors). Aval now fetches the file from the address the browser was really receiving it from, or asks again in a way such sites accept, and never shows a web page as a finished download.
+- Chrome, Brave and Edge no longer open their own "Save as" box for a download that Aval takes over: there is one question, in Aval.
+
+Extension 3.4.1: it comes with the app. Restart your browser (or reload the extension) after updating Aval.
+
 ---
 
 ## 1.7.7 (français)
@@ -41,6 +47,12 @@
 - Les mises à jour sont maintenant signées : Aval n'installe qu'une mise à jour portant la signature de son éditeur, et jamais une ancienne version présentée comme nouvelle.
 - L'app n'écrit que dans les dossiers, et ne lit que les fichiers de cookies ou de torrent, que vous avez choisis vous-même.
 - Les images venant des sites (miniatures, avatars) ne peuvent être que des adresses web.
+
+### Corrigé
+- Un téléchargement repris depuis le navigateur pouvait finir en un tout petit fichier impossible à ouvrir, quand le site répondait par une page d'attente ou une vérification anti-robot au lieu du fichier (vu sur la page de téléchargement de VLC et l'un de ses miroirs). Aval récupère maintenant le fichier à l'adresse d'où le navigateur le recevait vraiment, ou le redemande d'une façon que ces sites acceptent, et ne présente jamais une page web comme un téléchargement terminé.
+- Chrome, Brave et Edge n'ouvrent plus leur propre boîte « Enregistrer sous » pour un téléchargement qu'Aval reprend : une seule question, dans Aval.
+
+Extension 3.4.1 : elle est fournie avec l'app. Redémarrez votre navigateur (ou rechargez l'extension) après la mise à jour d'Aval.
 
 ---
 

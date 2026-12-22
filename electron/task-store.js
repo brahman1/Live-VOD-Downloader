@@ -26,9 +26,10 @@ function sanitizeOptions(options) {
 /** A record as written to disk: a finished one keeps its address without secrets. */
 function forDisk(record) {
   if (record.status !== 'completed') return record;
-  const options = record.options && typeof record.options.rawUrl === 'string'
-    ? { ...record.options, rawUrl: withoutSecretParams(record.options.rawUrl) }
-    : record.options;
+  let options = record.options;
+  if (options && typeof options.rawUrl === 'string') options = { ...options, rawUrl: withoutSecretParams(options.rawUrl) };
+  // The address the browser ended on is often a signed one, and is of no use once the file is there.
+  if (options && options.fallbackUrl !== undefined) { options = { ...options }; delete options.fallbackUrl; }
   return { ...record, url: withoutSecretParams(record.url), options };
 }
 

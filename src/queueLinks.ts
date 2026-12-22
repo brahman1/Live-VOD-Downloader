@@ -5,6 +5,8 @@ const PROBE_CONCURRENCY = 4;
 export interface LinkToQueue {
   url: string;
   fileName?: string;
+  /** The address the browser ended on, when the link redirected: see DownloadOptions.fallbackUrl. */
+  fallbackUrl?: string;
   /** Already known to be a plain file (a captured browser download): skip the probe. */
   knownFile?: boolean;
 }
@@ -57,7 +59,7 @@ export async function queueLinks(links: LinkToQueue[], ctx: QueueLinksContext): 
     if (probe?.kind === 'file') {
       files++;
       const fileName = link.fileName || probe.fileName || undefined;
-      ctx.onStartDownload(link.url, { ...base, format: 'master', engine: 'aria2', fileName, title: fileName });
+      ctx.onStartDownload(link.url, { ...base, format: 'master', engine: 'aria2', fileName, title: fileName, ...(link.fallbackUrl ? { fallbackUrl: link.fallbackUrl } : {}) });
     } else {
       videos++;
       ctx.onStartDownload(link.url, { ...base, resolution: '1080' });

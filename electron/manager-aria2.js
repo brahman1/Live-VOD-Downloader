@@ -62,8 +62,12 @@ class Aria2Tasks {
       // Cookies forwarded by the extension (user opt-in), for downloads behind a login. They
       // only go to the site they belong to: aria2 would also send them after a redirect
       // to another site (see cookie-redirects.js).
-      let target = task.url;
-      if (!isTorrent && options.includeBrowserSession === true && typeof options.customCookies === 'string' && options.customCookies) {
+      // After a web page came in place of the file: the address the browser itself was
+      // receiving the file from, when the extension gave it. The cookies belong to the first
+      // address's site: they do not go to this one.
+      const source = task.useFallback && options.fallbackUrl ? options.fallbackUrl : task.url;
+      let target = source;
+      if (!isTorrent && source === task.url && options.includeBrowserSession === true && typeof options.customCookies === 'string' && options.customCookies) {
         const cookie = options.customCookies.replace(/[\r\n]/g, '');
         // With a proxy, nothing is fetched outside aria2 (it would bypass the proxy).
         const safe = this.getSettings().proxy
@@ -147,7 +151,18 @@ class Aria2Tasks {
       const saved = task.plainFile ? this.destinations.get(id) || progress.destination : '';
       if (saved && isPageInsteadOfFile(saved)) {
         try { fs.rmSync(saved, { force: true }); } catch { /* already gone */ }
+        // First the address the browser was really receiving the file from (the link itself may
+        // be a waiting page that sends browsers on after a few seconds), then the link again
+        // under aria2's own name.
+        if (task.options.fallbackUrl && !task.triedFallback) {
+          task.triedFallback = true;
+          task.useFallback = true;
+          this.sendLog(id, 'aria2 : le site a envoyé une page web à la place du fichier, essai avec l\'adresse suivie par le navigateur.');
+          this._executeAria2(task);
+          return;
+        }
         if (!task.ownAgent) {
+          task.useFallback = false;
           task.ownAgent = true;
           this.sendLog(id, 'aria2 : le site a envoyé une page web à la place du fichier, nouvel essai.');
           this._executeAria2(task);
