@@ -33,7 +33,7 @@ function ownLivePart(workDir, names, since = 0) {
   for (const entry of entries) {
     const name = fold(entry.name);
     // A fragment waiting to be added to the file is not the recording.
-    if (!entry.isFile() || !name.endsWith('.part') || /-frag\d+/.test(name)) continue;
+    if (!entry.isFile() || !name.endsWith('.part') || /-frag\d+/i.test(name)) continue;
     if (!own.some(({ whole, stem }) => name === whole || name.startsWith(stem))) continue;
     const fullPath = path.join(workDir, entry.name);
     let stat;
