@@ -24,6 +24,19 @@ test('the pairing goes to the App Group folder, only from Aval\'s own signed bui
     await own.refresh();
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).port, 9091, 'kept up to date');
 
+    // Left from before with open rights, or a link set in its place: neither is kept nor followed.
+    if (process.platform !== 'win32') {
+      const elsewhere = path.join(home, 'elsewhere');
+      fs.writeFileSync(elsewhere, 'untouched');
+      fs.symlinkSync(elsewhere, `${file}.tmp`);
+      fs.chmodSync(groupFolder(home), 0o755);
+      pairing = { ...pairing, port: 9092 };
+      assert.equal(await own.refresh(), true);
+      assert.equal(fs.readFileSync(elsewhere, 'utf8'), 'untouched');
+      assert.equal(fs.lstatSync(file).isFile(), true);
+      assert.equal(fs.statSync(groupFolder(home)).mode & 0o777, 0o700);
+    }
+
     const otherHome = tmp();
     const test = new SafariPairing({ home: otherHome, platform: 'darwin', getPairing: () => pairing, isOwnBuild: async () => false });
     assert.equal(await test.refresh(), false, 'a test build never touches the App Group');

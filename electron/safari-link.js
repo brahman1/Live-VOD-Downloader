@@ -46,7 +46,11 @@ class SafariPairing {
     try {
       fs.mkdirSync(this.folder, { recursive: true, mode: 0o700 });
       const file = path.join(this.folder, PAIRING_FILE);
-      fs.writeFileSync(`${file}.tmp`, content, { mode: 0o600 });
+      // A folder or a file left from before keeps its own rights, and a link would be followed:
+      // the rights are set again and the temporary file is always a new one.
+      fs.chmodSync(this.folder, 0o700);
+      fs.rmSync(`${file}.tmp`, { force: true });
+      fs.writeFileSync(`${file}.tmp`, content, { mode: 0o600, flag: 'wx' });
       fs.renameSync(`${file}.tmp`, file);
       this.written = content;
       this.log('Safari pairing ready');
