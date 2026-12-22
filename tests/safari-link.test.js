@@ -75,3 +75,30 @@ test('a shared sign-in serves its own site only, and only for this run', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a sign-in shared for an exact host keeps the cookies of the domain above it, not of a suffix', () => {
+  const dir = tmp();
+  try {
+    const sessions = new SharedSessions({ dir, toNetscape, cleanCookies });
+    const { file, count } = sessions.add({
+      domains: ['www.example.com'],
+      cookies: [
+        { domain: '.example.com', name: 'session', value: 'a', path: '/' },
+        { domain: 'www.example.com', name: 'prefs', value: 'b', path: '/' },
+        { domain: '.com', name: 'wide', value: 'c', path: '/' },
+        { domain: 'other.example.com', name: 'sibling', value: 'd', path: '/' },
+        { domain: '.ample.com', name: 'lookalike', value: 'e', path: '/' },
+      ],
+    });
+    assert.equal(count, 2);
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(text.includes('session') && text.includes('prefs'));
+    assert.ok(!text.includes('wide') && !text.includes('sibling') && !text.includes('lookalike'));
+    assert.equal(sessions.fileFor('https://www.example.com/video/1'), file);
+    assert.equal(sessions.fileFor('https://example.com/video/1'), null, 'the host that was shared, not the ones beside it');
+    assert.equal(sessions.fileFor('https://other.example.com/'), null);
+    assert.throws(() => sessions.add({ domains: ['www.example.co.uk'], cookies: [{ domain: '.co.uk', name: 'x', value: 'v' }] }), /NO_SESSION/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

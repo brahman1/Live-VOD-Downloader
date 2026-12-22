@@ -73,7 +73,12 @@ class SharedSessions {
   /** Saves a shared sign-in; returns its file and how many cookies it holds. */
   add({ domains, cookies }) {
     // Only the cookies of the site the user shared, whatever else was sent.
-    const own = (domain) => domains.some(site => domain === site || domain.endsWith(`.${site}`));
+    // The extension names the exact host (www.example.com): a cookie the browser set for the
+    // domain above it (.example.com) belongs to that page too, but never one for a bare
+    // suffix (com, co.uk).
+    const above = (domain, site) => site.endsWith(`.${domain}`) && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)
+      && !/^(co|com|net|org|gov|ac|edu)\.[a-z]{2}$/.test(domain);
+    const own = (domain) => domains.some(site => domain === site || domain.endsWith(`.${site}`) || above(domain, site));
     const kept = this.cleanCookies(cookies).filter(cookie => own(cookie.domain.toLowerCase().replace(/^\./, '')));
     if (kept.length === 0) throw new Error('NO_SESSION');
     fs.mkdirSync(this.dir, { recursive: true });
