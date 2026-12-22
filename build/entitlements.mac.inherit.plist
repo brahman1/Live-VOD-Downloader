@@ -3,13 +3,12 @@
 <plist version="1.0">
 <dict>
     <!-- Electron's helpers and the bundled tools (yt-dlp, aria2c, ffmpeg, ffprobe). -->
+    <!-- JavaScript only. Not here on purpose: "disable-library-validation" and
+         "allow-dyld-environment-variables" let any program load its own code into Aval. -->
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
+    <!-- Without it, the Intel yt-dlp never starts under Rosetta (it loops while loading). -->
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
-    <true/>
-    <key>com.apple.security.cs.disable-library-validation</key>
-    <true/>
-    <key>com.apple.security.cs.allow-dyld-environment-variables</key>
     <true/>
 </dict>
 </plist>

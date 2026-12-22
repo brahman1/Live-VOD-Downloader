@@ -36,7 +36,7 @@ const fail = (line) => { console.error(`[release-mac] ${line}`); process.exit(1)
 const out = (command, list, options = {}) => {
   const result = spawnSync(command, list, { encoding: 'utf8', ...options });
   const text = `${result.stdout || ''}${result.stderr || ''}`;
-  if (result.status !== 0 && !options.allowFail) throw new Error(`${path.basename(command)} ${list[0]} failed:\n${text.trim()}`);
+  if (result.status !== 0 && !options.allowFail) throw new Error(`${path.basename(command)} ${list[0]} failed${result.error ? ` (${result.error.code})` : ''}:\n${text.trim()}`);
   return { ok: result.status === 0, text };
 };
 
@@ -79,18 +79,28 @@ function notarizeImage(dmg) {
   out('/usr/bin/xcrun', ['stapler', 'staple', dmg]);
 }
 
+/** No program of the release may accept foreign code (see build/entitlements.mac.plist). */
+function checkRights(target) {
+  const rights = out('/usr/bin/codesign', ['-d', '--entitlements', '-', '--xml', target]).text;
+  const found = ['disable-library-validation', 'allow-dyld-environment-variables'].filter(right => rights.includes(right));
+  if (found.length) fail(`${path.basename(target)}: unwanted entitlement ${found.join(', ')}.`);
+}
+
 /** What a Mac checks, and what Aval needs from its own tools under the hardened runtime. */
 function verify(arch, app, dmg) {
   out('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
   const details = out('/usr/bin/codesign', ['-dv', '--verbose=2', app]).text;
   if (!details.includes(`TeamIdentifier=${TEAM_ID}`)) fail(`${app}: not signed by team ${TEAM_ID}.`);
   if (!/flags=0x[0-9a-f]+\(runtime\)/.test(details)) fail(`${app}: hardened runtime missing.`);
+  const helpers = path.join(app, 'Contents', 'Frameworks');
+  for (const target of [app, ...fs.readdirSync(helpers).filter(name => name.endsWith('.app')).map(name => path.join(helpers, name))]) checkRights(target);
   const bin = path.join(app, 'Contents', 'Resources', 'bin');
   const ffmpeg = path.join(app, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules', 'ffmpeg-static', 'ffmpeg');
   const ffprobe = path.join(app, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules', 'ffprobe-static', 'bin', 'darwin', arch, 'ffprobe');
   const tools = [[path.join(bin, 'yt-dlp_macos_dir', 'yt-dlp_macos'), '--version'], [path.join(bin, 'aria2c'), '--version'], [ffmpeg, '-version'], [ffprobe, '-version']];
   for (const [tool, flag] of tools) {
     out('/usr/bin/codesign', ['--verify', '--strict', tool]);
+    checkRights(tool);
     const run = arch === 'x64' && process.arch === 'arm64' ? ['/usr/bin/arch', ['-x86_64', tool, flag]] : [tool, [flag]];
     const first = out(run[0], run[1], { timeout: 60000 }).text.split('\n')[0];
     say(`  ${path.basename(tool)}: ${first.slice(0, 70)}`);

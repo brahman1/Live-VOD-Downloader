@@ -129,6 +129,19 @@ function prepareLinux(appOutDir, arch, { run = execFileSync } = {}) {
   }
 }
 
+// Electron's template asks for things Aval never uses: the camera, the microphone, Bluetooth and
+// sound recording, and plain-http access for Apple's network classes (Chromium does not need it).
+const UNUSED_PLIST_KEYS = ['NSCameraUsageDescription', 'NSMicrophoneUsageDescription', 'NSAudioCaptureUsageDescription',
+  'NSBluetoothAlwaysUsageDescription', 'NSBluetoothPeripheralUsageDescription', 'NSAppTransportSecurity.NSAllowsArbitraryLoads'];
+
+function trimInfoPlist(appPath) {
+  const plist = path.join(appPath, 'Contents', 'Info.plist');
+  for (const key of UNUSED_PLIST_KEYS) {
+    try { execFileSync('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist], { stdio: 'ignore' }); } catch { continue; /* not there */ }
+    execFileSync('/usr/bin/plutil', ['-remove', key, plist]);
+  }
+}
+
 /**
  * The identity electron-builder will sign the app with: the same one signs the Safari extension
  * (an app extension must be signed before its app). Ad hoc ('-') for an unsigned test build.
@@ -162,11 +175,13 @@ exports.default = async function afterPack(context) {
   const arch = ARCH_NAMES[context.arch] || String(context.arch);
   const appPath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
   prepareMac(appPath, arch);
+  trimInfoPlist(appPath);
   addSafariExtension(appPath);
 };
 
 exports.prepareMac = prepareMac;
 exports.prepareLinux = prepareLinux;
+exports.trimInfoPlist = trimInfoPlist;
 exports.addSafariExtension = addSafariExtension;
 exports.signingIdentity = signingIdentity;
 exports.TOOL_SHA256 = TOOL_SHA256;

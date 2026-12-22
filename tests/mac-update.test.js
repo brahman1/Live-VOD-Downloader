@@ -144,9 +144,14 @@ test('the updater deletes a refused image and opens only a checked one', async (
 });
 
 test('the entitlements never let foreign code into Aval', () => {
-  for (const name of ['entitlements.mac.plist', 'entitlements.mac.inherit.plist']) {
+  const expected = {
+    'entitlements.mac.plist': ['com.apple.security.cs.allow-jit'],
+    // The Intel yt-dlp does not start under Rosetta without the second one.
+    'entitlements.mac.inherit.plist': ['com.apple.security.cs.allow-jit', 'com.apple.security.cs.allow-unsigned-executable-memory'],
+  };
+  for (const name of Object.keys(expected)) {
     const keys = [...fs.readFileSync(path.join(__dirname, '..', 'build', name), 'utf8').matchAll(/<key>([^<]+)<\/key>/g)].map(match => match[1]);
-    assert.deepEqual(keys.filter(key => key.includes('.cs.')), ['com.apple.security.cs.allow-jit'], name);
+    assert.deepEqual(keys.filter(key => key.includes('.cs.')), expected[name], name);
   }
 });
 
