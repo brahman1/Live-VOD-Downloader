@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { writePrivate } = require('./simple-store');
 
 const INTERRUPTED_STATUSES = new Set(['pending', 'downloading']);
 const HISTORY_STATUSES = new Set(['completed', 'error']);
@@ -128,10 +129,8 @@ class TaskStore {
       this.saveTimer = null;
     }
     try {
-      fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-      const tmp = `${this.filePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.all(), null, 2));
-      fs.renameSync(tmp, this.filePath);
+      // The history lists every address downloaded: private to this account.
+      writePrivate(this.filePath, JSON.stringify(this.all(), null, 2));
     } catch (error) {
       console.error('[TaskStore] Failed to save tasks:', error.message);
     }

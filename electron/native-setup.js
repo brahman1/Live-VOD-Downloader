@@ -79,8 +79,11 @@ function manifestFolders(home = os.homedir(), platform = process.platform) {
 }
 
 function writeIfChanged(file, content, mode) {
-  try { if (fs.readFileSync(file, 'utf8') === content) return; } catch (_) { /* new */ }
-  fs.writeFileSync(file, content, mode ? { mode } : undefined);
+  let same = false;
+  try { same = fs.readFileSync(file, 'utf8') === content; } catch (_) { /* new */ }
+  if (!same) fs.writeFileSync(file, content, mode ? { mode } : undefined);
+  // Rights are set again even when the content is the same: a file left with wider
+  // rights (by hand, or by an older version) is tightened.
   if (mode) { try { fs.chmodSync(file, mode); } catch (_) { /* Windows */ } }
 }
 
