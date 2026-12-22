@@ -12,6 +12,10 @@
 - Settings and history files can only be read by your own user account.
 - File names can no longer hide their real type, and the log hides more kinds of signed addresses.
 - The site grabber stays responsive on oversized or malformed pages.
+- Every file of a metalink now waits for your choice of files, like a torrent's.
+- Deleting a download only removes the files it wrote, never a file of the same name that was already there.
+- The download history no longer keeps signed addresses of finished downloads.
+- Another account on the same computer can no longer block the browser link or tamper with the shared trial file.
 
 ---
 
@@ -27,6 +31,10 @@
 - Les fichiers de réglages et d'historique ne sont lisibles que par votre propre compte.
 - Un nom de fichier ne peut plus masquer son vrai type, et le journal masque davantage d'adresses signées.
 - L'aspirateur de site reste réactif face aux pages énormes ou mal formées.
+- Tous les fichiers d'un metalink attendent maintenant votre choix de fichiers, comme ceux d'un torrent.
+- Supprimer un téléchargement n'efface que les fichiers qu'il a écrits, jamais un fichier du même nom déjà présent.
+- L'historique ne garde plus les adresses signées des téléchargements terminés.
+- Un autre compte du même ordinateur ne peut plus bloquer la liaison avec le navigateur ni modifier le fichier d'essai partagé.
 
 ---
 
