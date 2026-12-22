@@ -24,7 +24,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
-const { verifyDetached } = require('./openpgp-verify');
+const { YTDLP_SIGNING_KEY, PINNED, signedHashes } = require('./ytdlp-update');
 
 const DIR_NAME = 'yt-dlp_macos_dir';           // the bundled folder (Resources/bin)
 const UPDATE_PREFIX = 'yt-dlp_macos-';         // the downloaded ones (userData/bin)
@@ -36,23 +36,6 @@ const VERSION_PATTERN = /^\d{4}\.\d{2}\.\d{2}(\.\d+)?$/;
 const SUMS = 'SHA2-256SUMS';
 const INSTALLED_FILE = '.yt-dlp-installed.json';    // { version: digest of its folder }
 const MAX_SUMS_BYTES = 256 * 1024;
-
-// yt-dlp's release signing key (RSA 4096, public.key in its repository), fingerprint
-// AC0C BBE6 848D 6A87 3464 AF4E 57CF 6593 3B5A 7581. `created` is only there so a test can
-// compute that fingerprint again.
-const YTDLP_SIGNING_KEY = {
-  n:
-    '9Kxfc4xjwLdLYZbeQtXm83HAFV-zW9b_nqkI5PlhGXUxE1QoN1gDOZ4AK5R3Zv32as1IDvqQGKwetBinoO331A3_ktFxShGXXkS2' +
-    'HgGqqioUom1WpQ47zgTs7bt1utOxyxE0AKgO8Ez7iLdlqpqS-tDSHMq9uy8apoHTd5jb2doizvmz9Jykfwvj4BPR-MrcsA2tdszM' +
-    'ej5mQp1Tjjrul2RBZnVMcXUPXxQ6nfS3ASmNiwznEmKNbGmNGFomVh7c1aGbtZDs450uRY6v8gRySyJgx-' +
-    '6TcR5u7Pz52rq6ZkBbQxa7pLftpYQ56SlJhq_yP9yB6h_1_vZz6EuLoqkOR6W5QfASvuFn6WohIO-' +
-    'S577jj32SDymMl2v9AO0KIzMIDqw_PKM0_lQpCpJCfoo12e4BzY5nAWlHSiu3wyBDmCOty8nOkFpBkE4oBX30lF1hwwjvWlzYT93' +
-    'o6hVoBjLQlLK25HCZFrlmO6uQEcv9OR20jNyuA1PXqrZ8ZoldVkPJ17iPSYCUEb4eT05J8uS7cas3Jqr1jvU4xwW67NeATxDvX3F' +
-    '8Si_whQW81w0r7wIAK3aqpTKJ3EP8onE5Xy-qsyfBChYqlteEDE3QJ-' +
-    'krrmU6HVwk4iJ8KE-1o47hTyinb3x9Rj-G56nc058y8QkgyBLX8nz7CF_vRiOyZJP82Y0',
-  e: 'AQAB',
-  created: 1677455406,
-};
 
 /** -1, 0 or 1 for yt-dlp versions such as 2026.12.12 and 2026.12.12.1. */
 function compareVersions(a, b) {
@@ -96,9 +79,22 @@ function folderDigest(dir) {
   return crypto.createHash('sha256').update(lines.sort().join('\n')).digest('hex');
 }
 
+// The record of what Aval installed is sealed with the key the Keychain keeps for Aval's own
+// signature (see secret-box.js): another program can change the file, not write one that counts.
+let box = null;
+function protect(secretBox) {
+  box = secretBox || null;
+  checked.clear();
+}
+const sealing = () => Boolean(box && box.usable());
+
 function readInstalled(userBinDir) {
   try {
-    const known = JSON.parse(fs.readFileSync(path.join(userBinDir, INSTALLED_FILE), 'utf8'));
+    let text = fs.readFileSync(path.join(userBinDir, INSTALLED_FILE), 'utf8');
+    if (box && box.sealed(text)) text = sealing() ? box.open(text) : '';
+    // Where the Keychain can be used, a record that is not sealed is not Aval's.
+    else if (sealing()) return {};
+    const known = JSON.parse(text);
     return known && typeof known === 'object' && !Array.isArray(known) ? known : {};
   } catch (_) {
     return {};
@@ -118,7 +114,7 @@ function remember(userBinDir, dir) {
   const file = path.join(userBinDir, INSTALLED_FILE);
   const tmp = `${file}.tmp`;
   fs.rmSync(tmp, { force: true });
-  fs.writeFileSync(tmp, JSON.stringify(known), { mode: 0o600, flag: 'wx' });
+  fs.writeFileSync(tmp, sealing() ? box.seal(JSON.stringify(known)) : JSON.stringify(known), { mode: 0o600, flag: 'wx' });
   fs.renameSync(tmp, file);
   checked.delete(dir);
 }
@@ -138,10 +134,10 @@ function isInstalled(userBinDir, dir) {
     const stamp = programStamp(dir);
     if (!stamp) return false;
     const before = checked.get(dir);
-    if (before && before.stamp === stamp) return before.ok;
+    if (before && before.stamp === stamp && before.sealed === sealing()) return before.ok;
     const expected = readInstalled(userBinDir)[readVersion(dir)];
     const ok = typeof expected === 'string' && /^[0-9a-f]{64}$/.test(expected) && folderDigest(dir) === expected;
-    checked.set(dir, { stamp, ok });
+    checked.set(dir, { stamp, ok, sealed: sealing() });
     return ok;
   } catch (_) {
     return false;
@@ -210,13 +206,15 @@ async function smallFile(fetchFn, url, name) {
 }
 
 /** The SHA-256 yt-dlp publishes for its macOS zip in that release, once its signature is checked. */
-async function expectedHash(fetchFn, version, signingKey = YTDLP_SIGNING_KEY) {
+async function expectedHash(fetchFn, version, signingKey = YTDLP_SIGNING_KEY, notBefore = PINNED.signedAt) {
   const base = `${RELEASES}/download/${version}/${SUMS}`;
   const [sums, signature] = await Promise.all([smallFile(fetchFn, base, SUMS), smallFile(fetchFn, `${base}.sig`, `${SUMS}.sig`)]);
-  if (!verifyDetached(sums, signature, signingKey)) throw new Error(`${SUMS} is not signed by yt-dlp`);
-  const line = sums.toString('utf8').split('\n').find((l) => l.trim().split(/\s+/)[1] === ZIP);
-  const hash = line && line.trim().split(/\s+/)[0].toLowerCase();
-  if (!hash || !/^[0-9a-f]{64}$/.test(hash)) throw new Error(`no SHA-256 for ${ZIP} in ${version}`);
+  // Signed by yt-dlp, and not before the release shipped with Aval: an older release put
+  // back under a newer name is refused here, before anything of it is downloaded or run.
+  const hashes = signedHashes(sums, signature, { key: signingKey, notBefore });
+  if (!hashes) throw new Error(`${SUMS} is not signed by yt-dlp, or is older than the yt-dlp shipped with Aval`);
+  const hash = hashes.get(ZIP);
+  if (!hash) throw new Error(`no SHA-256 for ${ZIP} in ${version}`);
   return hash;
 }
 
@@ -242,7 +240,7 @@ let pending = null;
  * Brings yt-dlp up to date. Never throws: returns { updated, version, error? }.
  * isIdle() says no yt-dlp runs, so older folders can go.
  */
-function update({ bundledBinDir, userBinDir, fetchFn = globalThis.fetch, isIdle = () => false, log = () => {}, unzip, runExe = run, signingKey = YTDLP_SIGNING_KEY } = {}) {
+function update({ bundledBinDir, userBinDir, fetchFn = globalThis.fetch, isIdle = () => false, log = () => {}, unzip, runExe = run, signingKey = YTDLP_SIGNING_KEY, notBefore = PINNED.signedAt } = {}) {
   if (pending) return pending;
   pending = (async () => {
     const before = current(bundledBinDir, userBinDir);
@@ -255,7 +253,7 @@ function update({ bundledBinDir, userBinDir, fetchFn = globalThis.fetch, isIdle 
         return { updated: false, version };
       }
       log(`yt-dlp: downloading ${latest}${version ? ` (installed: ${version})` : ''}`);
-      const hash = await expectedHash(fetchFn, latest, signingKey);
+      const hash = await expectedHash(fetchFn, latest, signingKey, notBefore);
       fs.mkdirSync(userBinDir, { recursive: true });
       const work = fs.mkdtempSync(path.join(userBinDir, '.yt-dlp-update-'));
       try {
@@ -287,4 +285,4 @@ function update({ bundledBinDir, userBinDir, fetchFn = globalThis.fetch, isIdle 
   return pending;
 }
 
-module.exports = { DIR_NAME, UPDATE_PREFIX, EXE, VERSION_FILE, INSTALLED_FILE, YTDLP_SIGNING_KEY, folderDigest, remember, isInstalled, compareVersions, readVersion, candidates, current, pruneOld, latestVersion, expectedHash, update };
+module.exports = { DIR_NAME, UPDATE_PREFIX, EXE, VERSION_FILE, INSTALLED_FILE, YTDLP_SIGNING_KEY, protect, folderDigest, remember, isInstalled, compareVersions, readVersion, candidates, current, pruneOld, latestVersion, expectedHash, update };

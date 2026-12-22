@@ -50,6 +50,8 @@ if (!isFirstInstance) app.quit();
 
 // What is kept on disk and must not be readable in a copy of it: encrypted with the account's key.
 const secrets = secretBox(safeStorage);
+// macOS: the record of the yt-dlp Aval installed is sealed the same way (see ytdlp-mac.js).
+if (process.platform === 'darwin') require('./ytdlp-mac').protect(secrets);
 const store = new SimpleStore('config', () => app.getPath('userData'), { secrets: ['bridge_token', 'license_key'], box: secrets });
 
 // Download records survive restarts; interrupted downloads come back paused.

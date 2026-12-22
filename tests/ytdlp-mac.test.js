@@ -151,6 +151,7 @@ test('a newer yt-dlp is checked, unpacked into its own folder, then used', async
       userBinDir: t.user,
       fetchFn: gh.fetchFn,
       signingKey: TEST_KEY,
+      notBefore: 0,
       unzip: async (zip, dir) => {
         assert.deepEqual(fs.readFileSync(zip), ZIP_BYTES);
         folder(dir);
@@ -182,6 +183,7 @@ test('a yt-dlp zip with another SHA-256 is rejected and nothing changes', async 
       userBinDir: t.user,
       fetchFn: gh.fetchFn,
       signingKey: TEST_KEY,
+      notBefore: 0,
       unzip: async () => { unpacked = true; },
       runExe: async () => '2026.12.20',
     });
@@ -205,6 +207,7 @@ test('a new yt-dlp that does not start as the expected version is not used', asy
       userBinDir: t.user,
       fetchFn: fakeGitHub('2026.12.20').fetchFn,
       signingKey: TEST_KEY,
+      notBefore: 0,
       unzip: async (zip, dir) => folder(dir),
       runExe: async () => { throw new Error('killed'); },
     });
@@ -234,8 +237,8 @@ test('checksums that yt-dlp did not sign are refused before anything is download
   const t = tmp();
   try {
     folder(path.join(t.bundled, mac.DIR_NAME), '2026.12.12');
-    for (const options of [{ gh: fakeGitHub('2026.12.20', { signed: false }), signingKey: TEST_KEY }, { gh: fakeGitHub('2026.12.20') /* yt-dlp's real key */ }]) {
-      const result = await mac.update({ bundledBinDir: t.bundled, userBinDir: t.user, fetchFn: options.gh.fetchFn, signingKey: options.signingKey,
+    for (const options of [{ gh: fakeGitHub('2026.12.20', { signed: false }), signingKey: TEST_KEY, notBefore: 0 }, { gh: fakeGitHub('2026.12.20') /* yt-dlp's real key */ }]) {
+      const result = await mac.update({ bundledBinDir: t.bundled, userBinDir: t.user, fetchFn: options.gh.fetchFn, signingKey: options.signingKey, notBefore: options.notBefore,
         unzip: async () => assert.fail('nothing to unpack'), runExe: async () => assert.fail('nothing to run') });
       assert.equal(result.updated, false);
       assert.match(result.error, /not signed by yt-dlp/);
@@ -257,7 +260,7 @@ test('the embedded key is yt-dlp\'s, and checks a real release of theirs', () =>
     return Buffer.concat([bits, value]);
   };
   const created = Buffer.alloc(4);
-  created.writeUInt32BE(key.created);
+  created.writeUInt32BE(1677455406); // when yt-dlp made its key
   const body = Buffer.concat([Buffer.from([4]), created, Buffer.from([1]), mpi(key.n), mpi(key.e)]);
   const head = Buffer.from([0x99, body.length >> 8, body.length & 0xff]);
   assert.equal(crypto.createHash('sha1').update(head).update(body).digest('hex').toUpperCase(), 'AC0CBBE6848D6A873464AF4E57CF65933B5A7581');
@@ -312,6 +315,49 @@ test('a downloaded yt-dlp runs only while it is what Aval installed', () => {
       assert.equal(mac.isInstalled(t.user, linked), false);
     }
   } finally {
+    t.done();
+  }
+});
+
+test('a signed list older than the yt-dlp shipped with Aval is refused before any download', async () => {
+  const t = tmp();
+  try {
+    folder(path.join(t.bundled, mac.DIR_NAME), '2026.12.12');
+    const gh = fakeGitHub('2026.12.20');
+    // Our test signatures carry no date: they count as older than any release.
+    const result = await mac.update({ bundledBinDir: t.bundled, userBinDir: t.user, fetchFn: gh.fetchFn, signingKey: TEST_KEY, notBefore: 1,
+      unzip: async () => assert.fail('nothing to unpack'), runExe: async () => assert.fail('nothing to run') });
+    assert.equal(result.updated, false);
+    assert.match(result.error, /older than the yt-dlp shipped/);
+    assert.equal(gh.calls.some(url => url.endsWith('.zip')), false);
+  } finally {
+    t.done();
+  }
+});
+
+test('with the Keychain, only a sealed record of what Aval installed counts', () => {
+  const t = tmp();
+  const fakeBox = (usable) => ({
+    usable: () => usable,
+    sealed: (value) => typeof value === 'string' && value.startsWith('enc:v1:'),
+    seal: (text) => `enc:v1:${Buffer.from(text).toString('base64')}`,
+    open: (value) => Buffer.from(value.slice(7), 'base64').toString(),
+  });
+  try {
+    folder(path.join(t.bundled, mac.DIR_NAME), '2026.12.12');
+    // Written before the Keychain was in use: not sealed.
+    const plain = installed(t.user, '2027.01.01');
+    assert.equal(mac.current(t.bundled, t.user).dir, plain);
+    mac.protect(fakeBox(true));
+    assert.equal(mac.current(t.bundled, t.user).bundled, true, 'a record anyone could have written no longer counts');
+    const sealed = installed(t.user, '2027.01.02');
+    assert.match(fs.readFileSync(path.join(t.user, mac.INSTALLED_FILE), 'utf8'), /^enc:v1:/);
+    assert.equal(mac.current(t.bundled, t.user).dir, sealed);
+    // The Keychain not answering: a sealed record cannot be read, the bundled yt-dlp is used.
+    mac.protect(fakeBox(false));
+    assert.equal(mac.current(t.bundled, t.user).bundled, true);
+  } finally {
+    mac.protect(null);
     t.done();
   }
 });
