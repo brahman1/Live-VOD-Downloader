@@ -1440,6 +1440,8 @@ class YtDlpManager {
     fs.writeFileSync(list, segments.map(file => `file '${file.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
     const ok = await this._runFfmpeg(id, ['-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', destination]);
     try { fs.unlinkSync(list); } catch (_) {}
+    // The private folder goes with its list (it is made again when next needed).
+    try { fs.rmdirSync(this.tempDir); this.tempDir = null; } catch (_) { /* another list is still in it */ }
     cleanup();
     if (!ok || !await this._validateMediaFile(destination)) {
       try { fs.unlinkSync(destination); } catch (_) {}

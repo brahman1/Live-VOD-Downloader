@@ -16,6 +16,9 @@
 - Deleting a download only removes the files it wrote, never a file of the same name that was already there.
 - The download history no longer keeps signed addresses of finished downloads.
 - Another account on the same computer can no longer block the browser link or tamper with the shared trial file.
+- Updates are now signed: Aval only installs an update that carries its publisher's signature, and never an older version presented as a new one.
+- The app only writes to folders, and only reads cookies or torrent files, that you picked yourself.
+- Pictures from websites (thumbnails, avatars) can only be web addresses.
 
 ---
 
@@ -35,6 +38,9 @@
 - Supprimer un téléchargement n'efface que les fichiers qu'il a écrits, jamais un fichier du même nom déjà présent.
 - L'historique ne garde plus les adresses signées des téléchargements terminés.
 - Un autre compte du même ordinateur ne peut plus bloquer la liaison avec le navigateur ni modifier le fichier d'essai partagé.
+- Les mises à jour sont maintenant signées : Aval n'installe qu'une mise à jour portant la signature de son éditeur, et jamais une ancienne version présentée comme nouvelle.
+- L'app n'écrit que dans les dossiers, et ne lit que les fichiers de cookies ou de torrent, que vous avez choisis vous-même.
+- Les images venant des sites (miniatures, avatars) ne peuvent être que des adresses web.
 
 ---
 

@@ -50,16 +50,23 @@ function rawClient(address) {
   });
 }
 
+/** Waits until `done()` is true, 2 s at most. */
+async function until(done, limitMs = 2000) {
+  const end = Date.now() + limitMs;
+  while (!done() && Date.now() < end) await wait(10);
+}
+
 /** The host's side of the handshake: hello, check the app's proof, prove the key. */
 async function handshake(client, key, caller, { badProof = false } = {}) {
   const nonce = crypto.randomBytes(16).toString('hex');
   client.send({ type: 'hello', caller, nonce });
-  await wait(60);
+  // As soon as the answer is in, 2 s at most: a fixed short wait failed on a busy machine.
+  await until(() => client.isClosed() || client.received.some(message => message.type === 'challenge'));
   const challenge = client.received.find(message => message.type === 'challenge');
   if (!challenge) return false;
   assert.equal(challenge.proof, proof(key, 'app', nonce), 'the app proves it knows the key');
   client.send({ type: 'auth', proof: badProof ? 'f'.repeat(64) : proof(key, 'host', challenge.nonce) });
-  await wait(60);
+  await until(() => client.isClosed() || client.received.some(message => message.type === 'paired'));
   return true;
 }
 
