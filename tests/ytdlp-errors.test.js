@@ -22,6 +22,9 @@ test('cookie read failures win over the login message they come with', () => {
 
 test('other common failures', () => {
   assert.equal(code("ERROR: [youtube] x: Sign in to confirm you're not a bot. Use --cookies-from-browser"), 'BOT_CHECK');
+  // As Windows hands it over: the curly apostrophe arrives as an unreadable character.
+  assert.equal(code('ERROR: [youtube] x: Sign in to confirm you\uFFFDre not a bot. Use --cookies-from-browser or --cookies for the authentication'), 'BOT_CHECK');
+  assert.equal(code('ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot. Use --cookies'), 'BOT_CHECK');
   assert.equal(code('ERROR: [twitch:stream] someone: The channel is not currently live'), 'OFFLINE');
   assert.equal(code('ERROR: [generic] Unsupported URL: https://example.com/'), 'UNSUPPORTED_URL');
   assert.equal(code('ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader'), 'NOT_FOUND');

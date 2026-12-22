@@ -133,6 +133,7 @@ const ERROR_KEYS: Array<[test: (message: string) => boolean, key: string, tone: 
   [m => m.includes('OFFLINE'), 'OFFLINE', 'muted'],
   [m => m.includes('FFMPEG_MISSING'), 'FFMPEG_MISSING', 'err'],
   [m => m.includes('LIVE_START_TIMEOUT'), 'ERR_LIVE_START_TIMEOUT', 'warn'],
+  [m => m.includes('BOT_CHECK'), 'ERR_BOT_CHECK', 'warn'],
   [m => m.includes('NEEDS_COOKIES'), 'ERR_NEEDS_COOKIES', 'warn'],
   [m => m.includes('PLATFORM_BLOCKED'), 'ERR_PLATFORM_BLOCKED', 'err'],
   [m => m.includes('Annulé') || m.includes('CANCELED'), 'CANCELED', 'muted'],

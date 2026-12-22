@@ -4,9 +4,12 @@
  * Turns yt-dlp's stderr into a short error code the interface can explain.
  * Order matters: a failed cookie read often also prints "log in", so it is checked first.
  */
+const BOT_CHECK = /confirm you.{0,3}re not a bot/i;
+
 const RULES = [
   ['COOKIES_UNREADABLE', /could not (copy|find).{0,40}cookie|failed to decrypt|cookie database|dpapi|app-bound|unsupported browser|cookies from browser/i],
-  ['BOT_CHECK', /confirm you('|’)?re not a bot/i],
+  // Any apostrophe: Windows hands over yt-dlp's curly one as an unreadable character.
+  ['BOT_CHECK', BOT_CHECK],
   ['NEEDS_LOGIN', /subscriber-only|must be logged in|members[- ]only|join this channel|sign in to confirm your age|age[- ]restricted|inappropriate for some users|login required|requires? (authentication|login)|this video is private|private video|use --cookies|account credentials/i],
   // The site refused the cookies given: the session ended or was revoked.
   ['SESSION_EXPIRED', /http error 401|unauthorized/i],
@@ -35,4 +38,4 @@ function classifyYtDlpError(stderr) {
 /** Codes that a browser session can solve, so the interface offers to use cookies. */
 const COOKIE_FIXABLE = new Set(['NEEDS_LOGIN', 'SESSION_EXPIRED', 'BOT_CHECK', 'COOKIES_UNREADABLE']);
 
-module.exports = { classifyYtDlpError, errorDetail, COOKIE_FIXABLE };
+module.exports = { classifyYtDlpError, errorDetail, COOKIE_FIXABLE, BOT_CHECK };

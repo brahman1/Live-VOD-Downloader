@@ -20,6 +20,7 @@ const fs = require('fs');
 const os = require('os');
 const { liveArguments, streamPreference } = require('./platform-adapters');
 const { ownLivePart } = require('./live-part');
+const { BOT_CHECK } = require('./ytdlp-errors');
 const { movedPath } = require('./ytdlp-output');
 const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
@@ -1066,6 +1067,12 @@ class YtDlpManager {
            const task = this.tasks.get(id);
            if (task) { task.hasFatalError = true; task.fatalErrorCode = 'SUB_ONLY'; }
           this.sendToWindow('download-error', { id, error: 'SUB_ONLY' });
+        } else if (BOT_CHECK.test(errOut)) {
+          // The site's "confirm you're not a bot" check: said as it is, with its remedy (sign in
+          // from the app), instead of an unexplained failure.
+          const task = this.tasks.get(id);
+          if (task) { task.hasFatalError = true; task.fatalErrorCode = 'BOT_CHECK'; }
+          this.sendToWindow('download-error', { id, error: 'BOT_CHECK' });
         } else if (errOut.includes('HTTP Error 403') || errOut.includes('Forbidden') || errOut.includes('Unexpected response') || errOut.includes('access denied')) {
            const task = this.tasks.get(id);
            if (task) { task.hasFatalError = true; task.fatalErrorCode = options.useCookies ? 'PLATFORM_BLOCKED' : 'NEEDS_COOKIES'; }
