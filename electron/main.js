@@ -23,7 +23,7 @@ const { setupDvr, queuedLiveCheck } = require('./dvr');
 const { fetchTwitchFollows } = require('./twitch-follows');
 const binaries = require('./binaries');
 const { setupBackground, HIDDEN_FLAG } = require('./background');
-const { SiteLogin, SITES, browserUserAgent } = require('./site-login');
+const { SiteLogin, SITES, browserUserAgent, allowedInSignIn } = require('./site-login');
 const { applyMacMenu, windowChrome, offerMoveToApplications } = require('./mac-app');
 const { scheduleLeftoverCleanup } = require('./temp-cleanup');
 const { oldestRunStart } = require('./yt-dlp-runs');
@@ -106,6 +106,8 @@ function accountSession(site) {
   if (!configuredSessions.has(site)) {
     configuredSessions.add(site);
     ses.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
+    // A sign-in window never downloads anything.
+    ses.on('will-download', (event) => event.preventDefault());
     ses.setUserAgent(browserUserAgent(app.userAgentFallback));
   }
   return ses;
@@ -121,14 +123,31 @@ function createSignInWindow(site, ses) {
     backgroundColor: '#ffffff',
     webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, spellcheck: false },
   });
-  // Sign-in pages stay in this window and on https.
+  // Sign-in pages stay in this window, on the site and the accounts it signs in with. Any
+  // other https page opens in the browser, where its address shows (see allowedInSignIn).
+  const elsewhere = (url) => { if (/^https:\/\//i.test(url)) shell.openExternal(url).catch(() => {}); };
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//i.test(url)) win.loadURL(url);
+    if (allowedInSignIn(site, url)) win.loadURL(url);
+    else elsewhere(url);
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (event, url) => {
-    if (!/^https:\/\//i.test(url)) event.preventDefault();
-  });
+  const guard = (event, url) => {
+    if (allowedInSignIn(site, url)) return;
+    event.preventDefault();
+    elsewhere(url);
+  };
+  win.webContents.on('will-navigate', guard);
+  win.webContents.on('will-redirect', guard);
+  // The page cannot pose as another site: the title is the site's name and the host shown.
+  const showHost = () => {
+    if (win.isDestroyed()) return;
+    let host = '';
+    try { host = new URL(win.webContents.getURL()).hostname; } catch { /* not loaded yet */ }
+    win.setTitle(host ? `${SITES[site].label} — ${host}` : SITES[site].label);
+  };
+  win.webContents.on('page-title-updated', (event) => { event.preventDefault(); showHost(); });
+  win.webContents.on('did-navigate', showHost);
+  win.webContents.on('did-navigate-in-page', showHost);
   return win;
 }
 

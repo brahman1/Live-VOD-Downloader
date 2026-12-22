@@ -224,4 +224,26 @@ class SiteLogin {
   }
 }
 
-module.exports = { SiteLogin, SITES, siteForUrl, isSignedIn, toNetscape, parseNetscape, browserUserAgent };
+// Sites a sign-in may pass through: each site's own domains, and the accounts they let
+// people sign in with (Google, Apple, Facebook, X, Microsoft, LINE, Kakao, Naver). Any other
+// page opens in the user's browser instead, where its address can be seen: the sign-in
+// window has no address bar, so a link there must not lead to a look-alike login page.
+const IDENTITY_DOMAINS = [
+  'google.com', 'youtube.com', 'gstatic.com', 'apple.com', 'icloud.com', 'facebook.com', 'instagram.com',
+  'x.com', 'twitter.com', 'microsoft.com', 'microsoftonline.com', 'live.com', 'line.me', 'kakao.com', 'naver.com',
+  'tiktokv.com', 'twitch.tv', 'kick.com',
+];
+
+/** True when the sign-in window for this site may show this address. */
+function allowedInSignIn(site, url) {
+  let parsed;
+  try { parsed = new URL(url); } catch { return false; }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  const own = SITES[site] ? [...SITES[site].domains, ...(SITES[site].aliases || [])] : [];
+  // Google signs in on its country domains too (accounts.google.fr).
+  if (/(^|\.)google\.(com?\.)?[a-z]{2,3}$/.test(host)) return true;
+  return [...own, ...IDENTITY_DOMAINS].some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+module.exports = { SiteLogin, SITES, siteForUrl, isSignedIn, toNetscape, parseNetscape, browserUserAgent, allowedInSignIn };

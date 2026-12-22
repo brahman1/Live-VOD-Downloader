@@ -150,3 +150,25 @@ test('each account tells the interface which links it covers', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a sign-in window only shows the site and the accounts it signs in with', () => {
+  const { allowedInSignIn } = require('../electron/site-login');
+  for (const [site, url] of [
+    ['twitch', 'https://id.twitch.tv/oauth2/authorize'],
+    ['twitch', 'https://www.twitch.tv/login'],
+    ['youtube', 'https://accounts.google.com/v3/signin'],
+    ['youtube', 'https://accounts.google.fr/ServiceLogin'],
+    ['youtube', 'https://consent.youtube.com/m'],
+    ['tiktok', 'https://appleid.apple.com/auth/authorize'],
+    ['instagram', 'https://www.facebook.com/login/'],
+    ['facebook', 'https://fb.com/x'],
+  ]) assert.equal(allowedInSignIn(site, url), true, url);
+  for (const [site, url] of [
+    ['twitch', 'https://evil.example/login'],
+    ['twitch', 'https://twitch.tv.evil.example/login'],
+    ['youtube', 'https://google.com.evil.example/'],
+    ['twitch', 'http://www.twitch.tv/login'],
+    ['twitch', 'https://user:pass@www.twitch.tv/'],
+    ['twitch', 'javascript:alert(1)'],
+  ]) assert.equal(allowedInSignIn(site, url), false, url);
+});
