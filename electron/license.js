@@ -80,6 +80,17 @@ function sealOf(key, checkedAt, expiresAt) {
  * the Windows registry or the macOS keychain); the earliest date wins, so deleting
  * one copy or reinstalling does not start a new trial.
  */
+/** True for a folder that is itself, not a link or junction to another place. */
+function isPlainFolder(dir) {
+  try {
+    if (fs.lstatSync(dir).isSymbolicLink()) return false;
+    const norm = (value) => path.resolve(value).toLowerCase();
+    return norm(fs.realpathSync.native(dir)) === norm(dir);
+  } catch (_) {
+    return false;
+  }
+}
+
 class TrialClock {
   constructor({ store, userDataDir, platform = process.platform, env = process.env, now = Date.now, keychain }) {
     this.store = store;
@@ -92,6 +103,9 @@ class TrialClock {
       const candidate = path.join(env.PROGRAMDATA || 'C:\\ProgramData', 'LiveAndVODDownloader');
       try {
         fs.mkdirSync(candidate, { recursive: true });
+        // Every account can write in ProgramData: a folder made beforehand as a link (junction)
+        // elsewhere would have the app write there. Only a real folder is used.
+        if (!isPlainFolder(candidate)) throw new Error('LINKED_FOLDER');
         globalDir = candidate;
       } catch (_) {
         // ProgramData not writable (per-user install without admin rights).
@@ -126,7 +140,7 @@ class TrialClock {
     const time = this._time();
     const copies = [this.store.get('trial_started_at', 0)];
     try {
-      copies.push(JSON.parse(fs.readFileSync(this.globalFile, 'utf8')).startedAt);
+      if (!fs.lstatSync(this.globalFile).isSymbolicLink()) copies.push(JSON.parse(fs.readFileSync(this.globalFile, 'utf8')).startedAt);
     } catch (_) { /* no machine-wide copy yet */ }
     if (this.platform === 'win32') {
       try {
@@ -147,7 +161,12 @@ class TrialClock {
     this.store.set('trial_started_at', startedAt);
     try {
       fs.mkdirSync(path.dirname(this.globalFile), { recursive: true });
-      fs.writeFileSync(this.globalFile, JSON.stringify({ startedAt }));
+      // Written as a new file, never through a link left in its place.
+      try { if (fs.lstatSync(this.globalFile).isSymbolicLink()) fs.unlinkSync(this.globalFile); } catch (_) { /* none yet */ }
+      const tmp = `${this.globalFile}.${process.pid}.tmp`;
+      fs.rmSync(tmp, { force: true });
+      fs.writeFileSync(tmp, JSON.stringify({ startedAt }), { flag: 'wx' });
+      fs.renameSync(tmp, this.globalFile);
     } catch (_) { /* machine-wide copy is best effort */ }
     if (this.platform === 'win32') {
       try {
