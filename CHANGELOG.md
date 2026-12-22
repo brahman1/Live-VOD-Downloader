@@ -10,6 +10,9 @@
 - On TikTok's lists of lives (the LIVE page, a search for lives), the download button now sends the live under the pointer. It sent the address of the list, which Aval cannot record.
 - Several lives recorded at once in the same folder no longer get mixed up. A live showed the size of another download as its own progress, and stopping it could save the other download's data under its name. Each recording now follows its own file only.
 - A live recorded as "Audio only" and stopped by hand is saved as an MP3. It was saved as a video.
+- macOS and Linux: stopping a live whose recorder is stuck (a dead connection) no longer stays on "Finalizing" for ever. Aval asks again, then ends the recorder and saves what was recorded.
+- Sites that serve picture and sound separately without giving the picture's size (Coub) download again. Every quality failed with "Requested format is not available".
+- A torrent whose files you chose no longer leaves an ".aria2" file beside them.
 - A file whose server refuses many connections at once (answer 429 or 503) or cuts the connection is asked again after a short wait, over fewer connections, and keeps what was already received. The download failed at once.
 - When YouTube asks to confirm you are not a bot, Aval says so and tells you to sign in under Settings › Accounts. The preview spoke of a members-only content and the download ended with an unexplained error.
 
@@ -27,6 +30,9 @@ Extension 3.5.1: it comes with the app. Restart your browser (or reload the exte
 - Sur les listes de lives de TikTok (la page LIVE, une recherche de lives), le bouton de téléchargement envoie maintenant le live sous le pointeur. Il envoyait l'adresse de la liste, qu'Aval ne peut pas enregistrer.
 - Plusieurs lives enregistrés en même temps dans le même dossier ne se mélangent plus. Un live affichait la taille d'un autre téléchargement comme sa propre progression, et l'arrêter pouvait garder sous son nom les données de l'autre. Chaque enregistrement suit maintenant son propre fichier, et lui seul.
 - Un live enregistré en « Audio seul » et arrêté à la main est gardé en MP3. Il était gardé en vidéo.
+- macOS et Linux : arrêter un live dont l'enregistreur est bloqué (connexion morte) ne reste plus sur « Finalisation » sans fin. Aval redemande, puis termine l'enregistreur et garde ce qui est enregistré.
+- Les sites qui servent l'image et le son séparément sans annoncer la définition (Coub) se téléchargent de nouveau. Toutes les qualités échouaient avec « Requested format is not available ».
+- Un torrent dont vous avez choisi les fichiers ne laisse plus de fichier « .aria2 » à côté.
 - Un fichier dont le serveur refuse beaucoup de connexions à la fois (réponse 429 ou 503) ou coupe la connexion est redemandé après une courte attente, avec moins de connexions, et garde ce qui était déjà reçu. Le téléchargement échouait aussitôt.
 - Quand YouTube demande de confirmer que vous n'êtes pas un robot, Aval le dit et vous invite à vous connecter dans Paramètres › Comptes. L'aperçu parlait d'un contenu réservé aux membres et le téléchargement finissait sur une erreur sans explication.
 
