@@ -123,7 +123,9 @@ class YtDlpManager {
       // a downloaded program or shortcut runs (see web-mark.js).
       const destination = this.destinations.get(id);
       const referrer = task.options && task.options.rawHeaders && task.options.rawHeaders.referer;
-      const roots = [task.options && task.options.outputFolder, task.options && task.options.baseFolder, app.getPath('downloads')];
+      let downloads = '';
+      try { downloads = app.getPath('downloads'); } catch (_) { /* no Electron app (tests) */ }
+      const roots = [task.options && task.options.outputFolder, task.options && task.options.baseFolder, downloads];
       if (destination) markFromInternet(destination, { url: task.url, referrer }, { roots }).catch(() => {});
       this.sendToWindow('download-complete', { id });
     }
