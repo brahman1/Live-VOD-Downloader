@@ -1,12 +1,16 @@
 'use strict';
 
 // macOS update, after the disk image passed its SHA-256 check:
-// 1. the image is opened (hidden, read-only) and its Aval.app checked: signature intact, same
-//    Apple developer team as the running app, accepted by Gatekeeper (notarized);
-// 2. it is copied next to the running app (same disk, so the swap is a rename);
-// 3. once the app has quit, a small shell script swaps the two and starts the new one.
-// A build without a team (unsigned test build) is never replaced this way. Any failure is
-// thrown: the caller then opens the disk image in the Finder, for the usual drag.
+// 1. the image is opened (hidden, read-only) and its Aval.app checked: signed by Aval's own Apple
+//    developer team, under Aval's identifier, notarized, and of the version that was announced
+//    (an older Aval, signed too, would bring its old flaws back);
+// 2. it is copied next to the running app (same disk, so the swap is a rename) and checked again;
+// 3. once the app has quit, a small shell script checks the copy a last time, swaps the two and
+//    starts the new one.
+// The checksum comes from the same release as the image: the signature is what tells a genuine
+// update from a tampered release. An image that fails a check is REFUSED and must not be shown to
+// the user. When the image is good but cannot be installed from here (folder not writable, unsigned
+// test build), the error has `imageChecked`: the caller opens it in the Finder, for the usual drag.
 
 const fs = require('fs');
 const os = require('os');
@@ -20,7 +24,17 @@ const run = (command, args) => new Promise((resolve, reject) => {
   });
 });
 
-const teamOf = (codesignDetails) => (/^TeamIdentifier=([A-Z0-9]{10})$/m.exec(String(codesignDetails || '')) || [])[1] || null;
+const TEAM_ID = '85S9R3PNJT';
+const APP_ID = 'com.brahim.liveandvoddownloader';
+const APP_NAME = 'Aval.app';
+// Evaluated by codesign itself. Its printed details are never parsed: they include the app's path,
+// so a bundle with a line break in its name could pretend to be from any team.
+const REQUIREMENT = `anchor apple generic and certificate leaf[subject.OU] = "${TEAM_ID}" and identifier "${APP_ID}"`;
+
+const verifyArgs = (bundle) => ['--verify', '--deep', '--strict', `-R=${REQUIREMENT}`, bundle];
+
+/** True when this bundle is Aval, signed by its own team and intact. */
+const isOwnApp = (bundle, runFn = run) => runFn('/usr/bin/codesign', verifyArgs(bundle)).then(() => true, () => false);
 
 /** The running .app bundle, from the executable's path (…/Aval.app/Contents/MacOS/Aval). */
 function currentBundle(execPath = process.execPath) {
@@ -29,28 +43,44 @@ function currentBundle(execPath = process.execPath) {
   return index < 0 ? null : execPath.slice(0, index + 4);
 }
 
-/** Checks the new app inside the disk image and copies it next to the running one. */
-async function stageUpdate({ dmg, appPath = currentBundle(), runFn = run, tmpDir = os.tmpdir() }) {
-  if (!appPath) throw new Error('NOT_A_BUNDLE');
-  // A standard account cannot replace an app in /Applications: the disk image is opened instead.
-  try { fs.accessSync(path.dirname(appPath), fs.constants.W_OK); } catch (_) { throw new Error('FOLDER_NOT_WRITABLE'); }
-  const currentTeam = teamOf(await runFn('/usr/bin/codesign', ['-dv', appPath]).catch(error => error.output));
-  if (!currentTeam) throw new Error('UNSIGNED_APP');
+/** An error raised once the image is known to be genuine: it may be opened in the Finder. */
+const checkedError = (message) => Object.assign(new Error(message), { imageChecked: true });
 
+/** Throws unless the bundle is Aval's, notarized, and of this version. */
+async function checkApp(bundle, version, runFn) {
+  if (!fs.lstatSync(bundle).isDirectory()) throw new Error('NOT_A_BUNDLE_IN_IMAGE');
+  if (!await isOwnApp(bundle, runFn)) throw new Error('OTHER_DEVELOPER');
+  // Notarized and accepted, as if the user had opened it.
+  await runFn('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle]);
+  // Read after the signature check, which covers Info.plist.
+  const found = (await runFn('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', path.join(bundle, 'Contents', 'Info.plist')])).trim();
+  if (!version || found !== version) throw new Error(`OTHER_VERSION (${found.slice(0, 40)})`);
+}
+
+/** Checks the new app inside the disk image and copies it next to the running one. */
+async function stageUpdate({ dmg, version, appPath = currentBundle(), runFn = run, tmpDir = os.tmpdir() }) {
   const mount = fs.mkdtempSync(path.join(tmpDir, 'aval-dmg-'));
-  await runFn('/usr/bin/hdiutil', ['attach', dmg, '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mount]);
   try {
-    const name = fs.readdirSync(mount).find(entry => entry.endsWith('.app'));
-    if (!name) throw new Error('NO_APP_IN_IMAGE');
-    const source = path.join(mount, name);
-    await runFn('/usr/bin/codesign', ['--verify', '--deep', '--strict', source]);
-    const newTeam = teamOf(await runFn('/usr/bin/codesign', ['-dv', source]));
-    if (newTeam !== currentTeam) throw new Error('OTHER_DEVELOPER');
-    // Notarized and accepted, as if the user had opened it.
-    await runFn('/usr/sbin/spctl', ['--assess', '--type', 'execute', source]);
+    await runFn('/usr/bin/hdiutil', ['attach', dmg, '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mount]);
+    const source = path.join(mount, APP_NAME);
+    if (!fs.existsSync(source)) throw new Error('NO_APP_IN_IMAGE');
+    await checkApp(source, version, runFn);
+
+    // The image is genuine. From here on, a failure leaves the usual drag as a way out.
+    if (!appPath) throw checkedError('NOT_A_BUNDLE');
+    // A standard account cannot replace an app in /Applications.
+    try { fs.accessSync(path.dirname(appPath), fs.constants.W_OK); } catch (_) { throw checkedError('FOLDER_NOT_WRITABLE'); }
+    if (!await isOwnApp(appPath, runFn)) throw checkedError('UNSIGNED_APP');
     const staged = path.join(path.dirname(appPath), `.${path.basename(appPath, '.app')}-update.app`);
-    fs.rmSync(staged, { recursive: true, force: true });
-    await runFn('/usr/bin/ditto', [source, staged]);
+    try {
+      fs.rmSync(staged, { recursive: true, force: true });
+      await runFn('/usr/bin/ditto', [source, staged]);
+      // The folder is open to every administrator of this Mac: the copy is checked too.
+      if (!await isOwnApp(staged, runFn)) throw new Error('COPY_NOT_INTACT');
+    } catch (error) {
+      try { fs.rmSync(staged, { recursive: true, force: true }); } catch (_) { /* never used: the swap checks it */ }
+      throw checkedError(error.message);
+    }
     return { appPath, staged };
   } finally {
     await runFn('/usr/bin/hdiutil', ['detach', mount, '-quiet'])
@@ -59,19 +89,21 @@ async function stageUpdate({ dmg, appPath = currentBundle(), runFn = run, tmpDir
   }
 }
 
-// Waits for the app to quit, swaps the bundles, starts the new one. If the swap fails half-way
-// the old app is put back, so there is always an Aval to open.
+// Waits for the app to quit, checks the copy a last time (it may have waited there), swaps the
+// bundles, starts the new one. If the check or the swap fails, the old app stays or is put back,
+// so there is always an Aval to open.
 const SWAP_SCRIPT = [
   'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done',
   'old="$2.old.$$"',
-  'if mv "$2" "$old" && mv "$3" "$2"; then rm -rf "$old"; else [ -d "$old" ] && [ ! -d "$2" ] && mv "$old" "$2"; rm -rf "$3"; fi',
+  'if ! "$5" --verify --deep --strict "-R=$6" "$3"; then rm -rf "$3"',
+  'elif mv "$2" "$old" && mv "$3" "$2"; then rm -rf "$old"; else [ -d "$old" ] && [ ! -d "$2" ] && mv "$old" "$2"; rm -rf "$3"; fi',
   '"$4" "$2"',
 ].join('\n');
 
 /** Starts the swap, which waits in the background for this app to quit. */
-function scheduleSwap({ appPath, staged, pid = process.pid, spawnFn = spawn, opener = '/usr/bin/open' }) {
-  const child = spawnFn('/bin/sh', ['-c', SWAP_SCRIPT, 'aval-update', String(pid), appPath, staged, opener], { detached: true, stdio: 'ignore' });
+function scheduleSwap({ appPath, staged, pid = process.pid, spawnFn = spawn, opener = '/usr/bin/open', codesign = '/usr/bin/codesign' }) {
+  const child = spawnFn('/bin/sh', ['-c', SWAP_SCRIPT, 'aval-update', String(pid), appPath, staged, opener, codesign, REQUIREMENT], { detached: true, stdio: 'ignore' });
   child.unref();
 }
 
-module.exports = { stageUpdate, scheduleSwap, currentBundle, teamOf, run, SWAP_SCRIPT };
+module.exports = { stageUpdate, scheduleSwap, currentBundle, isOwnApp, run, SWAP_SCRIPT, REQUIREMENT, TEAM_ID };

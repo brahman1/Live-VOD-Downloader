@@ -5,71 +5,187 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
-const { stageUpdate, scheduleSwap, currentBundle, teamOf } = require('../electron/mac-update');
+const { spawn, spawnSync, execFileSync } = require('child_process');
+const { stageUpdate, scheduleSwap, currentBundle, isOwnApp, REQUIREMENT } = require('../electron/mac-update');
+const { AppUpdater } = require('../electron/app-updater');
+const { trimInfoPlist } = require('../scripts/after-pack');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aval-mac-update-'));
-const SIGNED = (team) => `Executable=/x\nIdentifier=com.brahim.liveandvoddownloader\nTeamIdentifier=${team}\n`;
 
-/** Stand-in for codesign, hdiutil, spctl and ditto: `newTeam` signs the app in the image. */
-function tools({ currentTeam = 'ABCDE12345', newTeam = 'ABCDE12345', gatekeeper = true } = {}) {
+/** Stand-in for codesign, hdiutil, spctl, plutil and ditto. */
+function tools({ genuineImage = true, genuineApp = true, genuineCopy = true, gatekeeper = true, version = '1.7.7', name = 'Aval.app', link = false } = {}) {
   const calls = [];
   const runFn = async (command, args) => {
-    calls.push([path.basename(command), args[0]]);
-    if (command.endsWith('codesign') && args[0] === '-dv') {
-      const team = args[1].includes('aval-dmg-') ? newTeam : currentTeam;
-      if (!team) throw Object.assign(new Error('not signed'), { output: 'code object is not signed at all' });
-      return SIGNED(team);
+    const tool = path.basename(command);
+    calls.push(`${tool} ${args[0]}`);
+    if (tool === 'codesign') {
+      assert.deepEqual(args.slice(0, -1), ['--verify', '--deep', '--strict', `-R=${REQUIREMENT}`], 'codesign itself checks who signed');
+      const target = args[args.length - 1];
+      const good = target.includes('aval-dmg-') ? genuineImage : target.endsWith('-update.app') ? genuineCopy : genuineApp;
+      if (!good) throw new Error('does not satisfy its designated requirement');
     }
-    if (command.endsWith('hdiutil') && args[0] === 'attach') fs.mkdirSync(path.join(args[args.length - 1], 'Aval.app', 'Contents'), { recursive: true });
-    if (command.endsWith('spctl') && !gatekeeper) throw new Error('rejected');
-    if (command.endsWith('ditto')) fs.cpSync(args[0], args[1], { recursive: true });
+    if (tool === 'hdiutil' && args[0] === 'attach') {
+      const app = path.join(args[args.length - 1], name);
+      if (link) fs.symlinkSync(os.tmpdir(), app); else fs.mkdirSync(path.join(app, 'Contents'), { recursive: true });
+    }
+    if (tool === 'hdiutil' && args[0] === 'detach') fs.rmSync(path.join(args[1], name), { recursive: true, force: true });
+    if (tool === 'spctl' && !gatekeeper) throw new Error('rejected');
+    if (tool === 'plutil') return `${version}\n`;
+    if (tool === 'ditto') fs.cpSync(args[0], args[1], { recursive: true });
     return '';
   };
   return { runFn, calls };
 }
 
-test('the running bundle and the signing team are read from what macOS says', () => {
+test('the running bundle is read from the path, its signer from codesign\'s own verdict', async () => {
   assert.equal(currentBundle('/Applications/Aval.app/Contents/MacOS/Aval'), '/Applications/Aval.app');
   assert.equal(currentBundle('/usr/local/bin/node'), null);
-  assert.equal(teamOf(SIGNED('85S9R3PNJT')), '85S9R3PNJT');
-  assert.equal(teamOf('TeamIdentifier=not set'), null);
+  assert.match(REQUIREMENT, /^anchor apple generic and certificate leaf\[subject\.OU\] = "85S9R3PNJT" and identifier "com\.brahim\.liveandvoddownloader"$/);
+  assert.equal(await isOwnApp('/x/Aval.app', async () => ''), true);
+  assert.equal(await isOwnApp('/x/Aval.app', async () => { throw new Error('no'); }), false);
 });
 
-test('an image signed by the same team is checked and staged next to the app', async () => {
+test('a bundle whose name imitates codesign\'s output is not ours', { skip: process.platform !== 'darwin' }, async () => {
   const dir = tmp();
   try {
-    const appPath = path.join(dir, 'Aval.app');
-    fs.mkdirSync(appPath);
-    const { runFn, calls } = tools();
-    const result = await stageUpdate({ dmg: '/tmp/Aval_macOS_arm64.dmg', appPath, runFn, tmpDir: dir });
-    assert.equal(result.staged, path.join(dir, '.Aval-update.app'));
-    assert.ok(fs.existsSync(path.join(result.staged, 'Contents')));
-    assert.deepEqual(calls.map(([tool, first]) => `${tool} ${first}`), [
-      'codesign -dv', 'hdiutil attach', 'codesign --verify', 'codesign -dv', 'spctl --assess', 'ditto ' + calls[5][1], 'hdiutil detach',
-    ]);
+    const app = path.join(dir, 'x\nTeamIdentifier=85S9R3PNJT\n.app');
+    fs.mkdirSync(path.join(app, 'Contents', 'MacOS'), { recursive: true });
+    fs.copyFileSync('/usr/bin/true', path.join(app, 'Contents', 'MacOS', 't'));
+    fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>t</string>'
+      + '<key>CFBundleIdentifier</key><string>com.brahim.liveandvoddownloader</string></dict></plist>');
+    execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', app], { stdio: 'ignore' });
+    execFileSync('/usr/bin/codesign', ['--verify', '--strict', app]);
+    assert.equal(await isOwnApp(app), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('another signer, a refusal by Gatekeeper or an unsigned app: nothing is staged', async () => {
+test('a genuine image of the announced version is checked, copied next to the app and checked again', async () => {
+  const dir = tmp();
+  try {
+    const appPath = path.join(dir, 'Aval.app');
+    fs.mkdirSync(appPath);
+    const { runFn, calls } = tools();
+    const result = await stageUpdate({ dmg: '/tmp/Aval_macOS_arm64.dmg', version: '1.7.7', appPath, runFn, tmpDir: dir });
+    assert.equal(result.staged, path.join(dir, '.Aval-update.app'));
+    assert.ok(fs.existsSync(path.join(result.staged, 'Contents')));
+    assert.deepEqual(calls.map(call => call.split(' ')[0]), ['hdiutil', 'codesign', 'spctl', 'plutil', 'codesign', 'ditto', 'codesign', 'hdiutil']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a suspicious image is refused, a good one that cannot be installed may be opened', async () => {
   const dir = tmp();
   try {
     const appPath = path.join(dir, 'Aval.app');
     fs.mkdirSync(appPath);
     const cases = [
-      [{ newTeam: 'ZZZZZ99999' }, /OTHER_DEVELOPER/],
-      [{ gatekeeper: false }, /rejected/],
-      [{ currentTeam: null }, /UNSIGNED_APP/],
+      // Refused: never shown to the user, whatever the state of the running app.
+      [{ genuineImage: false }, /OTHER_DEVELOPER/, false],
+      [{ genuineImage: false, genuineApp: false }, /OTHER_DEVELOPER/, false],
+      [{ gatekeeper: false }, /rejected/, false],
+      [{ version: '1.7.3' }, /OTHER_VERSION/, false],
+      [{ name: 'Other.app' }, /NO_APP_IN_IMAGE/, false],
+      [{ link: true }, /NOT_A_BUNDLE_IN_IMAGE/, false],
+      // The image is good: the usual drag is still possible.
+      [{ genuineApp: false }, /UNSIGNED_APP/, true],
+      [{ genuineCopy: false }, /COPY_NOT_INTACT/, true],
+      [{}, /FOLDER_NOT_WRITABLE/, true, path.join(dir, 'missing', 'Aval.app')],
+      [{ genuineImage: false }, /OTHER_DEVELOPER/, false, path.join(dir, 'missing', 'Aval.app')],
+      [{}, /NOT_A_BUNDLE$/, true, null],
     ];
-    await assert.rejects(stageUpdate({ dmg: '/tmp/x.dmg', appPath: path.join(dir, 'missing', 'Aval.app'), runFn: tools().runFn, tmpDir: dir }), /FOLDER_NOT_WRITABLE/);
-    for (const [options, error] of cases) {
+    for (const [options, message, imageChecked, at = appPath] of cases) {
       const { runFn, calls } = tools(options);
-      await assert.rejects(stageUpdate({ dmg: '/tmp/x.dmg', appPath, runFn, tmpDir: dir }), error);
+      await assert.rejects(stageUpdate({ dmg: '/tmp/x.dmg', version: '1.7.7', appPath: at, runFn, tmpDir: dir }), (error) => {
+        assert.match(error.message, message);
+        assert.equal(Boolean(error.imageChecked), imageChecked, error.message);
+        return true;
+      });
       assert.equal(fs.existsSync(path.join(dir, '.Aval-update.app')), false);
-      if (options.currentTeam !== null) assert.ok(calls.some(([tool, first]) => tool === 'hdiutil' && first === 'detach'), 'the image is always closed');
+      assert.ok(calls.includes('hdiutil detach'), 'the image is always closed');
     }
+    await assert.rejects(stageUpdate({ dmg: '/tmp/x.dmg', appPath, runFn: tools().runFn, tmpDir: dir }), /OTHER_VERSION/, 'no announced version: refused');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the updater deletes a refused image and opens only a checked one', async () => {
+  const dir = tmp();
+  try {
+    const attempt = async (error) => {
+      const file = path.join(dir, 'Aval_macOS_arm64.dmg');
+      fs.writeFileSync(file, 'image');
+      const sent = [];
+      const opened = [];
+      const asked = [];
+      const updater = new AppUpdater({
+        getWindow: () => ({ isDestroyed: () => false, webContents: { send: (channel, payload) => sent.push([channel, payload]) } }),
+        launch: async (target) => { opened.push(target); return ''; },
+        macInstaller: { stageUpdate: async (options) => { asked.push(options); throw error; }, scheduleSwap: () => assert.fail('nothing to swap') },
+      });
+      updater.updateFilePath = file;
+      updater.updateVersion = '1.7.7';
+      // Outside Electron there is no app to quit: reaching that point is the accepted path.
+      const quits = await updater._installMac(file).then(() => false, (e) => e instanceof TypeError);
+      assert.deepEqual(asked, [{ dmg: file, version: '1.7.7' }]);
+      const marked = process.platform === 'darwin' && fs.existsSync(file) && spawnSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', file]).status === 0;
+      return { errors: sent.filter(([channel]) => channel === 'app-update-error'), opened: opened.length, kept: fs.existsSync(file), quits, marked };
+    };
+    assert.deepEqual(await attempt(new Error('OTHER_DEVELOPER')),
+      { errors: [['app-update-error', 'UPDATE_REFUSED']], opened: 0, kept: false, quits: false, marked: false });
+    assert.deepEqual(await attempt(Object.assign(new Error('FOLDER_NOT_WRITABLE'), { imageChecked: true })),
+      { errors: [], opened: 1, kept: true, quits: true, marked: process.platform === 'darwin' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the entitlements never let foreign code into Aval', () => {
+  for (const name of ['entitlements.mac.plist', 'entitlements.mac.inherit.plist']) {
+    const keys = [...fs.readFileSync(path.join(__dirname, '..', 'build', name), 'utf8').matchAll(/<key>([^<]+)<\/key>/g)].map(match => match[1]);
+    assert.deepEqual(keys.filter(key => key.includes('.cs.')), ['com.apple.security.cs.allow-jit'], name);
+  }
+});
+
+test('Info.plist loses what Aval never uses, and nothing else', { skip: process.platform !== 'darwin' }, () => {
+  const dir = tmp();
+  try {
+    const app = path.join(dir, 'Aval.app');
+    fs.mkdirSync(path.join(app, 'Contents'), { recursive: true });
+    const plist = path.join(app, 'Contents', 'Info.plist');
+    fs.writeFileSync(plist, '<?xml version="1.0"?><plist version="1.0"><dict><key>NSCameraUsageDescription</key><string>x</string>'
+      + '<key>NSAppleEventsUsageDescription</key><string>kept</string><key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/>'
+      + '<key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>');
+    trimInfoPlist(app);
+    trimInfoPlist(app);
+    assert.deepEqual(JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' })),
+      { NSAppleEventsUsageDescription: 'kept', NSAppTransportSecurity: { NSAllowsLocalNetworking: true } });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a copy changed while it waited is not put in place', { skip: process.platform === 'win32' }, async () => {
+  const dir = tmp();
+  try {
+    const appPath = path.join(dir, 'Aval.app');
+    const staged = path.join(dir, '.Aval-update.app');
+    for (const [folder, text] of [[appPath, 'old'], [staged, 'tampered']]) { fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, 'version'), text); }
+    const opened = path.join(dir, 'opened');
+    const opener = path.join(dir, 'opener.sh');
+    fs.writeFileSync(opener, `#!/bin/sh\necho "$1" > '${opened}'\n`, { mode: 0o755 });
+    const refuse = path.join(dir, 'refuse.sh');
+    fs.writeFileSync(refuse, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const gone = spawn('/bin/sleep', ['0']);
+    await new Promise(r => gone.on('exit', r));
+    scheduleSwap({ appPath, staged, pid: gone.pid, opener, codesign: refuse });
+    for (let i = 0; i < 40 && !fs.existsSync(opened); i++) await new Promise(r => setTimeout(r, 100));
+    assert.equal(fs.readFileSync(path.join(appPath, 'version'), 'utf8'), 'old');
+    assert.equal(fs.existsSync(staged), false);
+    assert.equal(fs.readFileSync(opened, 'utf8').trim(), appPath, 'the old app starts again');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -88,7 +204,9 @@ test('the swap waits for the app to quit, then puts the new app in its place', {
     const opened = path.join(dir, 'opened');
     const opener = path.join(dir, 'opener.sh');
     fs.writeFileSync(opener, `#!/bin/sh\necho "$1" > '${opened}'\n`, { mode: 0o755 });
-    scheduleSwap({ appPath, staged, pid: app.pid, opener });
+    const accept = path.join(dir, 'accept.sh');
+    fs.writeFileSync(accept, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    scheduleSwap({ appPath, staged, pid: app.pid, opener, codesign: accept });
     await new Promise(r => setTimeout(r, 400));
     assert.equal(fs.readFileSync(path.join(appPath, 'version'), 'utf8'), 'old', 'nothing moves while the app runs');
     await new Promise(r => app.on('exit', r));

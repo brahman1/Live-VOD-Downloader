@@ -16,7 +16,7 @@ const { verifyFile } = require('./checksum');
 const { grabSite } = require('./site-grabber');
 const { BridgeServer, sanitizeLinks } = require('./bridge-server');
 const { NativeBridge, toNetscape, cleanCookies } = require('./native-bridge');
-const { SafariPairing, SharedSessions, TEAM_ID } = require('./safari-link');
+const { SafariPairing, SharedSessions } = require('./safari-link');
 const macUpdate = require('./mac-update');
 const { installNativeHost, isAllowedCaller } = require('./native-setup');
 const { setupDesktopIntegration } = require('./desktop-integration');
@@ -802,9 +802,7 @@ app.whenReady().then(async () => {
         getPairing: () => ({ token: bridge.tokenForExtension(), port: bridge.port, language: getSettings().language }),
         isOwnBuild: async () => {
           const bundle = app.isPackaged ? macUpdate.currentBundle() : null;
-          if (!bundle) return false;
-          const details = await macUpdate.run('/usr/bin/codesign', ['-dv', bundle]).catch(error => error.output);
-          return macUpdate.teamOf(details) === TEAM_ID;
+          return bundle ? macUpdate.isOwnApp(bundle) : false;
         },
         log: (message) => console.log(`[Safari] ${message}`),
       });

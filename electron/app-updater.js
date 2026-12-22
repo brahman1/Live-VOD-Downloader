@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { linuxPackageKind, replaceAppImage } = require('./linux-desktop');
 const { verifyRelease } = require('./update-signature');
+const { markFromInternet } = require('./web-mark');
 
 const WEBSITE_URL = 'https://avaldownloader.com/';
 const RELEASES_API = 'https://api.github.com/repos/brahman1/DownloaderWebSite/releases/latest';
@@ -327,17 +328,28 @@ class AppUpdater {
   }
 
   /**
-   * macOS: the new Aval.app replaces this one and starts by itself. If it cannot (not in a
-   * folder the user may write to, a test build, a signature that does not match...), the disk
-   * image opens in the Finder for the usual drag to Applications. Either way the app quits.
+   * macOS: the new Aval.app replaces this one and starts by itself. If the image is genuine but
+   * cannot be installed from here (a folder the user may not write to, a test build...), it opens
+   * in the Finder for the usual drag to Applications. An image that fails a check (another
+   * developer, a broken signature, another version) is deleted, never shown: the app stays open.
    */
   async _installMac(file) {
     try {
-      const staged = await this.macInstaller.stageUpdate({ dmg: file });
+      const staged = await this.macInstaller.stageUpdate({ dmg: file, version: this.updateVersion });
       this._log('Update checked and ready: Aval restarts');
       this.macInstaller.scheduleSwap(staged);
     } catch (error) {
+      if (!error.imageChecked) {
+        this._log(`Update refused (${error.message}): the file is deleted`);
+        fs.rmSync(file, { force: true });
+        this.updateFilePath = null;
+        this._send('app-update-error', 'UPDATE_REFUSED');
+        return;
+      }
       this._log(`Installing by itself is not possible (${error.message}): opening the disk image`);
+      // Dragged by hand, the new app is checked by the Mac like any download. (Not before: an app
+      // Aval installs itself must not start with the "downloaded from the internet" question.)
+      await markFromInternet(file, { url: this.latest && this.latest.downloadUrl }).catch(() => 0);
       // shell.openPath answers with an error text: then the image is at least shown in the Finder.
       const failed = await Promise.resolve(this.launch(file)).catch(() => 'failed');
       if (failed) shell.showItemInFolder(file);
