@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const { USER_AGENTS } = require('./user-agents');
 const { isDownloadLink } = require('./url-router');
+const { privateArgs } = require('./private-config');
 
 // A picture shown in the window is a web address or nothing: a site could otherwise name a
 // file on a network share (file://server/...), which Windows would open with the user's login.
@@ -55,7 +56,17 @@ class MediaTools {
               }
           }
 
-          const proc = trackRun(spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, args)));
+          // The browser's session for this link, sent by the extension with it. yt-dlp keeps a
+          // Cookie header to the site of the link; it stays off the command line (private-config.js).
+          let hidden = { args: [], dispose: () => {} };
+          if (typeof options.customCookies === 'string' && options.customCookies && options.customCookies.length <= 16384) {
+              hidden = privateArgs(['--add-header', `Cookie: ${options.customCookies.replace(/[\r\n]/g, '')}`]);
+              usedCookies = true;
+          }
+
+          const proc = trackRun(spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, [...hidden.args, ...args])));
+          proc.on('close', hidden.dispose);
+          proc.on('error', hidden.dispose);
           let output = '';
           let errOutput = '';
           

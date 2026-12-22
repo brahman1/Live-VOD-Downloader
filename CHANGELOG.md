@@ -27,7 +27,11 @@
 - Windows and Linux: Aval now updates yt-dlp itself and only installs a version that carries yt-dlp's own signature. At each start, the download engines are checked before they are used.
 - With a proxy set, thumbnails, avatars, the sign-in windows and the list of followed Twitch channels now go through it too.
 
+### Changed
+- A video or a live sent from the browser extension now opens in the add bar with the same choices as a pasted link: format, quality, video or live, destination folder. It used to start at once in the best quality.
+
 ### Fixed
+- The Channels tab only imported the first 100 channels you follow on Twitch. It now reads up to 200, and says how many are left when you follow more.
 - A download taken over from the browser could end as a tiny file that would not open, when the site answered with a waiting page or an anti-robot check instead of the file (seen with VLC's download page and one of its mirrors). Aval now fetches the file from the address the browser was really receiving it from, or asks again in a way such sites accept, and never shows a web page as a finished download.
 - Chrome, Brave and Edge no longer open their own "Save as" box for a download that Aval takes over: there is one question, in Aval. If you answer no within a few seconds, the browser goes on with the download itself.
 
@@ -62,7 +66,11 @@ Extension 3.5.0: it comes with the app. Restart your browser (or reload the exte
 - Windows et Linux : Aval met maintenant yt-dlp à jour lui-même et n'installe qu'une version qui porte la signature de yt-dlp. À chaque démarrage, les moteurs de téléchargement sont vérifiés avant d'être utilisés.
 - Avec un proxy, les miniatures, les avatars, les fenêtres de connexion et la liste des chaînes Twitch suivies passent maintenant par lui aussi.
 
+### Modifié
+- Une vidéo ou un live envoyé depuis l'extension du navigateur s'ouvre maintenant dans la barre d'ajout, avec les mêmes choix qu'un lien collé : format, qualité, vidéo ou live, dossier de destination. Avant, le téléchargement partait tout de suite en meilleure qualité.
+
 ### Corrigé
+- L'onglet Chaînes n'importait que les 100 premières chaînes suivies sur Twitch. Il en lit maintenant jusqu'à 200, et dit combien il en reste quand vous en suivez davantage.
 - Un téléchargement repris depuis le navigateur pouvait finir en un tout petit fichier impossible à ouvrir, quand le site répondait par une page d'attente ou une vérification anti-robot au lieu du fichier (vu sur la page de téléchargement de VLC et l'un de ses miroirs). Aval récupère maintenant le fichier à l'adresse d'où le navigateur le recevait vraiment, ou le redemande d'une façon que ces sites acceptent, et ne présente jamais une page web comme un téléchargement terminé.
 - Chrome, Brave et Edge n'ouvrent plus leur propre boîte « Enregistrer sous » pour un téléchargement qu'Aval reprend : une seule question, dans Aval. Si vous répondez non dans les secondes qui suivent, le navigateur reprend le téléchargement lui-même.
 

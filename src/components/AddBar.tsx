@@ -15,8 +15,11 @@ interface AddBarProps {
   defaultFolder: string;
   licenseStatus?: string;
   onOpenLicense?: () => void;
-  /** Link handed over from outside (clipboard monitor); checked right away. */
-  incomingUrl?: { url: string; nonce: number } | null;
+  /**
+   * Link handed over from outside (clipboard monitor, browser extension); checked right away.
+   * cookies: the browser's session for that link, when the extension sent it along.
+   */
+  incomingUrl?: { url: string; nonce: number; cookies?: string } | null;
   /** Output format chosen in the settings. */
   defaultProfile?: OutputProfile;
   onOpenBatch: () => void;
@@ -97,6 +100,8 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
   }, [isFree, resolution]);
   const [cookieBrowser, setCookieBrowser] = useState<string>('none');
   const [cookieFilePath, setCookieFilePath] = useState<string>('');
+  // The browser's session that came with the link from the extension: for that link only.
+  const [browserCookies, setBrowserCookies] = useState('');
   const useCookies = cookieBrowser !== 'none' && (cookieBrowser !== 'file' || Boolean(cookieFilePath));
   const [ghostMode, setGhostMode] = useState(false);
   const [relentlessMode, setRelentlessMode] = useState(false);
@@ -161,7 +166,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
   };
 
   // cookies: retry with a browser (or cookies.txt) chosen from the error box, before state updates land.
-  const handleURLComplete = async (targetUrl: string, cookies?: { browser: string; filePath?: string }) => {
+  const handleURLComplete = async (targetUrl: string, cookies?: { browser: string; filePath?: string }, session: string = browserCookies) => {
     if (!targetUrl || !window.electronAPI?.getVideoInfo) return;
     const browser = cookies ? cookies.browser : cookieBrowser;
     const filePath = cookies ? (cookies.filePath || '') : cookieFilePath;
@@ -182,6 +187,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
       }
       let data: VideoMetadata = await window.electronAPI.getVideoInfo(targetUrl, {
         useCookies: withCookies, cookieBrowser: browser, cookieFilePath: filePath,
+        ...(session ? { customCookies: session } : {}),
       });
       // A browser picked for an earlier link stays selected. If its cookies cannot be read,
       // most links (public videos) work without them: try that before showing an error.
@@ -234,6 +240,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
 
   const reset = () => {
     setUrl('');
+    setBrowserCookies('');
     setMetadata(null);
     setFileProbe(null);
     setCheckError(null);
@@ -243,20 +250,23 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
 
   const handleUrlChange = (value: string) => {
     setUrl(value);
+    // Another address: the session that came with the previous one does not follow.
+    setBrowserCookies('');
     setMetadata(null);
     setFileProbe(null);
     setCheckError(null);
     setRelentlessMode(false);
   };
 
-  const acceptLink = (link: string) => {
+  const acceptLink = (link: string, session = '') => {
     onLinkReceived?.();
     setUrl(link);
-    handleURLComplete(link);
+    setBrowserCookies(session);
+    handleURLComplete(link, undefined, session);
   };
 
   useEffect(() => {
-    if (incomingUrl) acceptLink(incomingUrl.url);
+    if (incomingUrl) acceptLink(incomingUrl.url, incomingUrl.cookies || '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingUrl]);
 
@@ -288,6 +298,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
       thumbnail: metadata.thumbnail || undefined,
       rawUrl: metadata.rawUrl,
       cookies: metadata.cookies,
+      ...(browserCookies ? { customCookies: browserCookies, includeBrowserSession: true } : {}),
     });
     reset();
   };
@@ -551,6 +562,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
               <div className="flex items-center flex-wrap gap-1.5 mt-1">
                 {metadata.extractor && <Tag className="capitalize">{metadata.extractor}</Tag>}
                 {inferredType !== 'live' && metadata.filesize ? <Tag>~{formatBytes(metadata.filesize, language)}</Tag> : null}
+                {browserCookies && <span title={t('BROWSER_SESSION_HINT')}><Tag>{t('BROWSER_SESSION_TAG')}</Tag></span>}
               </div>
               <div className="mt-2">
                 <Segmented

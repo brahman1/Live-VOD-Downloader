@@ -182,7 +182,7 @@ export default function App() {
   const [afterDoneLeft, setAfterDoneLeft] = useState(0);
   const [clipboardOffer, setClipboardOffer] = useState<{ url: string; kind: string } | null>(null);
   // A link handed to the link bar from outside (clipboard); nonce re-triggers the same URL.
-  const [incomingUrl, setIncomingUrl] = useState<{ url: string; nonce: number } | null>(null);
+  const [incomingUrl, setIncomingUrl] = useState<{ url: string; nonce: number; cookies?: string } | null>(null);
 
   const t: Translator = (key) => {
     const texts = locales[language] as Record<string, string>;
@@ -355,7 +355,15 @@ export default function App() {
       }));
 
       unsubscribers.push(apiAny.onExtensionIntercept?.((data: any) => {
-        setInterceptedVideo(data);
+        // A video page gets the same choices as a pasted link (format, quality, folder): it goes
+        // to the add bar, with the browser's session when the extension sent it. A stream picked
+        // in the page is one file as it is: it is only confirmed.
+        if (data && data.mode !== 'direct') {
+          setInterceptedVideo(null);
+          setIncomingUrl({ url: data.pageUrl || data.url, nonce: Date.now(), cookies: data.cookies || '' });
+        } else {
+          setInterceptedVideo(data);
+        }
       }));
 
       unsubscribers.push(window.electronAPI.onBrowserLinks?.((data) => {
