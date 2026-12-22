@@ -27,6 +27,7 @@ const { SiteLogin, SITES, browserUserAgent } = require('./site-login');
 const { applyMacMenu, windowChrome, offerMoveToApplications } = require('./mac-app');
 const { scheduleLeftoverCleanup } = require('./temp-cleanup');
 const { oldestRunStart } = require('./yt-dlp-runs');
+const { markFromInternet, isRisky } = require('./web-mark');
 
 // The installed app does not start with debugging switches: they would let anyone drive it from
 // outside (the licence included). Development runs keep them.
@@ -372,6 +373,27 @@ function taskDestination(id) {
 ipcMain.handle('open-task-file', async (_event, id) => {
   const destination = taskDestination(id);
   if (!destination) return { success: false, error: 'FILE_NOT_FOUND' };
+  // A downloaded program or shortcut (a "Facture.pdf.lnk" shows as "Facture.pdf"): say what
+  // it is before it runs, and make sure the system's own warning applies too.
+  const record = taskStore.get(id) || {};
+  await markFromInternet(destination, { url: record.url }).catch(() => 0);
+  if (isRisky(destination)) {
+    const fr = getSettings().language === 'fr';
+    const name = path.basename(destination);
+    const answer = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: fr ? ['Annuler', 'Ouvrir quand même'] : ['Cancel', 'Open anyway'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+      title: 'Aval',
+      message: fr ? `« ${name} » est un programme ou un raccourci.` : `"${name}" is a program or a shortcut.`,
+      detail: fr
+        ? 'L\'ouvrir lance ce qu\'il contient sur votre ordinateur. Ne continuez que si vous faites confiance au site d\'où il vient.'
+        : 'Opening it runs what it contains on your computer. Only continue if you trust the site it came from.',
+    });
+    if (answer.response !== 1) return { success: false, error: 'CANCELLED' };
+  }
   const error = await shell.openPath(destination);
   return error ? { success: false, error } : { success: true };
 });
@@ -577,7 +599,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('ffmpeg-cut', async (_event, options) => {
     if (!dlManager) return { success: false, error: 'Manager not ready' };
     const result = await dlManager.ffmpegCutVideo(options || {});
-    if (result.success) producedFiles.add(result.dest);
+    if (result.success) {
+      producedFiles.add(result.dest);
+      // A copy made by ffmpeg loses the source's "from the internet" mark.
+      markFromInternet(result.dest).catch(() => 0);
+    }
     return result;
   });
 

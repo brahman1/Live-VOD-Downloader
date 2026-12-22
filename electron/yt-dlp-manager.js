@@ -1,5 +1,6 @@
 const { ytDlpProcess } = require('./js-runtime');
 const { privateArgs } = require('./private-config');
+const { markFromInternet } = require('./web-mark');
 const { trackRun, oldestRunStart } = require('./yt-dlp-runs');
 const ytDlpMac = require('./ytdlp-mac');
 const { ownGroup, signalTree } = require('./process-tree');
@@ -118,7 +119,14 @@ class YtDlpManager {
     }
     this.tasks.delete(id);
     this.queue.remove(id);
-    if (status === 'completed') this.sendToWindow('download-complete', { id });
+    if (status === 'completed') {
+      // The system's "downloaded from the internet" mark, so Windows and macOS warn before
+      // a downloaded program or shortcut runs (see web-mark.js).
+      const destination = this.destinations.get(id);
+      const referrer = task.options && task.options.rawHeaders && task.options.rawHeaders.referer;
+      if (destination) markFromInternet(destination, { url: task.url, referrer }).catch(() => {});
+      this.sendToWindow('download-complete', { id });
+    }
     if (status === 'cancelled') this.sendToWindow('download-error', { id, error: 'CANCELED' });
     if (status === 'failed') this.sendToWindow('download-error', { id, error: error || 'PROCESS_ERROR' });
     if (this.onFinished) {
