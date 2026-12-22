@@ -15,7 +15,7 @@ const { inside } = require('./approved-paths');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { liveArguments } = require('./platform-adapters');
+const { liveArguments, streamPreference } = require('./platform-adapters');
 const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
 const { globalOptionsFromSettings } = require('./aria2-engine');
@@ -33,6 +33,9 @@ const twitchReady = require('./twitch-ready');
 const { redact } = require('./log-redaction');
 const { useCookieFile } = require('./cookie-vault');
 const { NAMES_VERSION, outputTemplate, hiddenNameGuard } = require('./output-names');
+
+/** The extension a finished live gets: FLV, which few players open, becomes MP4. */
+const playableExt = (ext) => (!ext || /^\.flv$/i.test(ext) ? '.mp4' : ext);
 
 // A task id names temporary files and folders: letters, digits, - and _ only.
 const TASK_ID = /^[\w-]{1,64}$/;
@@ -308,7 +311,7 @@ class YtDlpManager {
     const parsedDestination = path.parse(sourceWithoutPart);
     const destination = path.join(
       parsedDestination.dir,
-      `${parsedDestination.name}_stopped-${Date.now()}${parsedDestination.ext || '.mp4'}`
+      `${parsedDestination.name}_stopped-${Date.now()}${playableExt(parsedDestination.ext)}`
     );
     if (sources.length > 1) {
       this.sendToWindow('download-progress', { id, percent: 100, speed: 'Finalisation...', eta: 'Assemblage', size: '' });
@@ -863,6 +866,7 @@ class YtDlpManager {
       }
 
        args.push(...liveArguments(url, options.isLive, options.captureFromStart === true));
+       args.push(...streamPreference(targetUrl));
        args.push(...networkArguments(this.getSettings()));
 
     // The free plan stops at 1080p; 0 means the plan sets no limit.
@@ -1168,11 +1172,13 @@ class YtDlpManager {
         const earlier = options.isLive ? this._liveParts(task).filter(part => part !== finalDest) : [];
         if (earlier.length) {
           const parsed = path.parse(finalDest);
-          const joinedDest = path.join(parsed.dir, `${parsed.name}_full${parsed.ext || '.mp4'}`);
+          const joinedDest = path.join(parsed.dir, `${parsed.name}_full${playableExt(parsed.ext)}`);
           if (await this._joinLiveParts(id, [...earlier, finalDest], joinedDest)) {
             this.destinations.set(id, joinedDest);
             this.sendToWindow('download-destination', { id, dest: joinedDest });
           }
+        } else if (options.isLive && playableExt(path.extname(finalDest)) !== path.extname(finalDest)) {
+          await this._liveToMp4(id, finalDest);
         }
         this._finishTask(id, 'completed');
       });
@@ -1384,6 +1390,23 @@ class YtDlpManager {
 
 
   /** Remembers the file of the current live attempt, before a new attempt starts another. */
+  /**
+   * A live that ended by itself in a format few players open (FLV) becomes an MP4, without
+   * re-encoding. The original is removed only once the MP4 is a valid video.
+   */
+  async _liveToMp4(id, source) {
+    const parsed = path.parse(source);
+    const destination = path.join(parsed.dir, `${parsed.name}.mp4`);
+    if (fs.existsSync(destination)) return;
+    if (!await this._runFfmpeg(id, ['-y', '-i', source, '-c', 'copy', destination]) || !await this._validateMediaFile(destination)) {
+      try { fs.unlinkSync(destination); } catch (_) { /* never written */ }
+      return;
+    }
+    try { fs.unlinkSync(source); } catch (_) { /* still in use: both files stay */ }
+    this.destinations.set(id, destination);
+    this.sendToWindow('download-destination', { id, dest: destination });
+  }
+
   _rememberLivePart(task) {
     const part = task.livePartPath;
     if (!task.parts) task.parts = [];

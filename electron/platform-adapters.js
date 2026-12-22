@@ -35,4 +35,17 @@ function liveArguments(url, isLive, captureFromStart = false) {
   return args;
 }
 
-module.exports = { getPlatform, getPlatformRule, liveArguments };
+/**
+ * Which stream of a site to take first, when the site's best-rated one cannot be downloaded.
+ * A TikTok live lists an HLS stream as its best, and TikTok's servers refuse it (403); the
+ * plain HTTPS stream of the same live is served. yt-dlp then prefers the protocol over the
+ * rest, within what the chosen quality allows.
+ */
+function streamPreference(url = '') {
+  if (getPlatform(url) !== 'tiktok') return [];
+  let pathname = '';
+  try { pathname = new URL(url).pathname; } catch { return []; }
+  return /^\/@[^/]+\/live\/?$/.test(pathname) ? ['-S', 'proto'] : [];
+}
+
+module.exports = { getPlatform, getPlatformRule, liveArguments, streamPreference };
