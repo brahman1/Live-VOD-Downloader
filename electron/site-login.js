@@ -1,7 +1,7 @@
 'use strict';
 
-const fs = require('fs');
 const path = require('path');
+const { CookieVault } = require('./cookie-vault');
 
 /**
  * In-app sign-in for sites whose content needs an account (Twitch sub-only VODs,
@@ -126,8 +126,16 @@ function browserUserAgent(electronUserAgent) {
 }
 
 class SiteLogin {
-  constructor({ userDataDir, getSession, createWindow }) {
+  /**
+   * @param {object} options
+   * @param {object} [options.box] encrypts the cookies while no yt-dlp uses them (secret-box.js)
+   * @param {() => boolean} [options.isBusy] true while a yt-dlp is running
+   */
+  constructor({ userDataDir, getSession, createWindow, box = null, isBusy = () => false }) {
     this.dir = path.join(userDataDir, 'accounts');
+    this.vault = new CookieVault({
+      dir: this.dir, box, isBusy, keeps: (site, text) => isSignedIn(site, parseNetscape(text)),
+    });
     this.getSession = getSession; // (site) => Electron session for that site's sign-in
     this.createWindow = createWindow; // (site, session) => BrowserWindow
     this.open = new Map();
@@ -138,7 +146,7 @@ class SiteLogin {
   }
 
   _readFileCookies(site) {
-    try { return parseNetscape(fs.readFileSync(this.cookieFile(site), 'utf8')); } catch { return []; }
+    try { return parseNetscape(this.vault.read(site)); } catch { return []; }
   }
 
   status() {
@@ -151,7 +159,10 @@ class SiteLogin {
     });
   }
 
-  /** The cookies.txt to give yt-dlp for this link, when its site is signed in. */
+  /**
+   * The cookies.txt to give yt-dlp for this link, when its site is signed in. The file is there
+   * only once asked for with useCookieFile (cookie-vault.js), right before yt-dlp starts.
+   */
   cookieFileFor(url) {
     const site = siteForUrl(url);
     if (!site || !isSignedIn(site, this._readFileCookies(site))) return null;
@@ -160,11 +171,7 @@ class SiteLogin {
 
   async _export(site, session) {
     const cookies = siteCookies(site, await session.cookies.get({}));
-    fs.mkdirSync(this.dir, { recursive: true });
-    const target = this.cookieFile(site);
-    const tmp = `${target}.tmp`;
-    fs.writeFileSync(tmp, toNetscape(cookies), { mode: 0o600 });
-    fs.renameSync(tmp, target);
+    this.vault.write(site, toNetscape(cookies));
   }
 
   /**
@@ -213,7 +220,7 @@ class SiteLogin {
     const win = this.open.get(site);
     if (win && !win.isDestroyed()) win.close();
     try { await this.getSession(site).clearStorageData(); } catch (_) { /* nothing stored */ }
-    try { fs.unlinkSync(this.cookieFile(site)); } catch (_) { /* not signed in */ }
+    this.vault.forget(site);
     return this.status();
   }
 

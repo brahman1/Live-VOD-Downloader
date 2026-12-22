@@ -21,10 +21,17 @@ function writePrivate(file, text) {
 
 /** Small JSON key/value store (config.json in the app data folder). */
 class SimpleStore {
-  /** @param {() => string} getDir folder of the file, read on each access */
-  constructor(name, getDir) {
+  /**
+   * @param {() => string} getDir folder of the file, read on each access
+   * @param {object} [options]
+   * @param {string[]} [options.secrets] keys whose text is kept encrypted (see secret-box.js)
+   * @param {ReturnType<import('./secret-box').secretBox>} [options.box]
+   */
+  constructor(name, getDir, { secrets = [], box = null } = {}) {
     this.name = name;
     this.getDir = getDir;
+    this.secrets = box ? secrets : [];
+    this.box = box;
   }
 
   get path() {
@@ -41,13 +48,25 @@ class SimpleStore {
 
   get(key, defaultValue) {
     const data = this._read();
+    if (data[key] !== undefined && this.secrets.includes(key)) return this._secret(data, key);
     return data[key] !== undefined ? data[key] : defaultValue;
+  }
+
+  /** A secret's text. One left in clear by an older version is encrypted as soon as it is read. */
+  _secret(data, key) {
+    const stored = data[key];
+    if (this.box.sealed(stored)) return this.box.open(stored);
+    const sealed = this.box.seal(stored);
+    if (sealed !== stored) {
+      try { writePrivate(this.path, JSON.stringify({ ...data, [key]: sealed }, null, 2)); } catch { /* next read */ }
+    }
+    return stored;
   }
 
   set(key, value) {
     try {
       const data = this._read();
-      data[key] = value;
+      data[key] = this.secrets.includes(key) ? this.box.seal(value) : value;
       writePrivate(this.path, JSON.stringify(data, null, 2));
     } catch (error) {
       console.error('Failed to save store', error);

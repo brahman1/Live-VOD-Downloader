@@ -2,6 +2,7 @@
 
 const { ytDlpProcess } = require('./js-runtime');
 const { trackRun } = require('./yt-dlp-runs');
+const { useCookieFile } = require('./cookie-vault');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -46,7 +47,7 @@ class MediaTools {
           if (options.useCookies) {
               if (options.cookieBrowser === 'file' && typeof options.cookieFilePath === 'string' && options.cookieFilePath
                   && (!this.paths || this.paths.fileAllowed(options.cookieFilePath))) {
-                  args.push('--cookies', options.cookieFilePath);
+                  args.push('--cookies', useCookieFile(options.cookieFilePath));
                   usedCookies = true;
               } else if (PREVIEW_COOKIE_BROWSERS.includes(options.cookieBrowser)) {
                   args.push('--cookies-from-browser', options.cookieBrowser);

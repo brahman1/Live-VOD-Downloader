@@ -36,6 +36,7 @@
       "enableNodeCliInspectArguments": false,
       "enableNodeOptionsEnvironmentVariable": false,
       "enableEmbeddedAsarIntegrityValidation": true,
+      "enableCookieEncryption": true,
       "onlyLoadAppFromAsar": true
     },
     "asarUnpack": [

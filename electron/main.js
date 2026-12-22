@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session, clipboard, Tray, Menu, nativeImage, Notification, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, clipboard, Tray, Menu, nativeImage, Notification, nativeTheme, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -6,6 +6,8 @@ const { randomUUID } = require('crypto');
 const YtDlpManager = require('./yt-dlp-manager');
 const { TaskStore } = require('./task-store');
 const { SimpleStore } = require('./simple-store');
+const { secretBox } = require('./secret-box');
+const { setCookieVault, useCookieFile } = require('./cookie-vault');
 const { normalizeSettings, networkArguments } = require('./settings');
 const { Aria2Engine } = require('./aria2-engine');
 const { probeUrl } = require('./url-router');
@@ -26,7 +28,7 @@ const { setupBackground, HIDDEN_FLAG } = require('./background');
 const { SiteLogin, SITES, browserUserAgent, allowedInSignIn } = require('./site-login');
 const { applyMacMenu, windowChrome, offerMoveToApplications } = require('./mac-app');
 const { scheduleLeftoverCleanup } = require('./temp-cleanup');
-const { oldestRunStart } = require('./yt-dlp-runs');
+const { oldestRunStart, runCount } = require('./yt-dlp-runs');
 const { markFromInternet, isRisky } = require('./web-mark');
 const { ApprovedPaths } = require('./approved-paths');
 const { guardIpc, fromMainFrame } = require('./ipc-guard');
@@ -45,7 +47,9 @@ app.setPath('userData', appDataPath);
 const isFirstInstance = app.requestSingleInstanceLock();
 if (!isFirstInstance) app.quit();
 
-const store = new SimpleStore('config', () => app.getPath('userData'));
+// What is kept on disk and must not be readable in a copy of it: encrypted with the account's key.
+const secrets = secretBox(safeStorage);
+const store = new SimpleStore('config', () => app.getPath('userData'), { secrets: ['bridge_token', 'license_key'], box: secrets });
 
 // Download records survive restarts; interrupted downloads come back paused.
 const taskStore = new TaskStore(path.join(appDataPath, 'tasks.json'));
@@ -171,7 +175,11 @@ function createSignInWindow(site, ses) {
   return win;
 }
 
-const siteLogin = new SiteLogin({ userDataDir: appDataPath, getSession: accountSession, createWindow: createSignInWindow });
+const siteLogin = new SiteLogin({
+  userDataDir: appDataPath, getSession: accountSession, createWindow: createSignInWindow,
+  box: secrets, isBusy: () => runCount() > 0,
+});
+setCookieVault(siteLogin.vault);
 
 /**
  * Browsers whose cookies yt-dlp can read here. Chrome, Edge and Brave lock and encrypt
@@ -513,7 +521,7 @@ ipcMain.handle('select-cookie-file', async () => {
 ipcMain.handle('fetch-twitch-follows', (_event, cookieFilePath) => fetchTwitchFollows(
   // A cookies file the user picked, else the Twitch account signed in from the app.
   (cookieFilePath && approvedPaths.fileAllowed(cookieFilePath) ? cookieFilePath : '')
-    || (siteLogin.cookieFileFor('https://www.twitch.tv/') || {}).file || '',
+    || useCookieFile((siteLogin.cookieFileFor('https://www.twitch.tv/') || {}).file || ''),
 ));
 
 /** macOS menu bar, in the app's language: its commands open screens of the window. */
@@ -543,6 +551,9 @@ app.whenReady().then(async () => {
   // Temporary folders that stopped yt-dlp runs left behind (tens of MB each): cleared in the
   // background soon after startup, then every hour without touching those of running downloads.
   scheduleLeftoverCleanup({ oldestRunStart, log: (line) => console.log(line) });
+  // The accounts' cookies left in clear by an older version, or by a run that was cut short.
+  siteLogin.vault.sealIdle({ force: true });
+  setInterval(() => siteLogin.vault.sealIdle(), 30_000).unref();
   await license.init();
   license.registerIpc(ipcMain, (url) => shell.openExternal(url));
 
@@ -803,6 +814,7 @@ app.whenReady().then(async () => {
     if (bridge) bridge.close();
     if (nativeBridge) nativeBridge.stop();
     forgetBrowserSessions();
+    siteLogin.vault.sealIdle({ force: true });
   });
 
   // macOS: a click on the Dock icon shows the window again, also when it was only hidden

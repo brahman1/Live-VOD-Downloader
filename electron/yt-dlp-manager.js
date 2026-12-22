@@ -30,6 +30,7 @@ const MediaTools = require('./manager-media');
 const TwitchTasks = require('./manager-twitch');
 const twitchReady = require('./twitch-ready');
 const { redact } = require('./log-redaction');
+const { useCookieFile } = require('./cookie-vault');
 const { NAMES_VERSION, outputTemplate, hiddenNameGuard } = require('./output-names');
 
 // A task id names temporary files and folders: letters, digits, - and _ only.
@@ -833,7 +834,7 @@ class YtDlpManager {
 
     if (options.useCookies) {
       if (options.cookieBrowser === 'file' && options.cookieFilePath) {
-         args.push('--cookies', options.cookieFilePath);
+         args.push('--cookies', useCookieFile(options.cookieFilePath));
          const fileMsg = this.language === 'fr' 
            ? 'Paramètre: Importation via fichier cookies.txt réussie.' 
            : 'Parameter: Successfully imported via cookies.txt file.';

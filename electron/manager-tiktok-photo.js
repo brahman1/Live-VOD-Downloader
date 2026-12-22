@@ -2,6 +2,7 @@
 
 const { ytDlpProcess } = require('./js-runtime');
 const { trackRun } = require('./yt-dlp-runs');
+const { useCookieFile } = require('./cookie-vault');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -53,8 +54,9 @@ class TikTokPhotoTasks {
       
       if (options.useCookies) {
           if (options.cookieBrowser === 'file' && options.cookieFilePath) {
-             audioArgs.push('--cookies', options.cookieFilePath);
-             thumbArgs.push('--cookies', options.cookieFilePath);
+             const cookieFile = useCookieFile(options.cookieFilePath);
+             audioArgs.push('--cookies', cookieFile);
+             thumbArgs.push('--cookies', cookieFile);
           } else {
              const browser = options.cookieBrowser || 'chrome';
              audioArgs.push('--cookies-from-browser', browser);

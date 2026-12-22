@@ -2,6 +2,7 @@
 
 const { ytDlpProcess } = require('./js-runtime');
 const { trackRun } = require('./yt-dlp-runs');
+const { useCookieFile } = require('./cookie-vault');
 const { ownGroup, signalTree } = require('./process-tree');
 const { spawn, execFile } = require('child_process');
 const { winTool } = require('./system-tools');
@@ -152,7 +153,7 @@ class TwitchTasks {
     const args = [task.url, '--no-playlist', '--skip-download', '--no-warnings', '--print', '%(formats.:.vcodec)j',
       ...networkArguments({ ...this.getSettings(), speedLimitKBps: 0 })];
     if (options.useCookies) {
-      if (options.cookieBrowser === 'file' && options.cookieFilePath) args.push('--cookies', options.cookieFilePath);
+      if (options.cookieBrowser === 'file' && options.cookieFilePath) args.push('--cookies', useCookieFile(options.cookieFilePath));
       else args.push('--cookies-from-browser', options.cookieBrowser || 'chrome');
     }
     const { stdout } = await this._capture(this.getYtDlpPath(), args, 60000);

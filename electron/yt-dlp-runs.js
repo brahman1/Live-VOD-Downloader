@@ -24,4 +24,9 @@ function oldestRunStart() {
   return oldest;
 }
 
-module.exports = { trackRun, oldestRunStart };
+/** How many yt-dlp are running now. */
+function runCount() {
+  return runs.size;
+}
+
+module.exports = { trackRun, oldestRunStart, runCount };
