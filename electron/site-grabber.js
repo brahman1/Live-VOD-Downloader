@@ -36,7 +36,9 @@ const stripTags = (html) => decodeEntities(html.replace(/<[^>]*>/g, ' ')).replac
  * Regex-based on purpose: the main process has no DOM and never runs page scripts.
  */
 function extractLinks(html, pageUrl) {
-  const source = String(html || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<script\b[\s\S]*?<\/script>/gi, '');
+  // An unclosed comment or script runs to the end of the page in one match: otherwise every
+  // later "<!--" would scan the rest of a 5 MB page again (minutes of CPU).
+  const source = String(html || '').replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/<script\b[\s\S]*?(?:<\/script>|$)/gi, '');
   const baseTag = source.match(/<base\b[^>]*\bhref\s*=\s*["']([^"']+)["']/i);
   const base = (baseTag && absolute(baseTag[1], pageUrl)) || pageUrl;
   const links = new Map();
@@ -48,13 +50,29 @@ function extractLinks(html, pageUrl) {
     else if (!known.text && text) known.text = text;
   };
 
-  const anchor = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi;
+  // The link text is looked for over 2000 characters at most, for the same reason.
+  const anchor = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]{0,2000}?)<\/a>/gi;
   for (const m of source.matchAll(anchor)) add(m[1] ?? m[2] ?? m[3], stripTags(m[4]));
 
   const media = /<(?:img|video|audio|source|track|embed)\b[^>]*?\b(?:src|data-src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
   for (const m of source.matchAll(media)) add(m[1] ?? m[2] ?? m[3], '');
 
   return [...links.values()];
+}
+
+async function readCapped(response, max) {
+  if (!response.body || typeof response.body.getReader !== 'function') return (await response.text()).slice(0, max);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  while (size < max) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.length;
+  }
+  reader.cancel().catch(() => {});
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).subarray(0, max).toString('utf8');
 }
 
 async function fetchPage(url, { fetchFn, timeoutMs }) {
@@ -71,8 +89,9 @@ async function fetchPage(url, { fetchFn, timeoutMs }) {
     if (!response.ok || !/text\/html|application\/xhtml/i.test(type)) return null;
     const length = Number(response.headers.get('content-length') || 0);
     if (length > MAX_PAGE_BYTES) return null;
-    const text = await response.text();
-    return { html: text.slice(0, MAX_PAGE_BYTES), finalUrl: response.url || url };
+    // Read up to the limit only: a page sent without its length could be endless.
+    const text = await readCapped(response, MAX_PAGE_BYTES);
+    return { html: text, finalUrl: response.url || url };
   } catch {
     return null;
   } finally {

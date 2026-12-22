@@ -57,3 +57,23 @@ test('unreachable pages and bad URLs are reported', async () => {
   await assert.rejects(grabSite('ftp://x.example/', { fetchFn: async () => html('') }), /INVALID_URL/);
   await assert.rejects(grabSite('https://x.example/', { fetchFn: async () => { throw new Error('offline'); } }), /PAGE_UNREACHABLE/);
 });
+
+test('a hostile page cannot stall the link search', () => {
+  const { extractLinks } = require('../electron/site-grabber');
+  const started = Date.now();
+  extractLinks('<!--'.repeat(200000), 'https://a.example/');
+  extractLinks('<a href=x>'.repeat(50000), 'https://a.example/');
+  extractLinks('<script>'.repeat(200000), 'https://a.example/');
+  assert.ok(Date.now() - started < 5000, 'stays fast on unclosed tags');
+});
+
+test('a page sent without its length is only read up to the limit', async () => {
+  const { grabSite } = require('../electron/site-grabber');
+  let sent = 0;
+  const chunk = new TextEncoder().encode('<a href="/f.zip">f</a>'.padEnd(65536, ' '));
+  const body = new ReadableStream({ pull(controller) { sent += chunk.length; controller.enqueue(chunk); } });
+  const fetchFn = async () => new Response(body, { headers: { 'content-type': 'text/html' } });
+  const { links } = await grabSite('https://endless.example/', { depth: 1, fetchFn });
+  assert.ok(sent <= 6 * 1024 * 1024, 'stopped reading near 5 MB');
+  assert.ok(links.some((link) => link.url === 'https://endless.example/f.zip'));
+});

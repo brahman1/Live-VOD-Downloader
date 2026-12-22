@@ -100,3 +100,8 @@ test('a file name cannot hide its real type', () => {
     assert.ok(sanitizeFileName(reserved).startsWith('_'), reserved);
   }
 });
+
+test('a stray % in an address does not break its classification', () => {
+  assert.doesNotThrow(() => classifyByUrl('https://a.example/%E0%A4%A.zip'));
+  assert.equal(classifyByUrl('https://a.example/%E0%A4%A.zip'), 'file');
+});

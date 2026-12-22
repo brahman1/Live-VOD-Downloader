@@ -49,7 +49,8 @@ function isDownloadLink(value, { fromFile = false } = {}) {
 }
 
 function extensionOf(pathname) {
-  const last = decodeURIComponent(pathname.split('/').pop() || '');
+  let last = pathname.split('/').pop() || '';
+  try { last = decodeURIComponent(last); } catch { /* a stray % in the address: keep it as it is */ }
   const match = last.match(/\.([a-z0-9]{1,9})$/i);
   return match ? match[1].toLowerCase() : '';
 }
