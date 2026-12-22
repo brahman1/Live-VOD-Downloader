@@ -16,3 +16,9 @@ test('no cookie, token, proxy password or license key reaches the log', () => {
   const plain = 'Démarrage: https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=10';
   assert.equal(redact(plain), plain);
 });
+
+test('cloud and CDN signatures never reach the log', () => {
+  const out = redact('https://b.s3.amazonaws.com/f?X-Amz-Credential=AKIA1&X-Amz-Signature=abc&X-Amz-Security-Token=zz&api_key=1&hdnts=exp=1~hmac=2&Policy=p&Key-Pair-Id=k&ok=1');
+  for (const secret of ['AKIA1', 'abc', 'zz', 'api_key=1', 'hmac', 'Policy=p', 'Key-Pair-Id=k']) assert.ok(!out.includes(secret), secret);
+  assert.ok(out.endsWith('&ok=1'));
+});

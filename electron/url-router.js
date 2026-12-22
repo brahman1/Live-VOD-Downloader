@@ -95,12 +95,16 @@ function fileNameFrom(contentDisposition, finalUrl) {
 /** Keeps a file name inside the target folder and valid on Windows. */
 function sanitizeFileName(name) {
   const cleaned = String(name)
+    // Direction and invisible characters let "exe.pdf" hide "fdp.exe": never in a name.
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u061c]/g, '')
     .replace(/[\\/]/g, '_')
-    .replace(/[<>:"|?*\u0000-\u001f]/g, '_')
-    .replace(/^\.+/, '')
+    .replace(/[<>:"|?*\u0000-\u001f\u007f]/g, '_')
     .trim()
-    .slice(0, 200);
-  return /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(cleaned) ? `_${cleaned}` : cleaned;
+    .replace(/^\.+/, '')
+    .slice(0, 200)
+    // Windows drops trailing dots and spaces, so "a.exe." would be saved as "a.exe".
+    .replace(/[. ]+$/, '');
+  return /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)\s*(\..*)?$/i.test(cleaned) ? `_${cleaned}` : cleaned;
 }
 
 /** Magnet links and .torrent/.metalink URLs: { kind: 'torrent', fileName } or null. */

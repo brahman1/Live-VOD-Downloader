@@ -90,3 +90,13 @@ test('only real links reach the engines, never a text they would read as an opti
   assert.equal(isDownloadLink('file:///C:/Users/me/a.torrent', { fromFile: true }), true);
   assert.equal(isDownloadLink('--exec', { fromFile: true }), false);
 });
+
+test('a file name cannot hide its real type', () => {
+  assert.equal(sanitizeFileName('Facture\u202Efdp.exe'), 'Facturefdp.exe', 'no right-to-left override');
+  assert.equal(sanitizeFileName('a\u200B.exe'), 'a.exe');
+  assert.equal(sanitizeFileName('setup.exe. . '), 'setup.exe', 'no trailing dots Windows would drop');
+  assert.equal(sanitizeFileName('  .hidden'), 'hidden');
+  for (const reserved of ['CON .txt', 'COM\u00b9.mp4', 'conin$', 'LPT9.log']) {
+    assert.ok(sanitizeFileName(reserved).startsWith('_'), reserved);
+  }
+});
