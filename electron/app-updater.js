@@ -7,6 +7,7 @@ const https = require('https');
 const os = require('os');
 const path = require('path');
 const { linuxPackageKind, replaceAppImage } = require('./linux-desktop');
+const { verifyRelease } = require('./update-signature');
 
 const WEBSITE_URL = 'https://avaldownloader.com/';
 const RELEASES_API = 'https://api.github.com/repos/brahman1/DownloaderWebSite/releases/latest';
@@ -85,11 +86,12 @@ async function releaseFromPage(fetchFn, platform = os.platform(), arch = os.arch
   if (!tag) return null;
   const file = (name) => ({ name, browser_download_url: `${RELEASE_FILES}/${tag}/${name}` });
   const name = installerName(platform, arch);
-  return { tag_name: decodeURIComponent(tag), body: '', assets: [file(name), file(`${name}.sha256`)] };
+  return { tag_name: decodeURIComponent(tag), body: '', assets: [file(name), file(`${name}.sha256`), file(`${name}.sig`)] };
 }
 
 class AppUpdater {
-  constructor({ getWindow, fetchFn = globalThis.fetch, launch, onNewVersion = () => {}, getVersion = () => app.getVersion(), macInstaller }) {
+  constructor({ getWindow, fetchFn = globalThis.fetch, launch, onNewVersion = () => {}, getVersion = () => app.getVersion(), macInstaller, verifySignature = verifyRelease }) {
+    this.verifySignature = verifySignature;
     this.getWindow = getWindow;
     this.getVersion = getVersion;
     // Called once per new version found (a desktop notification while the window is hidden).
@@ -153,13 +155,18 @@ class AppUpdater {
       }
 
       const { asset, checksum } = pickAsset(data.assets);
+      // The publisher's signature of that file (see update-signature.js).
+      const signature = asset && (data.assets || []).find(a => a.name.toLowerCase() === `${asset.name}.sig`.toLowerCase());
       this._log(`Asset: ${asset ? asset.name : 'none, website fallback'}`);
       this.latest = {
         version: latestVersion,
         releaseNotes: data.body || '',
         downloadUrl: asset ? asset.browser_download_url : WEBSITE_URL,
         checksumUrl: checksum ? checksum.browser_download_url : undefined,
-        isDirectDownload: Boolean(asset && checksum),
+        signatureUrl: signature ? signature.browser_download_url : undefined,
+        fileName: asset ? asset.name : undefined,
+        // Installed from the app only when the release is signed; else the website is offered.
+        isDirectDownload: Boolean(asset && checksum && signature),
       };
       this._send('app-update-available', this.latest);
       if (this.notifiedVersion !== latestVersion) {
@@ -174,7 +181,7 @@ class AppUpdater {
 
   async download() {
     const latest = this.latest;
-    if (!latest || !latest.downloadUrl || !latest.checksumUrl) {
+    if (!latest || !latest.downloadUrl || !latest.checksumUrl || (latest.isDirectDownload && !latest.signatureUrl)) {
       this._send('app-update-error', 'UPDATE_NO_CHECKSUM');
       shell.openExternal(WEBSITE_URL);
       return { success: false };
@@ -196,11 +203,25 @@ class AppUpdater {
       return { success: false };
     }
 
+    // The publisher's signature of this version, this file name and this checksum. Without
+    // it the file is not even downloaded: a checksum alone comes from the same place as the
+    // file. The version is part of what is signed, so an older release cannot be shown as new.
+    try {
+      const response = await this.fetchFn(latest.signatureUrl);
+      const signature = response.ok ? (await response.text()).trim() : '';
+      if (!this.verifySignature({ version: latest.version, name: latest.fileName, sha256: expected, signature })) throw new Error('UPDATE_NOT_SIGNED');
+    } catch (_) {
+      this._log('Refused: the release is not signed by the publisher');
+      this._send('app-update-error', 'UPDATE_NOT_SIGNED');
+      return { success: false };
+    }
+
     const fileName = path.basename(new URL(latest.downloadUrl).pathname) || 'update_file';
     // A folder of its own with an unpredictable name: nothing else writes there.
     const target = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'aval-update-')), fileName);
     this.updateFilePath = target;
     this.updateHash = expected;
+    this.updateVersion = latest.version;
 
     const fail = (message) => {
       fs.unlink(target, () => {});

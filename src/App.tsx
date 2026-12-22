@@ -582,7 +582,7 @@ export default function App() {
                 <span className="font-semibold">{t('UPDATE_AVAILABLE_VERSION').replace('{version}', String(appUpdate.version))}</span>
                 <span className="ml-2 text-xs text-ink2">
                   {updateError
-                    ? t(updateError === 'UPDATE_CHECKSUM_MISMATCH' ? 'UPDATE_CHECKSUM_MISMATCH' : 'UPDATE_LAUNCH_FAILED')
+                    ? t(updateError === 'UPDATE_CHECKSUM_MISMATCH' ? 'UPDATE_CHECKSUM_MISMATCH' : updateError === 'UPDATE_NOT_SIGNED' ? 'UPDATE_NOT_SIGNED' : 'UPDATE_LAUNCH_FAILED')
                     : appUpdate.downloaded
                     ? t('UPDATE_READY')
                     : appUpdate.downloading
