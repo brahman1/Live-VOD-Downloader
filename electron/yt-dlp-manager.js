@@ -8,7 +8,9 @@ const { ownGroup, signalTree } = require('./process-tree');
 /** Printed by yt-dlp just before it downloads, on the free plan: tells a live from a video. */
 const LIVE_MARK = 'AVAL_LIVE=';
 const { app } = require('electron');
-const { spawn, exec, spawnSync } = require('child_process');
+const { spawn, execFile, spawnSync } = require('child_process');
+const { winTool } = require('./system-tools');
+const { inside } = require('./approved-paths');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -367,9 +369,12 @@ class YtDlpManager {
     if (!output.includes('[download]')) return false;
 
     this._markStreamStarted(id);
-    if (output.includes('[download] Destination:')) {
-      const dest = output.split('Destination:')[1].trim();
-      if (dest) {
+    // Only yt-dlp's own line, at the start of a line: text sent by a site (an error message it
+    // echoes) must not be able to name a file, since the destination is what "delete" removes.
+    const named = /^\[download\] Destination: (.+)$/m.exec(output);
+    if (named) {
+      const dest = named[1].trim();
+      if (dest && this._insideOutputFolder(id, dest)) {
         this.destinations.set(id, dest);
         this.sendToWindow('download-destination', { id, dest });
       }
@@ -429,6 +434,14 @@ class YtDlpManager {
       }
     }
     this.destinations.delete(id);
+  }
+
+  /** True when a path yt-dlp reports is in the folder this download writes to. */
+  _insideOutputFolder(id, file) {
+    const task = this.tasks.get(id);
+    const folders = [task && task.options && task.options.outputFolder, task && task.options && task.options.baseFolder].filter(Boolean);
+    if (!folders.length) return true;
+    return folders.some((folder) => inside(file, folder));
   }
 
   _validateMediaFile(filePath) {
@@ -536,7 +549,7 @@ class YtDlpManager {
       task.liveFound = this._planRefusal(id, { ...task.options, isLive: true }, { activeOnly: true }) || true;
       const proc = this.processes.get(id);
       if (proc) {
-        if (os.platform() === 'win32') exec(`taskkill /pid ${proc.pid} /T /F`, () => {});
+        if (os.platform() === 'win32') execFile(winTool('taskkill.exe'), ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
         else signalTree(proc, 'SIGINT');
       }
     }
@@ -1175,7 +1188,7 @@ class YtDlpManager {
     this.sendLog(id, 'Annulation ; le fichier partiel sera conservé pour reprise.');
 
     if (os.platform() === 'win32') {
-       exec(`taskkill /pid ${proc.pid} /T /F`);
+       execFile(winTool('taskkill.exe'), ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
     } else {
        signalTree(proc, 'SIGINT');
     }
@@ -1192,7 +1205,7 @@ class YtDlpManager {
     task.isFinalizingLive = true;
     task.state = 'finalizing';
     this.sendLog(id, 'Arrêt demandé : le live sera finalisé en MP4.');
-    if (os.platform() === 'win32') exec(`taskkill /pid ${proc.pid} /T /F`);
+    if (os.platform() === 'win32') execFile(winTool('taskkill.exe'), ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
     else signalTree(proc, 'SIGINT');
   }
 
@@ -1205,7 +1218,7 @@ class YtDlpManager {
       if (task?.liveMonitor) clearInterval(task.liveMonitor);
       if (task?.retryTimer) clearTimeout(task.retryTimer);
       if (os.platform() === 'win32' && proc?.pid) {
-        try { spawnSync('taskkill.exe', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }); } catch (_) {}
+        try { spawnSync(winTool('taskkill.exe'), ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }); } catch (_) {}
       } else {
         signalTree(proc, 'SIGTERM');
       }
@@ -1256,7 +1269,7 @@ class YtDlpManager {
     // Kill the process immediately — the .part file stays on disk
     // yt-dlp's -c (continue) flag will pick up from the .part file on resume
     if (os.platform() === 'win32') {
-      exec(`taskkill /pid ${proc.pid} /T /F`, () => {
+      execFile(winTool('taskkill.exe'), ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {
         this.sendLog(id, 'Téléchargement suspendu. Le fichier partiel est conservé.');
       });
     } else {

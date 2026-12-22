@@ -11,6 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const { winTool } = require('./system-tools');
 
 const HOST_NAME = 'com.aval.bridge';
 const FIREFOX_ID = 'aval@avaldownloader.com';
@@ -88,7 +89,7 @@ function writeIfChanged(file, content, mode) {
 }
 
 const reg = (args) => new Promise((resolve) => {
-  execFile('reg', args, { windowsHide: true }, (error, stdout) => resolve(error ? null : String(stdout)));
+  execFile(winTool('reg.exe'), args, { windowsHide: true }, (error, stdout) => resolve(error ? null : String(stdout)));
 });
 
 /**

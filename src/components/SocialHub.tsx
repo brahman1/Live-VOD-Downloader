@@ -3,6 +3,7 @@ import { Plus, Trash2, Radio, FileKey, Loader2, RefreshCw, Search, Video, UserCh
 import { AccountStatus, DownloadOptions } from '../types';
 import { Translator } from '../App';
 import { Button, Dialog, IconButton, Segmented, Tag, cx } from './ui';
+import { remoteImage } from '../taskDisplay';
 
 /** What the rest of the window needs to know about a watched channel. */
 export interface ChannelSummary {
@@ -541,7 +542,7 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
                 return (
                   <li key={channel.id} className="flex items-center gap-3 px-3 py-2">
                     <span className="relative w-8 h-8 rounded-full bg-raised grid place-items-center text-xs font-semibold text-ink2 shrink-0 overflow-hidden">
-                      {channel.avatarUrl ? <img src={channel.avatarUrl} alt="" className="w-full h-full object-cover" /> : channel.label.charAt(0).toUpperCase()}
+                      {remoteImage(channel.avatarUrl) ? <img src={remoteImage(channel.avatarUrl)} alt="" className="w-full h-full object-cover" /> : channel.label.charAt(0).toUpperCase()}
                     </span>
                     <span className="flex-1 min-w-0">
                       <span className="flex items-center gap-2">

@@ -2,6 +2,7 @@
 
 const { ipcMain, Notification, clipboard } = require('electron');
 const { execFile } = require('child_process');
+const { winTool } = require('./system-tools');
 const { Scheduler } = require('./scheduler');
 const { classifyByUrl } = require('./url-router');
 
@@ -12,8 +13,8 @@ const CLIPBOARD_POLL_MS = 1000;
 function powerCommand(action, platform = process.platform) {
   if (platform === 'win32') {
     return action === 'shutdown'
-      ? ['shutdown', ['/s', '/t', '0']]
-      : ['rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']];
+      ? [winTool('shutdown.exe'), ['/s', '/t', '0']]
+      : [winTool('rundll32.exe'), ['powrprof.dll,SetSuspendState', '0,1,0']];
   }
   if (platform === 'darwin') {
     return action === 'shutdown'

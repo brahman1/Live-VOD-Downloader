@@ -4,7 +4,7 @@ import { AppSettings, DownloadCategory, DownloadTask } from '../types';
 import { Translator, Language } from '../App';
 import { shortcut } from '../platform';
 import { CategoryChoice, taskCategory } from '../categories';
-import { TaskKind, hostOf, humanError, prettyUnits, sortTasks, statusGroup, StatusGroup, taskKind, taskTitle, whenLabel } from '../taskDisplay';
+import { TaskKind, hostOf, remoteImage, humanError, prettyUnits, sortTasks, statusGroup, StatusGroup, taskKind, taskTitle, whenLabel } from '../taskDisplay';
 import { isTwitchTask, twitchErrorText } from './TwitchReport';
 import { Button, IconButton, Logo, Tag, TagTone, cx } from './ui';
 
@@ -56,7 +56,7 @@ const liveSpeed = (text: string) => text.replace(/\s*\((Live|Direct)\)/, '');
 /** Thumbnail when the site gave one, an icon for the kind of file otherwise. */
 export function Thumb({ task, className }: { task: DownloadTask; className?: string }) {
   const [broken, setBroken] = useState(false);
-  const source = task.options.thumbnail;
+  const source = remoteImage(task.options.thumbnail);
   useEffect(() => setBroken(false), [source]);
   const kind = taskKind(task);
   const Icon = kind === 'torrent' ? Magnet : task.options.isLive ? Radio : CATEGORY_ICONS[taskCategory(task)];

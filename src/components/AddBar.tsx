@@ -3,7 +3,7 @@ import { Download, Link, ListPlus, Loader2, FolderOpen, Fingerprint, Magnet, Pla
 import { DownloadOptions, UrlProbe, AccountStatus, OutputProfile } from '../types';
 import { Translator, Language } from '../App';
 import { shortcut } from '../platform';
-import { formatBytes } from '../taskDisplay';
+import { formatBytes, remoteImage } from '../taskDisplay';
 import { Button, IconButton, Segmented, Switch, Tag, cx } from './ui';
 
 interface AddBarProps {
@@ -541,7 +541,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
         <div className="mt-2.5 p-3 rounded-lg border border-line bg-panel space-y-3">
           <div className="flex gap-3">
             <div className="w-[136px] h-[76px] shrink-0 rounded-md overflow-hidden bg-raised relative grid place-items-center text-ink3">
-              {metadata.thumbnail ? <img src={metadata.thumbnail} className="w-full h-full object-cover" alt="" /> : <PlayCircle className="w-7 h-7" />}
+              {remoteImage(metadata.thumbnail) ? <img src={remoteImage(metadata.thumbnail)} className="w-full h-full object-cover" alt="" /> : <PlayCircle className="w-7 h-7" />}
               {!metadata.isLive && metadata.duration && (
                 <span className="absolute bottom-1 right-1 px-1 rounded bg-black/75 text-[11px] font-mono text-white">{metadata.duration}</span>
               )}

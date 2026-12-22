@@ -4,6 +4,7 @@ const { ytDlpProcess } = require('./js-runtime');
 const { trackRun } = require('./yt-dlp-runs');
 const { ownGroup, signalTree } = require('./process-tree');
 const { spawn, execFile } = require('child_process');
+const { winTool } = require('./system-tools');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -90,7 +91,7 @@ class TwitchTasks {
 
   _killTree(proc) {
     if (!proc?.pid) return;
-    if (os.platform() === 'win32') execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
+    if (os.platform() === 'win32') execFile(winTool('taskkill.exe'), ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
     else signalTree(proc, 'SIGINT');
   }
 

@@ -108,6 +108,11 @@ export function elapsedLabel(since: number | undefined, lang: Lang): string {
   return hours ? `${hours} h ${String(minutes % 60).padStart(2, '0')} min` : `${minutes} min`;
 }
 
+/** A picture from a site is shown only when it is a web address (never file:, data: or a network share). */
+export function remoteImage(url: unknown): string {
+  return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : '';
+}
+
 export type Tone = 'err' | 'warn' | 'muted';
 
 const ERROR_KEYS: Array<[test: (message: string) => boolean, key: string, tone: Tone]> = [

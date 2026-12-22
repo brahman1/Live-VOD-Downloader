@@ -55,3 +55,27 @@ test('a download with a crafted id, folder, file or browser name is refused', ()
   assert.equal(check('ok', { cookieBrowser: 'firefox' }), null);
   assert.equal(check('ok', { cookieBrowser: 'chrome --exec calc' }), 'OPTION_NOT_ALLOWED');
 });
+
+test('only yt-dlp\'s own line names the destination, and only inside the download folder', () => {
+  const sent = [];
+  const manager = {
+    tasks: new Map([['t1', { options: { outputFolder: at('dl') } }]]),
+    destinations: new Map(),
+    sendToWindow: (channel, data) => sent.push([channel, data]),
+    _markStreamStarted() {},
+    _insideOutputFolder: Manager.prototype._insideOutputFolder,
+  };
+  const parse = (text) => { try { Manager.prototype._publishYtDlpProgress.call(manager, 't1', text); } catch (_) { /* later parts need a full manager */ } };
+  parse(`ERROR: HTTP Error 404: [download] Destination: ${at('Users', 'me', 'notes.txt')}`);
+  assert.equal(manager.destinations.has('t1'), false, 'text echoed from a site names nothing');
+  parse(`[download] Destination: ${at('Users', 'me', 'notes.txt')}`);
+  assert.equal(manager.destinations.has('t1'), false, 'nor a path outside the download folder');
+  parse(`[download] Destination: ${at('dl', 'video.mp4')}`);
+  assert.equal(manager.destinations.get('t1'), at('dl', 'video.mp4'));
+});
+
+test('Windows tools are called by their full path', () => {
+  const { winTool } = require('../electron/system-tools');
+  assert.equal(winTool('taskkill.exe', { SystemRoot: 'C:\\Windows' }), 'C:\\Windows\\System32\\taskkill.exe');
+  assert.equal(winTool('reg.exe', {}), 'C:\\Windows\\System32\\reg.exe');
+});

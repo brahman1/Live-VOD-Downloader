@@ -1,11 +1,12 @@
 'use strict';
 
-const { execSync, execFileSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { TRIAL_DAYS, limitsFor } = require('./plan');
+const { winTool } = require('./system-tools');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Aval Pro is sold on Gumroad: one product, in two versions (1 year, Lifetime).
@@ -61,6 +62,12 @@ function readPurchase(purchase, now = Date.now()) {
   const expiresAt = yearly ? (Number.isFinite(soldAt) ? soldAt + YEAR_MS : 0) : null;
   if (expiresAt !== null && expiresAt <= now) return { error: 'LICENSE_EXPIRED', expiresAt };
   return { expiresAt };
+}
+
+/** A key as shown: its last 4 characters only. */
+function maskedKey(key) {
+  const text = String(key || '');
+  return text ? `••••-${text.slice(-4)}` : '';
 }
 
 /** Key of the seal: this computer and this user account. */
@@ -144,7 +151,7 @@ class TrialClock {
     } catch (_) { /* no machine-wide copy yet */ }
     if (this.platform === 'win32') {
       try {
-        const output = execSync(`reg query "${REGISTRY_KEY}" /v TrialStart`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+        const output = execFileSync(winTool('reg.exe'), ['query', REGISTRY_KEY, '/v', 'TrialStart'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
         copies.push(Number((output.match(/REG_SZ\s+(\d+)/) || [])[1]));
       } catch (_) { /* no registry value yet */ }
     }
@@ -170,7 +177,7 @@ class TrialClock {
     } catch (_) { /* machine-wide copy is best effort */ }
     if (this.platform === 'win32') {
       try {
-        execSync(`reg add "${REGISTRY_KEY}" /v TrialStart /t REG_SZ /d ${Math.trunc(startedAt)} /f`, { stdio: 'ignore', windowsHide: true });
+        execFileSync(winTool('reg.exe'), ['add', REGISTRY_KEY, '/v', 'TrialStart', '/t', 'REG_SZ', '/d', String(Math.trunc(startedAt)), '/f'], { stdio: 'ignore', windowsHide: true });
       } catch (_) { /* registry copy is best effort */ }
     }
     if (this.keychain) {
@@ -330,7 +337,8 @@ class License {
     const status = this.status;
     return {
       status,
-      key: this.store.get('license_key', ''),
+      // The window only needs to know a key is there: the key itself stays in the main process.
+      key: maskedKey(this.store.get('license_key', '')),
       limits: limitsFor(status),
       // Shown while no key is active: days of trial left (0 once over) and its length.
       trialDaysLeft: this.tier === 'FREE' ? this.trial.daysLeft() : 0,

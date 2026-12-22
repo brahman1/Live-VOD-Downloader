@@ -8,6 +8,10 @@ const fs = require('fs');
 const os = require('os');
 const { USER_AGENTS } = require('./user-agents');
 const { isDownloadLink } = require('./url-router');
+
+// A picture shown in the window is a web address or nothing: a site could otherwise name a
+// file on a network share (file://server/...), which Windows would open with the user's login.
+const webImage = (url) => (typeof url === 'string' && /^https?:\/\//i.test(url) ? url.slice(0, 2048) : '');
 const { classifyYtDlpError } = require('./ytdlp-errors');
 
 // Browsers yt-dlp can read cookies from; anything else from the interface is ignored.
@@ -70,7 +74,7 @@ class MediaTools {
                       resolve({
                           success: true,
                           title: data.title,
-                          thumbnail: data.thumbnail,
+                          thumbnail: webImage(data.thumbnail),
                           isLive: data.is_live || false,
                           filesize: data.filesize_approx || data.filesize || null,
                           duration: data.duration_string || data.duration || null,
@@ -85,7 +89,7 @@ class MediaTools {
                           resolve({
                               success: true,
                               title: data.title,
-                              thumbnail: data.thumbnail,
+                              thumbnail: webImage(data.thumbnail),
                               isLive: data.is_live || false,
                               filesize: data.filesize_approx || data.filesize || null,
                               duration: data.duration_string || data.duration || null,
