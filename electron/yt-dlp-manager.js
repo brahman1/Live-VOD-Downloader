@@ -357,6 +357,10 @@ class YtDlpManager {
     const dest = task.options && task.options.format === 'audio' ? await this._liveToAudio(id, file) : file;
     this.destinations.set(id, dest);
     this.sendToWindow('download-destination', { id, dest });
+    // The size shown is the kept file's: the last one read was the recording's, before the MP3 or the remux.
+    try {
+      this.sendToWindow('download-progress', { id, percent: 100, speed: '', eta: '', size: this._formatFileSize(fs.statSync(dest).size) });
+    } catch (_) { /* the file's size stays as last read */ }
     this.sendLog(id, `${message} : ${dest}`);
     this._finishTask(id, 'completed');
   }
@@ -775,7 +779,7 @@ class YtDlpManager {
 
     this.queue.enqueue(id);
     this.sendLog(id, this.language === 'fr' ? 'Mis en file d\'attente...' : 'Queued...');
-    this.sendToWindow('download-progress', { id, percent: 0, speed: 'En attente', eta: '', size: '' });
+    this.sendToWindow('download-progress', { id, percent: 0, speed: this.language === 'fr' ? 'En attente' : 'Queued', eta: '', size: '' });
     this._processQueue();
     return true;
   }

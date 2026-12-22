@@ -129,10 +129,11 @@ test('a stopped live keeps its picture, and only its sound when "audio only" was
       const part = path.join(dir, `${name}.mp4.part`);
       tsPart(part, 2, 440);
       const finishes = [];
+      const sizes = [];
       const manager = {
         ...fakeManager(dir),
         destinations: new Map(),
-        sendToWindow: () => {},
+        sendToWindow: (channel, payload) => { if (channel === 'download-progress') sizes.push(payload.size); },
         _finishTask: (id, status, code) => finishes.push([status, code]),
         _waitForStableFile: async () => true,
         _formatFileSize: proto._formatFileSize,
@@ -141,7 +142,7 @@ test('a stopped live keeps its picture, and only its sound when "audio only" was
       // The remux ends in ffmpeg's "close": wait for the task's end.
       for (let i = 0; i < 300 && !finishes.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
       assert.deepEqual(finishes, [['completed', undefined]], manager.logs.join('\n'));
-      return { file: manager.destinations.get(name), part };
+      return { file: manager.destinations.get(name), part, shown: sizes[sizes.length - 1] };
     };
 
     const video = await stop('video', { format: 'optimized' });
@@ -153,6 +154,9 @@ test('a stopped live keeps its picture, and only its sound when "audio only" was
     assert.equal(streams(audio.file), 'mp3,audio');
     assert.ok(Math.abs(duration(audio.file) - 2) < 0.5);
     assert.equal(fs.existsSync(audio.part), false, 'the recorded part is gone once the MP3 is valid');
+    // The row shows the size of the file that is kept, not of the recording it came from.
+    assert.equal(audio.shown, proto._formatFileSize(fs.statSync(audio.file).size));
+    assert.equal(video.shown, proto._formatFileSize(fs.statSync(video.file).size));
     assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith('audio')), [path.basename(audio.file)], 'no video left beside it');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
