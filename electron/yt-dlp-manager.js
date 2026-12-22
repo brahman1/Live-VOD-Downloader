@@ -282,10 +282,7 @@ class YtDlpManager {
       // its final name (Windows ends them at once and leaves a .part to remux, below).
       const written = await this._finishedLiveFile(task, id);
       if (written) {
-        this.destinations.set(id, written);
-        this.sendToWindow('download-destination', { id, dest: written });
-        this.sendLog(id, `Live finalisé : ${written}`);
-        this._finishTask(id, 'completed');
+        await this._stoppedLiveDone(id, task, written, 'Live finalisé');
         return;
       }
       this.sendLog(id, 'Finalisation impossible : aucun fragment de live exploitable.');
@@ -315,10 +312,7 @@ class YtDlpManager {
         this._finishTask(id, 'failed', 'LIVE_FINALIZE_FAILED');
         return;
       }
-      this.destinations.set(id, destination);
-      this.sendToWindow('download-destination', { id, dest: destination });
-      this.sendLog(id, `Live finalisé (${sources.length} morceaux assemblés) : ${destination}`);
-      this._finishTask(id, 'completed');
+      await this._stoppedLiveDone(id, task, destination, `Live finalisé (${sources.length} morceaux assemblés)`);
       return;
     }
 
@@ -350,11 +344,37 @@ class YtDlpManager {
         return;
       }
       try { fs.unlinkSync(source); } catch (_) {}
-      this.destinations.set(id, destination);
-      this.sendToWindow('download-destination', { id, dest: destination });
-      this.sendLog(id, `Live finalisé : ${destination}`);
-      this._finishTask(id, 'completed');
+      await this._stoppedLiveDone(id, task, destination, 'Live finalisé');
     });
+  }
+
+  /** The end of a stopped live: its file is announced, as sound alone when that was asked. */
+  async _stoppedLiveDone(id, task, file, message) {
+    const dest = task.options && task.options.format === 'audio' ? await this._liveToAudio(id, file) : file;
+    this.destinations.set(id, dest);
+    this.sendToWindow('download-destination', { id, dest });
+    this.sendLog(id, `${message} : ${dest}`);
+    this._finishTask(id, 'completed');
+  }
+
+  /**
+   * A live recorded as "audio only" and stopped by hand keeps its sound alone, as an MP3: what
+   * yt-dlp does by itself when the live ends on its own. The video file is removed only once
+   * the MP3 is valid; if the conversion fails the video stays, so nothing recorded is lost.
+   */
+  async _liveToAudio(id, source) {
+    const parsed = path.parse(source);
+    // Already the sound alone (yt-dlp finished its own conversion): nothing to do.
+    if (/^\.(mp3|m4a|aac|opus|ogg|flac|wav)$/i.test(parsed.ext)) return source;
+    const destination = path.join(parsed.dir, `${parsed.name}.mp3`);
+    this.sendToWindow('download-progress', { id, percent: 100, speed: 'Finalisation...', eta: 'MP3', size: '' });
+    if (!await this._runFfmpeg(id, ['-y', '-i', source, '-vn', '-c:a', 'libmp3lame', '-q:a', '5', destination]) || !await this._validateMediaFile(destination)) {
+      try { fs.unlinkSync(destination); } catch (_) { /* never written */ }
+      this.sendLog(id, 'La conversion en MP3 a échoué ; la vidéo du live est gardée.');
+      return source;
+    }
+    try { fs.unlinkSync(source); } catch (_) { /* still in use: both files stay */ }
+    return destination;
   }
 
   _markStreamStarted(id) {

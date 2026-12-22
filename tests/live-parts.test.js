@@ -26,6 +26,8 @@ function fakeManager(dir) {
     _joinLiveParts: proto._joinLiveParts,
     _liveParts: proto._liveParts,
     _rememberLivePart: proto._rememberLivePart,
+    _stoppedLiveDone: proto._stoppedLiveDone,
+    _liveToAudio: proto._liveToAudio,
   };
 }
 
@@ -109,6 +111,49 @@ test('a live that yt-dlp closed itself when stopped (macOS) ends as completed', 
     const none = { ...manager, destinations: new Map(), _finishTask: (id, status, code) => empty.push([status, code]) };
     await proto._finalizeLivePart.call(none, 'live2', { livePartPath: path.join(dir, 'missing.mp4.part') }, dir);
     assert.deepEqual(empty, [['failed', 'LIVE_EMPTY']]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** The streams of a file, as "video,audio". */
+function streams(file) {
+  const result = spawnSync(ffprobe, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'csv=p=0', file], { windowsHide: true });
+  return String(result.stdout).trim().split(/\r?\n/).map(line => line.trim()).sort().join(' ');
+}
+
+test('a stopped live keeps its picture, and only its sound when "audio only" was asked', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-parts-'));
+  try {
+    const stop = async (name, options) => {
+      const part = path.join(dir, `${name}.mp4.part`);
+      tsPart(part, 2, 440);
+      const finishes = [];
+      const manager = {
+        ...fakeManager(dir),
+        destinations: new Map(),
+        sendToWindow: () => {},
+        _finishTask: (id, status, code) => finishes.push([status, code]),
+        _waitForStableFile: async () => true,
+        _formatFileSize: proto._formatFileSize,
+      };
+      await proto._finalizeLivePart.call(manager, name, { livePartPath: part, options }, dir);
+      // The remux ends in ffmpeg's "close": wait for the task's end.
+      for (let i = 0; i < 300 && !finishes.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
+      assert.deepEqual(finishes, [['completed', undefined]], manager.logs.join('\n'));
+      return { file: manager.destinations.get(name), part };
+    };
+
+    const video = await stop('video', { format: 'optimized' });
+    assert.match(path.basename(video.file), /^video_stopped-\d+\.mp4$/);
+    assert.equal(streams(video.file), 'aac,audio h264,video');
+
+    const audio = await stop('audio', { format: 'audio' });
+    assert.match(path.basename(audio.file), /^audio_stopped-\d+\.mp3$/);
+    assert.equal(streams(audio.file), 'mp3,audio');
+    assert.ok(Math.abs(duration(audio.file) - 2) < 0.5);
+    assert.equal(fs.existsSync(audio.part), false, 'the recorded part is gone once the MP3 is valid');
+    assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith('audio')), [path.basename(audio.file)], 'no video left beside it');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
