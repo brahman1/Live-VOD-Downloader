@@ -40,9 +40,14 @@ const send = (message) => new Promise((resolve) => {
 });
 
 function isLikelyLivePage(url = window.location.href) {
+  // TikTok: only a creator's own live page. /live, /live/gaming and /search/live list several
+  // lives, and the app cannot record a list.
+  let host = '';
+  let path = '';
+  try { ({ hostname: host, pathname: path } = new URL(url)); } catch { /* not an address: the tests below decide */ }
+  if (/(^|\.)tiktok\.com$/.test(host)) return /^\/@[^/]+\/live\/?$/.test(path);
   return (url.includes('twitch.tv/') && !url.includes('/videos/') && !url.includes('/clip/')) ||
-    (url.includes('kick.com/') && !url.includes('/video')) ||
-    (url.includes('tiktok.com/') && url.includes('/live')) || url.includes('/live/');
+    (url.includes('kick.com/') && !url.includes('/video')) || url.includes('/live/');
 }
 
 function hostLabel(url) {
@@ -59,7 +64,7 @@ const VIDEO_LINKS = [
   [/(^|\.)twitch\.tv$/, /^\/(videos\/\d+|[\w]+\/clip\/)/],
   [/^clips\.twitch\.tv$/, /^\/[\w-]+/],
   [/(^|\.)kick\.com$/, /^\/[\w-]+\/videos\//],
-  [/(^|\.)tiktok\.com$/, /^\/@[^/]+\/video\/\d+/],
+  [/(^|\.)tiktok\.com$/, /^\/@[^/]+\/(video\/\d+|live\/?$)/],
   [/(^|\.)instagram\.com$/, /^\/([\w.]+\/)?(p|reel|reels|tv)\/[\w-]+/],
   [/(^|\.)(x|twitter)\.com$/, /^\/\w+\/status\/\d+\/?(video\/\d+)?$/],
   [/(^|\.)facebook\.com$/, /^\/(watch\/?|reel\/|[^/]+\/videos\/|share\/[rv]\/)/],
@@ -68,7 +73,7 @@ const VIDEO_LINKS = [
   [/(^|\.)dailymotion\.com$/, /^\/video\//],
 ];
 
-/** The link if it opens one video (not a photo, a profile or a search). */
+/** The link if it opens one video or one live (not a photo, a profile or a search). */
 function videoLink(href) {
   let url;
   try { url = new URL(href, document.baseURI); } catch { return null; }

@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const { background } = require('./helpers/fake-browser');
 
 // What Chrome reports for VLC's download: a waiting page that sends the browser on to a mirror.
@@ -81,4 +83,38 @@ test('Firefox, which has no file-name question: the download is taken when it is
   await new Promise((resolve) => { const check = () => (calls.some(([name]) => name === 'erase') ? resolve() : setImmediate(check)); check(); });
   assert.deepEqual(calls.filter(([name]) => name !== 'accessLevel'), [['pause', 7], ['cancel', 7], ['erase', 7]]);
   assert.equal(posts[0].body.links[0].finalUrl, VLC.finalUrl);
+});
+
+// The page script's own rules, taken from its source: which address a button sends.
+function pageRules() {
+  const source = fs.readFileSync(path.join(__dirname, '../browser-extension/content.js'), 'utf8').replace(/\r\n/g, '\n');
+  const piece = (start, end) => {
+    const from = source.indexOf(start);
+    const to = source.indexOf(end, from);
+    assert.ok(from >= 0 && to > from, `content.js still has: ${start}`);
+    return source.slice(from, to);
+  };
+  const code = `${piece('function isLikelyLivePage(', '\nfunction hostLabel')}\n${piece('const VIDEO_LINKS = [', '\nconst isVideoPage')}\nreturn { isLikelyLivePage, videoLink };`;
+  return new Function('window', 'document', code)({ location: { href: 'https://example.com/' } }, { baseURI: 'https://www.tiktok.com/live' });
+}
+
+test('TikTok: a live in a list is sent by its own address, never by the list\'s', () => {
+  const { isLikelyLivePage, videoLink } = pageRules();
+  // A creator's live page records the stream; a list of lives is not a live.
+  assert.equal(isLikelyLivePage('https://www.tiktok.com/@someone/live'), true);
+  assert.equal(isLikelyLivePage('https://www.tiktok.com/@someone/live?enter_from_merge=search_result&search_type=live'), true);
+  for (const list of ['https://www.tiktok.com/search/live?q=live&t=1797966406735', 'https://www.tiktok.com/live', 'https://www.tiktok.com/live/gaming', 'https://www.tiktok.com/@someone', 'https://www.tiktok.com/@someone/video/7300000000000000000']) {
+    assert.equal(isLikelyLivePage(list), false, list);
+  }
+  // The card of a live is a link to one live: its button sends that link.
+  assert.equal(videoLink('/@someone/live'), 'https://www.tiktok.com/@someone/live');
+  assert.equal(videoLink('/@someone/live?enter_method=live_cell'), 'https://www.tiktok.com/@someone/live?enter_method=live_cell');
+  assert.equal(videoLink('/@someone/video/7300000000000000000'), 'https://www.tiktok.com/@someone/video/7300000000000000000');
+  for (const other of ['/live', '/live/gaming', '/search/live?q=live', '/@someone', '/@someone/live/extra']) assert.equal(videoLink(other), null, other);
+  // The other sites keep their rules.
+  assert.equal(isLikelyLivePage('https://www.twitch.tv/someone'), true);
+  assert.equal(isLikelyLivePage('https://www.twitch.tv/videos/123'), false);
+  assert.equal(isLikelyLivePage('https://kick.com/someone'), true);
+  assert.equal(isLikelyLivePage('https://www.youtube.com/live/abc'), true);
+  assert.equal(isLikelyLivePage('https://www.youtube.com/watch?v=abc'), false);
 });
