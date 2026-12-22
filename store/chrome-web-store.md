@@ -8,6 +8,8 @@ Once a store gives the extension its id, write it in `electron/native-setup.js` 
 publish an app update: the app only links by itself to the extension ids it knows.
 Chrome Web Store id: `kkkdbigafnabpocggnodbleaomhhejli` (in the app since 1.7.0).
 Edge Add-ons id: `egcpnddcdmghbgpbpjnfngfiecclhjgl`, Store ID `0RDCKFRD6BFV` (in the app from the next version).
+Firefox Add-ons: id `aval@avaldownloader.com`, page https://addons.mozilla.org/firefox/addon/aval-downloader/
+(desktop only: Firefox for Android has no native messaging).
 
 ## Store listing
 
