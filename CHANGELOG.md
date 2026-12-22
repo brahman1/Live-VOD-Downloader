@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.7.9
+
+### Fixed
+- The same link asked twice with the same settings no longer fails in a confusing way (a locked file for a video, "InfoHash already registered" for a torrent). The second request is refused at once with its reason; another quality, the sound alone or another folder are still allowed.
+- A live stopped by hand shows the size of the file that is kept. An "Audio only" live showed the size of the recording before its conversion to MP3.
+- A download waiting for its turn is labelled in the app's language (it said "En attente" in English too).
+
+---
+
+## 1.7.9 (français)
+
+### Corrigé
+- Le même lien demandé deux fois avec les mêmes réglages n'échoue plus de façon obscure (fichier verrouillé pour une vidéo, « InfoHash already registered » pour un torrent). La seconde demande est refusée tout de suite avec sa raison ; une autre qualité, le son seul ou un autre dossier restent possibles.
+- Un live arrêté à la main affiche la taille du fichier gardé. Un live « Audio seul » affichait la taille de l'enregistrement avant sa conversion en MP3.
+- Un téléchargement qui attend son tour est libellé dans la langue de l'app (il affichait « En attente » en anglais aussi).
+
+---
+
 ## 1.7.8
 
 ### Changed
