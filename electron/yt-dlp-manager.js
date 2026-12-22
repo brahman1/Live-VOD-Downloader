@@ -539,6 +539,7 @@ class YtDlpManager {
     return ytDlpMac.update({
       bundledBinDir: binaries.bundledBinDir(),
       userBinDir: binaries.userBinDir(),
+      fetchFn: this.fetchFn,
       isIdle: () => oldestRunStart() === null,
       log: (line) => this.sendLog(null, line),
     });
