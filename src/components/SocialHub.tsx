@@ -186,7 +186,7 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
           enabled: false, // Imported channels start disabled so user can pick which ones to sit!
         }));
 
-      // Twitch only lets apps read the first 100 follows: say so instead of a silent cut.
+      // Twitch lets apps read 200 follows at most: say so instead of a silent cut.
       const limited = result.total > result.channels.length
         ? ` ${t('IMPORT_TWITCH_LIMITED').replace('{n}', String(result.channels.length)).replace('{total}', String(result.total))}`
         : '';
