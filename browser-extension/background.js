@@ -1,7 +1,8 @@
 // Aval — browser extension background.
-// Talks to the desktop app over a local HTTP bridge (127.0.0.1:9090-9099), authenticated
-// with a token. The token comes by itself through the native channel the app declares to
-// the browser (no code to type); a pairing code shown in the app remains the fallback.
+// Talks to the desktop app over a local HTTP bridge (127.0.0.1:9090-9099). Both sides hold a
+// pairing token and prove it to each other on every exchange; the token itself is never sent.
+// It comes by itself through the native channel the app declares to the browser (no code to
+// type); a pairing code shown in the app remains the fallback.
 
 // Chrome loads i18n.js here; Firefox lists it before this script in the manifest.
 if (typeof avalTexts === 'undefined') importScripts('i18n.js');
@@ -26,6 +27,13 @@ const CAPTURE_EXT = /\.(zip|rar|7z|gz|tgz|bz2|xz|zst|tar|cab|exe|msi|msix|dmg|pk
 
 const candidatesByTab = new Map();
 const requestHeadersByUrl = new Map();
+// A page cannot make these grow without end.
+const MAX_CANDIDATES_PER_TAB = 60;
+const MAX_REMEMBERED_REQUESTS = 2000;
+
+// The token, the settings and the approved sites are for the extension's own pages only: the
+// script that runs inside web pages asks this one for what it needs (see page_settings).
+try { chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch?.(() => {}); } catch { /* not offered */ }
 
 // ---------------------------------------------------------------------------
 // Bridge to the desktop app
@@ -36,18 +44,44 @@ async function getStored() {
   return { token: data.token || '', port: data.port || null, settings: { ...DEFAULT_SETTINGS, ...(data.settings || {}) } };
 }
 
+const toHex = (bytes) => [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+const randomHex = (bytes) => toHex(crypto.getRandomValues(new Uint8Array(bytes)));
+
+/** HMAC-SHA256 with the pairing token (64 hex characters, used as 32 bytes), as hex. */
+async function proofWith(token, ...parts) {
+  const raw = new Uint8Array(token.match(/../g).map(pair => Number.parseInt(pair, 16)));
+  const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return toHex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(['aval-bridge-v1', ...parts].join('|'))));
+}
+
+function sameText(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let different = 0;
+  for (let i = 0; i < a.length; i++) different |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return different === 0;
+}
+
+/**
+ * Asks who listens on a port. The token is not sent: the app proves that it knows it, by
+ * signing a number made here. Any other program on that port (one that took it while Aval was
+ * closed) cannot, and is then given neither the token, nor a link, nor a cookie.
+ */
 async function ping(port, token) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 800);
+  const nonce = randomHex(16);
   try {
     // POST: Chrome leaves the Origin header out of an extension's GET, and the app requires it.
-    const response = await fetch(`http://127.0.0.1:${port}/ping`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      signal: controller.signal,
-    });
+    const response = await fetch(`http://127.0.0.1:${port}/ping?n=${nonce}`, { method: 'POST', signal: controller.signal });
     const data = await response.json();
-    return data && data.app === 'livevault' ? { port, ...data } : null;
+    if (!data || data.app !== 'livevault') return null;
+    const proven = /^[0-9a-f]{64}$/.test(token) && typeof data.proof === 'string' && sameText(data.proof, await proofWith(token, 'app', nonce));
+    return {
+      port, version: String(data.version || ''), language: data.language,
+      paired: proven, challenge: proven && /^[0-9a-f]{32}$/.test(data.challenge || '') ? data.challenge : '',
+      // An app from before these proofs: it answers without one.
+      old: data.proof === undefined,
+    };
   } catch {
     return null;
   } finally {
@@ -79,8 +113,8 @@ async function findApp() {
 async function appPost(path, body, retried = false) {
   const app = await findApp();
   if (!app) throw new Error('APP_NOT_RUNNING');
-  const { token } = await getStored();
-  // Token refused while the native channel is up: ask it for the current one, then try again.
+  const { token, port } = await getStored();
+  // Not proven while the native channel is up: ask it for the current token, then try again.
   if (!retried && nativePort && !app.paired) {
     nativePort.postMessage({ type: 'hello_again' });
     await new Promise(resolve => setTimeout(resolve, 600));
@@ -90,10 +124,24 @@ async function appPost(path, body, retried = false) {
     await helloSafari();
     return appPost(path, body, true);
   }
+  const text = JSON.stringify(body);
+  let authorization;
+  if (app.paired && app.challenge) {
+    // Signed for this address and exactly this content, with the number the app just gave.
+    const digest = toHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+    authorization = `Aval ${app.challenge}:${await proofWith(token, 'ext', app.challenge, path, digest)}`;
+  } else if (app.old && token && app.port === port && (IS_SAFARI || (nativePort && nativeApp))) {
+    // An older Aval, which knows the token only: it gets it on the one port the app itself
+    // gave through the native channel, never on a port that was merely found open.
+    authorization = `Bearer ${token}`;
+  } else {
+    // Nothing is sent to a program that has not proved to be the paired app.
+    throw new Error(app.old && token ? 'APP_TOO_OLD' : 'NOT_PAIRED');
+  }
   const response = await fetch(`http://127.0.0.1:${app.port}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', Authorization: authorization },
+    body: text,
   });
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) throw new Error('NOT_PAIRED');
@@ -118,7 +166,7 @@ function flagError(error) {
   const message = String(error?.message || error);
   chrome.action.setBadgeBackgroundColor({ color: '#dc2626' });
   chrome.action.setBadgeText({ text: '!' });
-  chrome.action.setTitle({ title: `Aval — ${message === 'NOT_PAIRED' ? T.titlePairing : message === 'APP_NOT_RUNNING' ? T.titleAppClosed : message}` });
+  chrome.action.setTitle({ title: `Aval — ${message === 'NOT_PAIRED' ? T.titlePairing : message === 'APP_NOT_RUNNING' ? T.titleAppClosed : message === 'APP_TOO_OLD' ? T.titleAppOld : message}` });
 }
 
 function clearError() {
@@ -154,7 +202,8 @@ function pickPlaybackHeaders(headers = []) {
   const picked = {};
   for (const { name, value } of headers) {
     const lower = name.toLowerCase();
-    if (['cookie', 'referer', 'origin', 'user-agent'].includes(lower) && value) picked[lower] = value;
+    // Never the Cookie header: cookies are read on purpose, for one site, when the user allows it.
+    if (['referer', 'origin', 'user-agent'].includes(lower) && value) picked[lower] = value;
   }
   return picked;
 }
@@ -174,12 +223,20 @@ function addCandidate(tabId, url, requestHeaders = {}) {
   const tabCandidates = candidatesByTab.get(tabId) || new Map();
   const existing = tabCandidates.get(url) || {};
   const candidate = { url, kind, headers: { ...existing.headers, ...requestHeaders }, discoveredAt: Date.now() };
+  tabCandidates.delete(url);
   tabCandidates.set(url, candidate);
+  // The oldest go first.
+  while (tabCandidates.size > MAX_CANDIDATES_PER_TAB) tabCandidates.delete(tabCandidates.keys().next().value);
   candidatesByTab.set(tabId, tabCandidates);
   chrome.tabs.sendMessage(tabId, { action: 'candidate_found', candidate: { url, kind } }).catch(() => {});
 }
 
-const recordHeaders = (details) => requestHeadersByUrl.set(details.url, pickPlaybackHeaders(details.requestHeaders));
+const recordHeaders = (details) => {
+  // Only for what can be a stream: the rest is never looked up.
+  if (!getKind(details.url)) return;
+  if (requestHeadersByUrl.size >= MAX_REMEMBERED_REQUESTS) requestHeadersByUrl.clear();
+  requestHeadersByUrl.set(details.url, pickPlaybackHeaders(details.requestHeaders));
+};
 // Safari may not offer webRequest here: streams are then found by the page script only.
 if (chrome.webRequest?.onBeforeSendHeaders) {
   try {
@@ -202,21 +259,49 @@ try {
   );
 } catch { /* not offered (Safari) */ }
 
-async function sendStreamRequest(request, sender) {
-  const pageUrl = request.pageUrl;
-  const page = new URL(pageUrl);
-  if (!['http:', 'https:'].includes(page.protocol)) throw new Error('Invalid page URL');
+/** The web page a message comes from: what the browser says, never what the message claims. */
+function senderPage(sender) {
+  try {
+    const page = new URL(String(sender?.tab?.url || sender?.url || ''));
+    return ['http:', 'https:'].includes(page.protocol) ? page : null;
+  } catch {
+    return null;
+  }
+}
 
+/** May the user's session on this host go to the app? Their setting for all sites, or for this one. */
+async function sessionAllowed(hostname) {
+  const { settings } = await getStored();
+  if (settings.sendCookies) return true;
+  const { sessionSites = {} } = await chrome.storage.local.get('sessionSites');
+  return sessionSites[siteKey(hostname)] === true;
+}
+
+async function sendStreamRequest(request, sender) {
+  const tabPage = senderPage(sender);
+  if (!tabPage) throw new Error('Invalid page URL');
   const mode = request.mode === 'direct' ? 'direct' : 'page';
+  // What is downloaded in "page" mode: the page itself, or a video link on it (a thumbnail).
+  const page = mode === 'direct' ? tabPage : new URL(String(request.pageUrl || ''));
+  if (!['http:', 'https:'].includes(page.protocol)) throw new Error('Invalid page URL');
+  const pageUrl = page.href;
+
   const tabCandidates = candidatesByTab.get(sender.tab?.id) || new Map();
   const capture = mode === 'direct' ? tabCandidates.get(request.selectedUrl) : null;
   if (mode === 'direct' && !capture) throw new Error('The selected stream has expired. Reload the page.');
 
   const headers = capture?.headers || {};
-  // Cookies are never collected or sent unless the user checked the box.
-  const cookies = request.includeCookies === true ? await getCookies(pageUrl) : '';
+  const target = mode === 'direct' ? capture.url : pageUrl;
+  // Cookies go with the address they belong to, and only to the site of the tab the user is
+  // on: a stream or a link on another site gets none. Whether they may go at all is read
+  // here, from the user's settings, not from the page's message. Never from a private window
+  // (the cookies read here would be those of the normal one).
+  const targetHost = new URL(target).hostname.toLowerCase();
+  const tabSite = siteKey(tabPage.hostname);
+  const sameSite = siteKey(targetHost) === tabSite || targetHost.endsWith(`.${tabSite}`);
+  const cookies = sameSite && !sender.tab?.incognito && await sessionAllowed(tabPage.hostname) ? await getCookies(target) : '';
   await appPost('/intercept', {
-    url: mode === 'direct' ? capture.url : pageUrl,
+    url: target,
     pageUrl,
     mode,
     isLive: request.isLive === true,
@@ -230,10 +315,10 @@ async function sendStreamRequest(request, sender) {
 }
 
 /** An image under the pointer: a plain file for the app (confirmed there, like a link). */
-async function sendImage(request) {
+async function sendImage(request, sender) {
   const url = new URL(String(request.url || ''));
-  const page = new URL(String(request.pageUrl || ''));
-  if (!['http:', 'https:'].includes(url.protocol) || !['http:', 'https:'].includes(page.protocol)) throw new Error('Invalid image URL');
+  const page = senderPage(sender);
+  if (!['http:', 'https:'].includes(url.protocol) || !page) throw new Error('Invalid image URL');
   const fileName = String(request.fileName || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').slice(0, 120);
   await appPost('/links', { source: 'link', pageUrl: page.href, referer: page.href, links: [{ url: url.href, fileName }] });
 }
@@ -261,13 +346,36 @@ function dispositionFileName(url) {
   return '';
 }
 
+// How long the browser's copy is kept on hold for the user's answer in the app. Chromium waits
+// some 15 seconds for the extension, then shows its own "Save as" box whatever happens: the
+// answer must be in before that (measured in Brave; a request to the app may add 3 seconds).
+// Firefox has no such box to keep away, so its copy can wait longer.
+const DECISION_WAIT_MS = chrome.downloads?.onDeterminingFilename ? 9000 : 120_000;
+
+/**
+ * Waits for what the user answers in the app to a download handed over: 'accepted' (the app
+ * downloads it) or 'declined'. An app that does not say (an older one) has simply taken it;
+ * so has one whose user has not answered in time (the request stays on screen in the app).
+ */
+async function awaitDecision(answer) {
+  const until = Date.now() + DECISION_WAIT_MS;
+  let last = answer;
+  while (last && last.decision === 'pending' && last.ticket && Date.now() < until) {
+    last = await appPost('/decision', { ticket: last.ticket });
+  }
+  return last && last.decision === 'declined' ? 'declined' : 'accepted';
+}
+
 /**
  * Hands a download the browser has just started to the app. True when the app has it (the
  * browser's own copy is then cancelled), false when the download stays in the browser.
+ * `onHandedOver` is called once the app has the link, before the user's answer.
  */
-async function captureDownload(item) {
+async function captureDownload(item, onHandedOver = () => {}) {
   const { settings } = await getStored();
-  if (!settings.captureDownloads) return false;
+  // A private window's downloads stay in it: the app would keep them in its history, and the
+  // cookies read here would be those of the normal window.
+  if (!settings.captureDownloads || item.incognito) return false;
   // The link the page used: it does not expire, unlike the signed address many sites
   // redirect to (GitHub, CDNs), and the app follows the redirect itself.
   const url = /^(https?|ftp):/i.test(item.url) ? item.url : item.finalUrl || '';
@@ -288,24 +396,41 @@ async function captureDownload(item) {
   // file, is what the first address gives the app. The app falls back to this one.
   const finalUrl = /^https?:/i.test(item.finalUrl || '') && item.finalUrl !== url ? item.finalUrl : undefined;
   const cookies = settings.sendCookies ? await getCookies(url) : '';
-  const sent = await sendLinks({
-    source: 'download',
-    pageUrl: item.referrer || '',
-    referer: item.referrer || '',
-    cookies,
-    links: [{ url, finalUrl, fileName, size }],
-  });
-  // Only take the download away from the browser once the app has it.
-  if (sent) {
-    try {
-      const [current] = await chrome.downloads.search({ id: item.id });
-      // A small file may already be complete: the app downloads it, so no second copy.
-      if (current && current.state === 'complete') await chrome.downloads.removeFile(item.id);
-      else await chrome.downloads.cancel(item.id);
-      await chrome.downloads.erase({ id: item.id });
-    } catch { /* already removed */ }
+  let answer;
+  try {
+    answer = await appPost('/links', {
+      source: 'download',
+      pageUrl: item.referrer || '',
+      referer: item.referrer || '',
+      cookies,
+      links: [{ url, finalUrl, fileName, size }],
+      // The app answers once the user has said yes or no (see awaitDecision).
+      wait: true,
+    });
+    clearError();
+  } catch (error) {
+    flagError(error);
+    return false;
   }
-  return sent;
+  onHandedOver();
+  // The browser's copy is not given up yet: it waits, without using the connection, until the
+  // user has answered in the app. If they say no, or the app goes away, the browser goes on
+  // with it and nothing is lost (some links only work once).
+  await chrome.downloads.pause(item.id).catch(() => {});
+  let decision = 'declined';
+  try { decision = await awaitDecision(answer); } catch { /* the app went away: the browser keeps it */ }
+  if (decision !== 'accepted') {
+    await chrome.downloads.resume(item.id).catch(() => {});
+    return false;
+  }
+  try {
+    const [current] = await chrome.downloads.search({ id: item.id });
+    // A small file may already be complete: the app downloads it, so no second copy.
+    if (current && current.state === 'complete') await chrome.downloads.removeFile(item.id);
+    else await chrome.downloads.cancel(item.id);
+    await chrome.downloads.erase({ id: item.id });
+  } catch { /* already removed */ }
+  return true;
 }
 
 // How long the browser is kept waiting for the app before it goes on with the download itself.
@@ -320,8 +445,10 @@ if (chrome.downloads?.onDeterminingFilename) {
     let answered = false;
     // No name of ours: the browser keeps the one it chose.
     const goOn = () => { if (!answered) { answered = true; try { suggest(); } catch { /* download gone */ } } };
+    // The limit is for an app that does not answer; once it has the link, the browser waits
+    // for the user's answer instead.
     const timer = setTimeout(goOn, CAPTURE_WAIT_MS);
-    captureDownload(item).catch(() => false).then(() => { clearTimeout(timer); goOn(); });
+    captureDownload(item, () => clearTimeout(timer)).catch(() => false).then(() => { clearTimeout(timer); goOn(); });
     return true; // the answer comes later
   });
 } else {
@@ -358,7 +485,9 @@ chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   const pageUrl = info.pageUrl || tab?.url || '';
   const { settings } = await getStored();
   if (info.menuItemId === 'lvdl-link' && info.linkUrl) {
-    const cookies = settings.sendCookies ? await getCookies(info.linkUrl) : '';
+    // Asked for by the user, so sent even from a private window, but without that window's
+    // cookies (those read here belong to the normal one).
+    const cookies = settings.sendCookies && !tab?.incognito ? await getCookies(info.linkUrl) : '';
     await sendLinks({ source: 'link', pageUrl, referer: pageUrl, cookies, links: [{ url: info.linkUrl, text: info.selectionText || '' }] });
   } else if (info.menuItemId === 'lvdl-media') {
     const src = info.srcUrl || '';
@@ -445,18 +574,41 @@ const SITE_GROUPS = [
   ['youtube.com', 'youtu.be'],
   ['facebook.com', 'fb.watch', 'fb.com'],
 ];
-const TWO_PART_SUFFIXES = /\.(co|com|org|net|gov|ac|edu|ne|or)\.[a-z]{2}$/;
-
-/** The site a host belongs to: its registrable domain (www.instagram.com -> instagram.com). */
-function siteOf(hostname) {
-  const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
-  const parts = host.split('.');
-  const site = parts.slice(TWO_PART_SUFFIXES.test(host) ? -3 : -2).join('.');
-  const group = SITE_GROUPS.find(domains => domains.includes(site));
-  return group ? group[0] : site;
+/**
+ * The name under which a host's sign-in is approved and listed: the host itself, without
+ * "www.", or its group above. Never a guess at "the domain": gouv.fr is not impots.gouv.fr's
+ * site, nor github.io someone.github.io's, and an address (192.168.1.10) has no parts to cut.
+ */
+function siteKey(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+  const group = SITE_GROUPS.find(domains => domains.some(domain => host === domain || host.endsWith(`.${domain}`)));
+  return group ? group[0] : host;
 }
 
-const domainsOf = (site) => SITE_GROUPS.find(domains => domains[0] === site) || [site];
+/**
+ * The cookies of the site at `url`, and the domains they are for. A known group: all of its
+ * domains. Any other site: exactly what the browser would send to that address, so nothing of
+ * a neighbour's (the browser itself refuses a cookie set for a whole suffix such as github.io).
+ */
+async function sessionCookies(url) {
+  const host = new URL(url).hostname.toLowerCase();
+  const group = SITE_GROUPS.find(domains => domains[0] === siteKey(host));
+  const cookies = [];
+  if (group) {
+    for (const domain of group) {
+      try { cookies.push(...await chrome.cookies.getAll({ domain })); } catch { /* none */ }
+    }
+    return { cookies, domains: group };
+  }
+  try { cookies.push(...await chrome.cookies.getAll({ url })); } catch { /* none */ }
+  const own = siteKey(host);
+  const above = cookies.map(cookie => String(cookie.domain || '').replace(/^\./, '').toLowerCase())
+    // Only those above the host: the cookies set for the whole site (example.com for app.example.com).
+    .filter(domain => domain && own.endsWith(`.${domain}`));
+  // The widest first: it names the session in the app.
+  const domains = [...new Set([own, ...above])].sort((a, b) => a.length - b.length);
+  return { cookies, domains };
+}
 
 const consents = new Map();
 
@@ -492,7 +644,7 @@ async function activeSite() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   try {
     const page = new URL(String(tab?.url || ''));
-    return ['http:', 'https:'].includes(page.protocol) ? { page: page.href, site: siteOf(page.hostname) } : null;
+    return ['http:', 'https:'].includes(page.protocol) ? { page: page.href, site: siteKey(page.hostname) } : null;
   } catch {
     return null;
   }
@@ -502,11 +654,7 @@ async function activeSite() {
 async function shareSession() {
   const active = await activeSite();
   if (!active) throw new Error('INVALID_URL');
-  const domains = domainsOf(active.site);
-  const cookies = [];
-  for (const domain of domains) {
-    try { cookies.push(...await chrome.cookies.getAll({ domain })); } catch { /* none */ }
-  }
+  const { cookies, domains } = await sessionCookies(active.page);
   if (cookies.length === 0) throw new Error('NO_SESSION');
   await appPost('/session', { url: active.page, domains, cookies: forCookieFile(cookies) });
   return { site: active.site };
@@ -515,10 +663,12 @@ async function shareSession() {
 async function answerCookieRequest(id, url) {
   const respond = (payload) => { if (nativePort) nativePort.postMessage({ type: 'cookies_response', id, ...payload }); };
   let site;
+  let page;
   try {
     const parsed = new URL(String(url));
     if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('scheme');
-    site = siteOf(parsed.hostname);
+    site = siteKey(parsed.hostname);
+    page = parsed.href;
   } catch {
     respond({ error: 'INVALID_URL' });
     return;
@@ -529,10 +679,7 @@ async function answerCookieRequest(id, url) {
     if (answer === 'deny') { respond({ error: 'DENIED' }); return; }
     if (answer === 'always') await chrome.storage.local.set({ sessionSites: { ...sessionSites, [site]: true } });
   }
-  const cookies = [];
-  for (const domain of domainsOf(site)) {
-    try { cookies.push(...await chrome.cookies.getAll({ domain })); } catch { /* none */ }
-  }
+  const { cookies } = await sessionCookies(page);
   respond({ cookies: forCookieFile(cookies) });
 }
 
@@ -542,9 +689,38 @@ connectNative();
 // Messages from the in-page panel and the popup
 // ---------------------------------------------------------------------------
 
+/** What the script inside a page may know: its own switches, nothing about other sites. */
+async function pageSettings(sender) {
+  const { settings } = await getStored();
+  const { appLanguage = '' } = await chrome.storage.local.get('appLanguage');
+  let hostname = '';
+  try { hostname = new URL(String(sender.url || sender.tab?.url || '')).hostname.toLowerCase(); } catch { /* no page */ }
+  const page = senderPage(sender);
+  return {
+    appLanguage,
+    settings: {
+      videoButton: settings.videoButton !== false,
+      hidden: (settings.hiddenSites || []).includes(hostname),
+      useSession: Boolean(page) && !sender.tab?.incognito && await sessionAllowed(page.hostname),
+    },
+  };
+}
+
+// Pages are told when a switch changes; each then asks for its own.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !(changes.settings || changes.sessionSites || changes.appLanguage)) return;
+  chrome.tabs.query({}).then((tabs) => {
+    for (const tab of tabs) if (tab.id !== undefined) chrome.tabs.sendMessage(tab.id, { action: 'settings_changed' }).catch(() => {});
+  }).catch(() => {});
+});
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (!request || typeof request !== 'object' || (sender.id && sender.id !== chrome.runtime.id)) return;
+  // The extension's own window: pairing and settings are decided there, by the user, and
+  // nowhere else. A web page (through the script that runs in it) cannot ask for them.
+  const fromPopup = String(sender.url || '').startsWith(chrome.runtime.getURL('popup.html'));
   if (request.action === 'page_candidate') {
-    addCandidate(sender.tab?.id, request.url, {});
+    addCandidate(sender.tab?.id, String(request.url || ''), {});
     return;
   }
   const reply = (promise) => {
@@ -554,19 +730,30 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   };
   if (request.action === 'download') return reply(sendStreamRequest(request, sender).then(clearError));
-  if (request.action === 'download_image') return reply(sendImage(request).then(clearError));
-  if (request.action === 'status') {
+  if (request.action === 'download_image') return reply(sendImage(request, sender).then(clearError));
+  if (request.action === 'page_settings') return reply(pageSettings(sender));
+  // The box "use my session on this site", in the page's own menu: for the site of that tab only.
+  if (request.action === 'set_site_session') {
     return reply((async () => {
-      // Safari: the handler's answer (the token) must be in before the app is asked.
-      if (IS_SAFARI) await helloSafari(); else connectNative();
-      const app = await findApp();
-      const { settings, } = await getStored();
+      const page = senderPage(sender);
+      if (!page || sender.tab?.incognito) throw new Error('Invalid page URL');
       const { sessionSites = {} } = await chrome.storage.local.get('sessionSites');
-      return {
-        running: Boolean(app), paired: Boolean(app?.paired), port: app?.port || null, version: app?.version || '', settings,
-        native: Boolean((nativePort || IS_SAFARI) && nativeApp), sessionSites: Object.keys(sessionSites).filter(site => sessionSites[site] === true),
-        safari: IS_SAFARI, site: IS_SAFARI ? (await activeSite())?.site || '' : '',
-      };
+      if (request.enabled === true) sessionSites[siteKey(page.hostname)] = true;
+      else delete sessionSites[siteKey(page.hostname)];
+      await chrome.storage.local.set({ sessionSites });
+      return {};
+    })());
+  }
+  if (request.action === 'hide_site') {
+    return reply((async () => {
+      // The site of the page that asks, whatever the message says.
+      let hostname = '';
+      try { hostname = new URL(String(sender.url || sender.tab?.url || '')).hostname.toLowerCase(); } catch { /* no page */ }
+      if (!/^[a-z0-9.-]{1,253}$/.test(hostname)) throw new Error('Invalid site');
+      const { settings } = await getStored();
+      const hiddenSites = [...new Set([...(settings.hiddenSites || []), hostname])].slice(-500);
+      await chrome.storage.local.set({ settings: { ...settings, hiddenSites } });
+      return {};
     })());
   }
   // The consent window's answer (only that page of the extension can give it).
@@ -575,6 +762,24 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     const waiting = consents.get(String(request.id || ''));
     if (waiting) waiting.finish(['once', 'always'].includes(request.answer) ? request.answer : 'deny');
     return;
+  }
+
+  if (!fromPopup) return;
+  if (request.action === 'status') {
+    return reply((async () => {
+      // Safari: the handler's answer (the token) must be in before the app is asked.
+      if (IS_SAFARI) await helloSafari(); else connectNative();
+      const app = await findApp();
+      const { settings, token, port } = await getStored();
+      const { sessionSites = {} } = await chrome.storage.local.get('sessionSites');
+      return {
+        running: Boolean(app), paired: Boolean(app?.paired), port: app?.port || null, version: app?.version || '', settings,
+        // An Aval from before the proofs: it works through the native channel only.
+        appTooOld: Boolean(app?.old && token && !(app.port === port && (IS_SAFARI || (nativePort && nativeApp)))),
+        native: Boolean((nativePort || IS_SAFARI) && nativeApp), sessionSites: Object.keys(sessionSites).filter(site => sessionSites[site] === true),
+        safari: IS_SAFARI, site: IS_SAFARI ? (await activeSite())?.site || '' : '',
+      };
+    })());
   }
   if (request.action === 'forget_session_site') {
     return reply((async () => {
@@ -585,11 +790,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     })());
   }
   if (request.action === 'pair') return reply(pair(request.code).then(clearError));
-  // From the popup only, on the user's click.
-  if (request.action === 'share_session') {
-    if (!String(sender.url || '').startsWith(chrome.runtime.getURL('popup.html'))) return;
-    return reply(shareSession());
-  }
+  // On the user's click.
+  if (request.action === 'share_session') return reply(shareSession());
   if (request.action === 'save_settings') {
     return reply((async () => {
       const { settings } = await getStored();
@@ -603,16 +805,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (Number.isFinite(mb) && mb >= 0 && mb <= 100_000) next.minCaptureMB = mb;
       await chrome.storage.local.set({ settings: next });
       return { settings: next };
-    })());
-  }
-  if (request.action === 'hide_site') {
-    return reply((async () => {
-      const hostname = String(request.hostname || '').toLowerCase();
-      if (!/^[a-z0-9.-]{1,253}$/.test(hostname)) throw new Error('Invalid site');
-      const { settings } = await getStored();
-      const hiddenSites = [...new Set([...(settings.hiddenSites || []), hostname])].slice(-500);
-      await chrome.storage.local.set({ settings: { ...settings, hiddenSites } });
-      return {};
     })());
   }
   if (request.action === 'unpair') return reply(chrome.storage.local.remove('token').then(() => ({})));

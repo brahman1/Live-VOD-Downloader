@@ -718,6 +718,15 @@ app.whenReady().then(async () => {
   const readyAt = Date.now();
   createWindow({ hidden: startedHidden });
 
+  // What the user answered to a download handed over by the browser (see onLinks).
+  const linkDecisions = new Map();
+  ipcMain.on('browser-links-decision', (_event, requestId, decision) => {
+    const resolve = linkDecisions.get(String(requestId));
+    if (!resolve) return;
+    linkDecisions.delete(String(requestId));
+    resolve(decision === 'accepted' ? 'accepted' : 'declined');
+  });
+
   bridge = new BridgeServer({
     getToken: () => store.get('bridge_token', ''),
     setToken: (token) => store.set('bridge_token', token),
@@ -731,8 +740,14 @@ app.whenReady().then(async () => {
     },
     onLinks: (data) => {
       console.log(`[Bridge] ${data.links.length} link(s) from the extension (${data.source}).`);
-      sendToRenderer('browser-links', data);
+      // The extension waits for the user's answer before it gives up the browser's own copy.
+      const requestId = randomUUID();
+      sendToRenderer('browser-links', { ...data, requestId });
       focusMainWindow();
+      return new Promise((resolve) => {
+        linkDecisions.set(requestId, resolve);
+        setTimeout(() => { if (linkDecisions.delete(requestId)) resolve('declined'); }, 10 * 60_000).unref();
+      });
     },
     // Safari: a sign-in the user shared from the popup (the cookies are never logged).
     onSession: (data) => {

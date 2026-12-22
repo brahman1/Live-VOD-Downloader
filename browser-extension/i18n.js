@@ -31,6 +31,7 @@ const AVAL_TEXTS = {
     menuAll: 'Download everything on this page…',
     titlePairing: 'pairing needed (click here)',
     titleAppClosed: 'app closed',
+    titleAppOld: 'update Aval',
     reloadPage: 'Reload the page and try again',
     videoFile: 'Video file',
     // Popup
@@ -67,6 +68,7 @@ const AVAL_TEXTS = {
     PAIRING_CODE_INVALID: 'Wrong code.',
     PAIRING_EXPIRED: 'Code expired: generate a new one in the app.',
     NOT_PAIRED: 'Browser not paired.',
+    APP_TOO_OLD: 'This Aval is too old for this extension: update Aval.',
   },
   fr: {
     download: 'Télécharger',
@@ -94,6 +96,7 @@ const AVAL_TEXTS = {
     menuAll: 'Tout télécharger sur cette page…',
     titlePairing: 'association requise (cliquez ici)',
     titleAppClosed: 'application fermée',
+    titleAppOld: 'mettez Aval à jour',
     reloadPage: 'Rechargez la page puis réessayez',
     videoFile: 'Fichier vidéo',
     searching: 'Recherche de l\'application…',
@@ -129,6 +132,7 @@ const AVAL_TEXTS = {
     PAIRING_CODE_INVALID: 'Code incorrect.',
     PAIRING_EXPIRED: 'Code expiré : générez-en un nouveau dans l\'application.',
     NOT_PAIRED: 'Navigateur non associé.',
+    APP_TOO_OLD: 'Cette version d\'Aval est trop ancienne pour cette extension : mettez Aval à jour.',
   },
 };
 

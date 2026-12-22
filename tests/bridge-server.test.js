@@ -158,3 +158,95 @@ test('a shared sign-in never covers a whole top-level domain', () => {
   assert.throws(() => sanitizeSession({ url: 'https://example.co.uk/', domains: ['.co.uk', 'localhost'], cookies }), /No site/);
   assert.deepEqual(sanitizeSession({ url: 'https://example.com/', domains: ['com', '.Example.com'], cookies }).domains, ['example.com']);
 });
+
+// --- Proofs: the token itself is never sent (extension 3.5 and later) -------------------------
+
+const crypto = require('crypto');
+const { bridgeProof } = require('../electron/bridge-server');
+
+async function provingBridge({ onLinks, decisionWaitMs } = {}) {
+  const token = 'd'.repeat(64);
+  const links = [];
+  const bridge = new BridgeServer({
+    getToken: () => token, setToken: () => {}, version: '9.9.9', getLanguage: () => 'en',
+    onIntercept: () => {}, onLinks: onLinks || ((data) => { links.push(data); }), decisionWaitMs,
+  });
+  const port = await bridge.listen([0]);
+  const raw = (path, { authorization, text } = {}) => fetch(`http://127.0.0.1:${port}${path}`, {
+    method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json', ...(authorization ? { Authorization: authorization } : {}) }, body: text,
+  });
+  const ping = async () => {
+    const nonce = crypto.randomBytes(16).toString('hex');
+    return { nonce, answer: await (await raw(`/ping?n=${nonce}`)).json() };
+  };
+  /** A request signed as the extension signs it. */
+  const signed = async (path, body, change = {}) => {
+    const { answer } = await ping();
+    const text = JSON.stringify(body);
+    const digest = crypto.createHash('sha256').update(text).digest('hex');
+    const proof = bridgeProof(change.token || token, 'ext', answer.challenge, change.path || path, digest);
+    return { challenge: answer.challenge, authorization: `Aval ${answer.challenge}:${proof}`, text: change.text || text };
+  };
+  return { bridge, raw, ping, signed, links, token };
+}
+
+const LINK = { source: 'download', links: [{ url: 'https://example.com/a.zip' }] };
+
+test('the app proves it knows the token, without the token being sent to it', async () => {
+  const { bridge, ping, raw, token } = await provingBridge();
+  try {
+    const { nonce, answer } = await ping();
+    assert.equal(answer.proof, bridgeProof(token, 'app', nonce));
+    assert.match(answer.challenge, /^[0-9a-f]{32}$/);
+    assert.ok(!JSON.stringify(answer).includes(token));
+    assert.notEqual((await ping()).answer.proof, answer.proof, 'another number, another proof: nothing to replay');
+    const plain = await (await raw('/ping')).json();
+    assert.equal(plain.proof, undefined, 'no number given, nothing signed');
+    assert.equal((await (await raw('/ping?n=zz')).json()).proof, undefined);
+  } finally {
+    bridge.close();
+  }
+});
+
+test('a request signed for this address and this content passes once, and only that', async () => {
+  const { bridge, raw, signed, links } = await provingBridge();
+  try {
+    const good = await signed('/links', LINK);
+    assert.equal((await raw('/links', good)).status, 200);
+    assert.equal(links.length, 1);
+    assert.equal((await raw('/links', good)).status, 401, 'the same signature does not pass twice');
+
+    const otherBody = await signed('/links', LINK, { text: JSON.stringify({ source: 'download', links: [{ url: 'https://evil.example/b.zip' }] }) });
+    assert.equal((await raw('/links', otherBody)).status, 401, 'signed for another content');
+    const otherPath = await signed('/links', LINK, { path: '/intercept' });
+    assert.equal((await raw('/links', otherPath)).status, 401, 'signed for another address');
+    const otherToken = await signed('/links', LINK, { token: 'e'.repeat(64) });
+    assert.equal((await raw('/links', otherToken)).status, 401, 'signed with another token');
+    assert.equal((await raw('/links', { authorization: `Aval ${'0'.repeat(32)}:${'0'.repeat(64)}`, text: JSON.stringify(LINK) })).status, 401, 'a number the app never gave');
+    assert.equal(links.length, 1, 'none of them reached the app');
+  } finally {
+    bridge.close();
+  }
+});
+
+test('a download handed over waits for the user\'s answer in the app', async () => {
+  let decide;
+  const { bridge, raw, signed } = await provingBridge({ onLinks: () => new Promise((resolve) => { decide = resolve; }), decisionWaitMs: 40 });
+  try {
+    const first = await (await raw('/links', await signed('/links', { ...LINK, wait: true }))).json();
+    assert.equal(first.decision, 'pending', 'not answered yet: the extension asks again');
+    assert.match(first.ticket, /^[0-9a-f]{32}$/);
+    assert.equal((await (await raw('/decision', await signed('/decision', { ticket: first.ticket }))).json()).decision, 'pending');
+    decide('accepted');
+    const last = await (await raw('/decision', await signed('/decision', { ticket: first.ticket }))).json();
+    assert.equal(last.decision, 'accepted');
+    assert.equal((await raw('/decision', await signed('/decision', { ticket: first.ticket }))).status, 404, 'answered: the ticket is gone');
+    assert.equal((await raw('/decision', { text: JSON.stringify({ ticket: first.ticket }) })).status, 401, 'and it is not for an unpaired caller');
+
+    // Without "wait" (a right-click, an older extension), the answer is immediate.
+    const quick = await (await raw('/links', await signed('/links', LINK))).json();
+    assert.deepEqual(quick, { success: true });
+  } finally {
+    bridge.close();
+  }
+});

@@ -147,6 +147,8 @@ export interface BrowserLinks {
   referer: string;
   cookies: string;
   links: Array<{ url: string; finalUrl?: string; fileName: string; text: string; size: number | null }>;
+  /** Set when the browser extension waits for the user's answer (see browserLinksDecision). */
+  requestId?: string;
 }
 
 export interface BridgeStatus {

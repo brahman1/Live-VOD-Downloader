@@ -114,6 +114,19 @@ function sanitizeSession(data) {
   return { url: pageUrl, domains, cookies: data.cookies };
 }
 
+// What the app and the extension prove to each other with the pairing token (64 hex characters,
+// used as 32 bytes): HMAC-SHA256 of "aval-bridge-v1|<who proves>|<what is proved>".
+const NONCE = /^[0-9a-f]{32,64}$/;
+const CHALLENGE_MS = 60_000;
+const MAX_CHALLENGES = 64;
+// One answer to the extension waits at most this long: short, because Chromium itself only
+// waits some 15 seconds for the extension before it shows its own "Save as" box.
+const DECISION_WAIT_MS = 3000;
+const DECISION_KEEP_MS = 10 * 60_000;
+function bridgeProof(token, role, ...parts) {
+  return crypto.createHmac('sha256', Buffer.from(String(token), 'hex')).update(['aval-bridge-v1', role, ...parts].join('|')).digest('hex');
+}
+
 function safeEqual(a, b) {
   const left = Buffer.from(String(a));
   const right = Buffer.from(String(b));
@@ -128,7 +141,8 @@ function safeEqual(a, b) {
  * - Requests never start a download by themselves: the app asks the user.
  */
 class BridgeServer {
-  constructor({ getToken, setToken, version = '', getLanguage = () => '', onIntercept, onLinks, onSession = () => {}, log = () => {} }) {
+  constructor({ getToken, setToken, version = '', getLanguage = () => '', onIntercept, onLinks, onSession = () => {}, log = () => {}, decisionWaitMs = DECISION_WAIT_MS }) {
+    this.decisionWaitMs = decisionWaitMs;
     this.getToken = getToken;
     this.getLanguage = getLanguage;
     this.setToken = setToken;
@@ -138,6 +152,8 @@ class BridgeServer {
     this.onSession = onSession;
     this.log = log;
     this.pairing = null;
+    this.challenges = new Map();
+    this.decisions = new Map();
     this.server = null;
     this.port = null;
   }
@@ -169,10 +185,74 @@ class BridgeServer {
     return Boolean(this.getToken());
   }
 
+  /** The token itself in the request: extensions older than 3.5, which knew no other way. */
   _authorized(req) {
     const token = this.getToken();
     const header = req.headers.authorization || '';
     return Boolean(token) && header.startsWith('Bearer ') && safeEqual(header.slice(7), token);
+  }
+
+  /**
+   * Proof, for the extension, that this program knows the pairing token: without it the
+   * extension sends nothing. Another program listening on the port (while Aval is closed) cannot
+   * make it, so it gets neither the links nor the cookies, and the token is never sent to it.
+   */
+  _proofForExtension(nonce) {
+    const token = this.getToken();
+    if (!token || !NONCE.test(String(nonce || ''))) return null;
+    return bridgeProof(token, 'app', nonce);
+  }
+
+  /** A number the extension must sign its next request with; good once, for a minute. */
+  _newChallenge() {
+    const now = Date.now();
+    for (const [value, expiresAt] of this.challenges) if (expiresAt < now) this.challenges.delete(value);
+    while (this.challenges.size >= MAX_CHALLENGES) this.challenges.delete(this.challenges.keys().next().value);
+    const challenge = crypto.randomBytes(16).toString('hex');
+    this.challenges.set(challenge, now + CHALLENGE_MS);
+    return challenge;
+  }
+
+  /** Keeps the user's coming answer (accepted or declined) under a ticket the extension asks with. */
+  _newDecision(promise) {
+    const now = Date.now();
+    for (const [ticket, entry] of this.decisions) if (entry.expiresAt < now) this.decisions.delete(ticket);
+    const ticket = crypto.randomBytes(16).toString('hex');
+    const entry = { value: null, expiresAt: now + DECISION_KEEP_MS, promise: null };
+    entry.promise = Promise.resolve(promise).then(
+      (value) => { entry.value = value === 'accepted' ? 'accepted' : 'declined'; },
+      () => { entry.value = 'declined'; },
+    );
+    this.decisions.set(ticket, entry);
+    return ticket;
+  }
+
+  /** Answers once the user has decided, or "pending" after a while (the extension asks again). */
+  _answerDecision(ticket, send) {
+    const entry = this.decisions.get(ticket);
+    if (!entry) return send(404, { success: false, error: 'UNKNOWN_TICKET' });
+    let timer;
+    const waited = new Promise((resolve) => { timer = setTimeout(resolve, this.decisionWaitMs); });
+    return Promise.race([entry.promise, waited]).then(() => {
+      clearTimeout(timer);
+      if (entry.value) this.decisions.delete(ticket);
+      send(200, { success: true, decision: entry.value || 'pending', ticket });
+    });
+  }
+
+  /** "Aval <challenge>:<proof>": the challenge and the proof, when the header has that shape. */
+  _signed(req) {
+    const match = /^Aval ([0-9a-f]{32}):([0-9a-f]{64})$/.exec(req.headers.authorization || '');
+    return match && this.getToken() && this.challenges.has(match[1]) ? { challenge: match[1], proof: match[2] } : null;
+  }
+
+  /** The request was signed with the token, for this path and exactly this body, and only now. */
+  _signedBy(signed, path, body) {
+    const expiresAt = this.challenges.get(signed.challenge);
+    this.challenges.delete(signed.challenge);
+    if (!expiresAt || expiresAt < Date.now()) return false;
+    const digest = crypto.createHash('sha256').update(body).digest('hex');
+    return safeEqual(signed.proof, bridgeProof(this.getToken(), 'ext', signed.challenge, path, digest));
   }
 
   _pair(code) {
@@ -207,14 +287,20 @@ class BridgeServer {
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     if (req.method === 'OPTIONS') return send(204);
 
-    const path = (req.url || '').split('?')[0];
+    const [path, query = ''] = (req.url || '').split('?');
     // Chrome sends no Origin header on an extension's GET, so the extension pings with POST.
     if ((req.method === 'GET' || req.method === 'POST') && path === '/ping') {
       // The language lets the extension speak like the app; it says nothing about the user.
-      return send(200, { app: APP_ID, version: this.version, language: this.getLanguage(), paired: this._authorized(req) });
+      const proof = this._proofForExtension(new URLSearchParams(query).get('n'));
+      return send(200, {
+        app: APP_ID, version: this.version, language: this.getLanguage(), paired: this._authorized(req),
+        // For extensions 3.5 and later (see _proofForExtension): they send the token nowhere.
+        ...(proof ? { proof, challenge: this._newChallenge() } : {}),
+      });
     }
-    if (req.method !== 'POST' || !['/pair', '/intercept', '/links', '/session'].includes(path)) return send(404, { success: false });
-    if (path !== '/pair' && !this._authorized(req)) return send(401, { success: false, error: 'NOT_PAIRED' });
+    if (req.method !== 'POST' || !['/pair', '/intercept', '/links', '/session', '/decision'].includes(path)) return send(404, { success: false });
+    const signed = path !== '/pair' && this._signed(req);
+    if (path !== '/pair' && !signed && !this._authorized(req)) return send(401, { success: false, error: 'NOT_PAIRED' });
 
     const limit = path === '/links' ? MAX_LINKS_BODY : path === '/session' ? MAX_SESSION_BODY : MAX_SMALL_BODY;
     if (Number.parseInt(req.headers['content-length'] || '0', 10) > limit) return send(413, { success: false });
@@ -231,9 +317,11 @@ class BridgeServer {
     });
     req.on('end', () => {
       if (res.writableEnded) return;
+      const body = Buffer.concat(chunks);
+      if (signed && !this._signedBy(signed, path, body)) return send(401, { success: false, error: 'NOT_PAIRED' });
       let data;
       try {
-        data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        data = JSON.parse(body.toString('utf8'));
         if (!data || typeof data !== 'object') throw new Error('Invalid JSON');
       } catch {
         return send(400, { success: false, error: 'Invalid JSON' });
@@ -247,8 +335,17 @@ class BridgeServer {
           this.onIntercept(sanitizeIntercept(data));
         } else if (path === '/session') {
           this.onSession(sanitizeSession(data));
+        } else if (path === '/decision') {
+          return this._answerDecision(String(data.ticket || ''), send);
         } else {
-          this.onLinks(sanitizeLinks(data));
+          const decision = this.onLinks(sanitizeLinks(data));
+          // A download taken from the browser: the extension keeps the browser's copy on hold
+          // until the user has answered in the app, so a refusal loses nothing.
+          // The link is acknowledged at once (the browser is waiting to know whether to show its
+          // own "Save as" box); the answer itself is asked for with the ticket.
+          if (data.wait === true && decision && typeof decision.then === 'function') {
+            return send(200, { success: true, decision: 'pending', ticket: this._newDecision(decision) });
+          }
         }
         return send(200, { success: true });
       } catch (error) {
@@ -287,4 +384,4 @@ class BridgeServer {
   }
 }
 
-module.exports = { BridgeServer, sanitizeIntercept, sanitizeLinks, sanitizeSession, isExtensionOrigin, PORTS, APP_ID };
+module.exports = { BridgeServer, sanitizeIntercept, sanitizeLinks, sanitizeSession, isExtensionOrigin, bridgeProof, PORTS, APP_ID };

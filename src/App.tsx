@@ -63,6 +63,7 @@ declare global {
       platform?: string;
       onMenuCommand?: (callback: (command: MenuCommand) => void) => Unsubscribe;
       onBrowserLinks: (callback: (data: BrowserLinks) => void) => Unsubscribe;
+      browserLinksDecision?: (requestId: string, decision: 'accepted' | 'declined') => void;
       getBridgeStatus: () => Promise<BridgeStatus>;
       createPairingCode: () => Promise<{ code: string; expiresAt: number } | null>;
       extensionFolder: (action?: 'open' | 'copy' | 'copy-address') => Promise<{ success: boolean; path?: string; error?: string }>;
@@ -358,7 +359,8 @@ export default function App() {
       }));
 
       unsubscribers.push(window.electronAPI.onBrowserLinks?.((data) => {
-        setBrowserLinks(data);
+        // A request still on screen is replaced: the browser keeps that download.
+        setBrowserLinks((previous) => { answerBrowser(previous, 'declined'); return data; });
       }));
 
       // Downloads started by the main process (DVR recordings) join the queue view.
@@ -490,13 +492,19 @@ export default function App() {
     }
     return Boolean(result?.success);
   };
+  // Tells the browser extension what became of the download it handed over: taken here, or left
+  // to the browser.
+  const answerBrowser = (data: BrowserLinks | null, decision: 'accepted' | 'declined') => {
+    if (data?.requestId) window.electronAPI?.browserLinksDecision?.(data.requestId, decision);
+  };
+  const dismissBrowserLinks = () => { answerBrowser(browserLinks, 'declined'); setBrowserLinks(null); };
   const confirmBrowserLinks = async (data: BrowserLinks, selected: BrowserLinks['links']) => {
     // Several links of a page at once is batch add, part of Pro (a caught download stays free).
     if (licenseStatus === 'FREE' && data.source !== 'download' && selected.length > 1) {
       setShowLicenseModal(true);
       return;
     }
-    const { skipped } = await queueLinks(
+    const { queued, skipped } = await queueLinks(
       selected.map(link => ({ url: link.url, fileName: link.fileName || undefined, knownFile: data.source === 'download', fallbackUrl: link.finalUrl })),
       {
         onStartDownload: handleStartDownload,
@@ -505,6 +513,7 @@ export default function App() {
         cookies: data.cookies,
       },
     );
+    answerBrowser(data, queued > 0 ? 'accepted' : 'declined');
     setBrowserLinks(null);
     showDownloads();
     if (skipped > 0) setShowLicenseModal(true);
@@ -777,7 +786,7 @@ export default function App() {
           showDownloads();
         }}
       />
-      <LinksModal data={browserLinks} onClose={() => setBrowserLinks(null)} onConfirm={confirmBrowserLinks} t={t} />
+      <LinksModal data={browserLinks} onClose={dismissBrowserLinks} onConfirm={confirmBrowserLinks} t={t} />
       {showLicenseModal && (
         <LicenseModal
           onClose={() => setShowLicenseModal(false)}

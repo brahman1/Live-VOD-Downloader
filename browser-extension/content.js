@@ -17,7 +17,8 @@ const INTRO_MS = 3500;          // visible this long when a page's main video fi
 const LEAVE_MS = 350;           // the button stays this long after the pointer leaves its target
 
 const candidates = new Map();
-let settings = { videoButton: true, sendCookies: false, hiddenSites: [] };
+// This page's own switches, as the extension gives them (it keeps the rest to itself).
+let settings = { videoButton: true, hidden: false, useSession: false };
 let currentPageUrl = '';
 let hiddenForPage = false;
 let pageVideo = null;           // the page's own player, on a video page
@@ -207,32 +208,27 @@ function targetAt(x, y) {
   return null;
 }
 
-const siteHidden = () => settings.hiddenSites.includes(window.location.hostname);
+const siteHidden = () => settings.hidden === true;
 const enabled = () => settings.videoButton && !siteHidden() && !hiddenForPage;
 
 // ---------------------------------------------------------------------------
-// Settings and language (shared with the popup through chrome.storage)
+// Settings and language: asked from the extension, which tells this page when they change.
+// The page never reads the extension's storage (the pairing token is in it).
 // ---------------------------------------------------------------------------
 
-function applySettings(stored) {
-  settings = { videoButton: true, sendCookies: false, hiddenSites: [], ...(stored || {}) };
-  if (!Array.isArray(settings.hiddenSites)) settings.hiddenSites = [];
+let language = null;
+async function loadSettings() {
+  const answer = await send({ action: 'page_settings' });
+  if (!answer.success) return;
+  settings = { videoButton: true, hidden: false, useSession: false, ...(answer.settings || {}) };
+  if (answer.appLanguage !== language) {
+    language = answer.appLanguage;
+    TEXT = avalTexts(language, navigator.language);
+    if (ui) { ui.host.remove(); ui = null; menuOpen = false; }
+  }
   refresh();
 }
-function applyLanguage(appLanguage) {
-  TEXT = avalTexts(appLanguage, navigator.language);
-  if (ui) { ui.host.remove(); ui = null; menuOpen = false; }
-  refresh();
-}
-chrome.storage.local.get(['settings', 'appLanguage']).then(({ settings: stored, appLanguage }) => {
-  TEXT = avalTexts(appLanguage, navigator.language);
-  applySettings(stored);
-}).catch(() => {});
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local') return;
-  if (changes.settings) applySettings(changes.settings.newValue);
-  if (changes.appLanguage) applyLanguage(changes.appLanguage.newValue);
-});
+loadSettings();
 
 // ---------------------------------------------------------------------------
 // The page's own player (on a video page)
@@ -306,8 +302,13 @@ svg { width: 17px; height: 17px; flex: none; }
 .quiet { color: #cbd5e1; }
 `;
 
+/** Only a real click or key press of the user: an event made by the page's own script is ignored. */
+const byUser = (handler) => (event) => { if (event.isTrusted) handler(event); };
+
 function buildUi() {
-  const host = document.createElement('lvdl-video-button');
+  // A plain element: a name of our own could be claimed by the page (customElements.define),
+  // whose code would then run when the button is made.
+  const host = document.createElement('div');
   const shadow = host.attachShadow({ mode: 'closed' });
   shadow.innerHTML = `<style>${STYLE}</style>
     <div class="wrap">
@@ -330,8 +331,8 @@ function buildUi() {
   for (const [name, value] of Object.entries({ position: 'fixed', 'z-index': '2147483647', top: '0', left: '0', margin: '0', padding: '0', border: '0', display: 'block' })) {
     host.style.setProperty(name, value, 'important');
   }
-  parts.main.addEventListener('click', () => startDownload({ mode: 'page' }));
-  parts.more.addEventListener('click', () => setMenu(!menuOpen));
+  parts.main.addEventListener('click', byUser(() => startDownload({ mode: 'page' })));
+  parts.more.addEventListener('click', byUser(() => setMenu(!menuOpen)));
   shadow.addEventListener('keydown', (event) => { if (event.key === 'Escape') { setMenu(false); parts.more.focus(); } });
   return parts;
 }
@@ -368,24 +369,25 @@ function renderMenu() {
     ${streams.map((candidate, index) => `<button class="item" type="button" role="menuitem" data-stream="${index}">
       <span>${TEXT.directStream} · ${escape(candidate.kind || 'video')}<br><small>${escape(hostLabel(candidate.url))}</small></span></button>`).join('')}
     ${kind === 'image' ? '' : `<div class="sep"></div>
-    <label class="check"><input type="checkbox" class="cookies" ${settings.sendCookies ? 'checked' : ''}>
+    <label class="check"><input type="checkbox" class="cookies" ${settings.useSession ? 'checked' : ''}>
       <span>${TEXT.useSession}<small>${TEXT.useSessionHint}</small></span></label>`}
     <div class="sep"></div>
     <button class="item quiet" type="button" role="menuitem" data-hide="page">${TEXT.hideVideo}</button>
     <button class="item quiet" type="button" role="menuitem" data-hide="site">${TEXT.hideSite}<small>${escape(window.location.hostname.replace(/^www\./, ''))}</small></button>`;
-  ui.menu.querySelector('[data-mode="page"]').addEventListener('click', () => startDownload({ mode: 'page' }));
-  ui.menu.querySelectorAll('[data-stream]').forEach((item) => item.addEventListener('click', () => {
+  ui.menu.querySelector('[data-mode="page"]').addEventListener('click', byUser(() => startDownload({ mode: 'page' })));
+  ui.menu.querySelectorAll('[data-stream]').forEach((item) => item.addEventListener('click', byUser(() => {
     startDownload({ mode: 'direct', selectedUrl: streams[Number(item.dataset.stream)].url });
+  })));
+  // For this site only; the extension keeps the choice and reads it itself when it sends.
+  ui.menu.querySelector('.cookies')?.addEventListener('change', byUser((event) => {
+    settings.useSession = event.target.checked;
+    send({ action: 'set_site_session', enabled: settings.useSession });
   }));
-  ui.menu.querySelector('.cookies')?.addEventListener('change', (event) => {
-    settings.sendCookies = event.target.checked;
-    send({ action: 'save_settings', settings: { sendCookies: settings.sendCookies } });
-  });
-  ui.menu.querySelector('[data-hide="page"]').addEventListener('click', () => { hiddenForPage = true; setMenu(false); refresh(); });
-  ui.menu.querySelector('[data-hide="site"]').addEventListener('click', () => {
+  ui.menu.querySelector('[data-hide="page"]').addEventListener('click', byUser(() => { hiddenForPage = true; setMenu(false); refresh(); }));
+  ui.menu.querySelector('[data-hide="site"]').addEventListener('click', byUser(() => {
     setMenu(false);
-    send({ action: 'hide_site', hostname: window.location.hostname });
-  });
+    send({ action: 'hide_site' });
+  }));
 }
 
 function setMenu(open) {
@@ -421,10 +423,10 @@ async function startDownload({ mode, selectedUrl }) {
   hideBubble();
   setState('sending');
   const response = sent.kind === 'image'
-    ? await send({ action: 'download_image', url: sent.url, fileName: imageFileName(sent.el, sent.url), pageUrl: window.location.href })
+    ? await send({ action: 'download_image', url: sent.url, fileName: imageFileName(sent.el, sent.url) })
     : await send({
       action: 'download', mode, selectedUrl, pageUrl: sent.url,
-      isLive: isLikelyLivePage(sent.url), includeCookies: settings.sendCookies === true,
+      isLive: isLikelyLivePage(sent.url),
     });
   if (response.success) {
     setState('done', 3500);
@@ -433,6 +435,7 @@ async function startDownload({ mode, selectedUrl }) {
   }
   const reason = response.error === 'APP_NOT_RUNNING' ? TEXT.appClosed
     : response.error === 'NOT_PAIRED' ? TEXT.notPaired
+    : response.error === 'APP_TOO_OLD' ? TEXT.APP_TOO_OLD
     : TEXT.failed + (response.error || '?');
   setState('error', 7000);
   renderMain();
@@ -565,6 +568,7 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     candidates.set(request.candidate.url, request.candidate);
     if (menuOpen) renderMenu();
   }
+  if (request.action === 'settings_changed') loadSettings();
   if (request.action === 'collect_links') sendResponse(collectLinks());
 });
 

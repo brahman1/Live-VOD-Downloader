@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onAppUpdateLog: (callback) => subscribe('app-update-log', callback),
   onExtensionIntercept: (callback) => subscribe('extension-intercept', callback),
   onBrowserLinks: (callback) => subscribe('browser-links', callback),
+  browserLinksDecision: (requestId, decision) => ipcRenderer.send('browser-links-decision', requestId, decision),
   getBridgeStatus: () => ipcRenderer.invoke('bridge-status'),
   createPairingCode: () => ipcRenderer.invoke('bridge-pairing-code'),
   extensionFolder: (action) => ipcRenderer.invoke('extension-folder', action),

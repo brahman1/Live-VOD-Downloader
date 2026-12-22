@@ -11,7 +11,7 @@ function applyTexts() {
   document.documentElement.lang = T === AVAL_TEXTS.fr ? 'fr' : 'en';
   document.querySelectorAll('[data-t]').forEach((element) => { element.textContent = T[element.dataset.t]; });
 }
-const ERROR_KEYS = ['APP_NOT_RUNNING', 'PAIRING_CODE_INVALID', 'PAIRING_EXPIRED', 'NOT_PAIRED', 'NO_SESSION'];
+const ERROR_KEYS = ['APP_NOT_RUNNING', 'PAIRING_CODE_INVALID', 'PAIRING_EXPIRED', 'NOT_PAIRED', 'NO_SESSION', 'APP_TOO_OLD'];
 const showError = (error) => { $('error').textContent = error ? (ERROR_KEYS.includes(error) ? T[error] : error) : ''; };
 
 function render(state) {
@@ -63,7 +63,7 @@ async function refresh() {
   const { appLanguage } = await chrome.storage.local.get('appLanguage');
   T = avalTexts(appLanguage, chrome.i18n.getUILanguage());
   applyTexts();
-  if (state.success) render(state); else showError(state.error);
+  if (state.success) { render(state); if (state.appTooOld) showError('APP_TOO_OLD'); } else showError(state.error);
 }
 
 $('pairBtn').addEventListener('click', async () => {

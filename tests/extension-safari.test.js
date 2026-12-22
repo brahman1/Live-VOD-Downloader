@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { safariManifest } = require('../scripts/build-extension');
+const { fakeApp, browserGlobals } = require('./helpers/fake-bridge');
 
 const SRC = path.join(__dirname, '..', 'browser-extension');
 const BASE = 'safari-web-extension://4c1e8a5e-0000-4000-8000-000000000000/';
@@ -18,7 +19,6 @@ const TOKEN = 'b'.repeat(64);
 function safariLike({ tabUrl = 'https://www.instagram.com/p/x/', cookies = [] } = {}) {
   const storage = {};
   const listeners = [];
-  const posts = [];
   const nativeMessages = [];
   const event = () => ({ addListener: () => {} });
   const chrome = {
@@ -45,21 +45,20 @@ function safariLike({ tabUrl = 'https://www.instagram.com/p/x/', cookies = [] } 
     },
     action: { setBadgeBackgroundColor: () => {}, setBadgeText: () => {}, setTitle: () => {} },
     tabs: { query: async () => [{ id: 1, url: tabUrl }], sendMessage: async () => {} },
-    cookies: { getAll: async ({ domain }) => cookies.filter(c => c.domain.replace(/^\./, '').endsWith(domain)) },
+    // By address: what the browser would send there. By domain: that domain and those below it.
+    cookies: { getAll: async ({ domain, url }) => cookies.filter((c) => {
+      const own = c.domain.replace(/^\./, '');
+      if (url) { const host = new URL(url).hostname; return host === own || host.endsWith(`.${own}`); }
+      return own === domain || own.endsWith(`.${domain}`);
+    }) },
     windows: { create: async () => ({ id: 1 }), remove: async () => {}, onRemoved: event() },
     contextMenus: { removeAll: (done) => done && done(), create: () => {}, onClicked: event() },
   };
-  const fetchFn = async (url, options = {}) => {
-    const route = new URL(url).pathname;
-    const authorized = (options.headers || {}).Authorization === `Bearer ${TOKEN}`;
-    if (new URL(url).port !== '9093') throw new Error('refused');
-    if (route === '/ping') return { ok: true, status: 200, json: async () => ({ app: 'livevault', version: '1.7.0', language: 'fr', paired: authorized }) };
-    posts.push({ route, authorized, body: JSON.parse(options.body) });
-    return { ok: authorized, status: authorized ? 200 : 401, json: async () => ({ success: authorized }) };
-  };
+  // The app, on the port the handler gave; it proves the token and checks each signature.
+  const { fetch: fetchFn, posts } = fakeApp({ token: TOKEN, port: 9093, version: '1.7.0', language: 'fr' });
   const context = vm.createContext({
-    chrome, fetch: fetchFn, AbortController, URL, URLSearchParams, setTimeout, clearTimeout,
-    setInterval: () => 0, console, importScripts: () => {},
+    ...browserGlobals(), chrome, fetch: fetchFn, setTimeout,
+    setInterval: () => 0, importScripts: () => {},
   });
   context.globalThis = context;
   vm.runInContext(fs.readFileSync(path.join(SRC, 'i18n.js'), 'utf8'), context);
