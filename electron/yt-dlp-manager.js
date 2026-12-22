@@ -112,6 +112,12 @@ class YtDlpManager {
       this.gidToTask.delete(gid);
       task.gid = null;
       const removal = this.aria2.remove(gid);
+      // The other files of a metalink stop with it.
+      for (const other of task.metalinkGids || []) {
+        if (other === gid) continue;
+        this.gidToTask.delete(other);
+        this.aria2.remove(other).catch(() => {});
+      }
       if (task.deleteRequested) removal.finally(() => this._deleteTaskFiles(id, task));
     } else if (task.deleteRequested) {
       this._deleteTaskFiles(id, task);
@@ -1193,7 +1199,9 @@ class YtDlpManager {
 
     if (task.gid && this.aria2) {
       // aria2 keeps the transfer paused in memory; resume() unpauses it.
-      this.aria2.pause(task.gid).catch((error) => this.sendLog(id, `aria2 pause : ${error.message}`));
+      for (const gid of task.metalinkGids || [task.gid]) {
+        this.aria2.pause(gid).catch((error) => this.sendLog(id, `aria2 pause : ${error.message}`));
+      }
       this.queue.remove(id);
       this._processQueue();
       return;

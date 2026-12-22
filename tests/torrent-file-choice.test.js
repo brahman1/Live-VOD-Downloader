@@ -101,3 +101,28 @@ test('a torrent never writes over a file the user already has', async () => {
   assert.equal(fs.readFileSync(path.join(dir, 'setup.exe'), 'utf8'), 'the user\'s own file');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('a metalink with several files waits for the choice, then starts only those chosen', async () => {
+  const calls = [];
+  const sent = [];
+  const task = { options: { title: 'Pack' }, isPaused: false, finished: false, isCancelled: false, gid: 'm1' };
+  const byGid = { m1: inDl('a.iso'), m2: inDl('b.iso'), m3: inDl('c.exe') };
+  const manager = {
+    language: 'fr', tasks: new Map([['t1', task]]), gidToTask: new Map([['m1', 't1'], ['m2', 't1'], ['m3', 't1']]),
+    sendLog() {}, sendToWindow: (channel, data) => sent.push([channel, data]),
+    aria2: {
+      getFiles: async (gid) => [{ index: 1, path: byGid[gid], length: 10 }],
+      tellStatus: async () => ({ dir: DL }),
+      unpause: async (gid) => calls.push(['unpause', gid]),
+      remove: async (gid) => calls.push(['remove', gid]),
+    },
+  };
+  for (const name of ['_offerMetalinkChoice', '_sendFileChoice', 'selectTorrentFiles']) manager[name] = proto[name];
+  await manager._offerMetalinkChoice('t1', ['m1', 'm2', 'm3']);
+  assert.deepEqual(calls, [], 'nothing starts before the choice');
+  assert.deepEqual(sent.find(([c]) => c === 'torrent-files')[1].files.map((f) => f.path), ['a.iso', 'b.iso', 'c.exe']);
+  assert.deepEqual(await manager.selectTorrentFiles('t1', [2]), { success: true });
+  assert.deepEqual(calls, [['remove', 'm1'], ['remove', 'm3'], ['unpause', 'm2']]);
+  assert.equal(task.gid, 'm2');
+  assert.equal(manager.gidToTask.has('m3'), false);
+});

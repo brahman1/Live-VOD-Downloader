@@ -39,7 +39,7 @@ class Aria2Tasks {
       }
       // Paused earlier in this session: aria2 still holds the download.
       if (task.gid && this.aria2.has(task.gid)) {
-        await this.aria2.unpause(task.gid);
+        for (const gid of task.metalinkGids || [task.gid]) await this.aria2.unpause(gid).catch(() => {});
         this.sendLog(id, 'Reprise (aria2).');
         return;
       }
@@ -125,10 +125,17 @@ class Aria2Tasks {
       }
       task.gid = status.followedBy[0];
       this.sendLog(id, 'aria2 : métadonnées reçues.');
-      // Added paused (--pause-metadata): a metalink's extra files start right away,
-      // the torrent itself waits for the user's choice when it has several files.
-      for (const next of status.followedBy.slice(1)) this.aria2.unpause(next).catch(() => {});
-      this._offerFileChoice(id, task.gid).catch((error) => this.sendLog(id, `aria2 : ${error.message}`));
+      // Added paused (--pause-metadata): a torrent with several files, and a metalink with
+      // several (one download each), wait for the user's choice of files.
+      const offer = status.followedBy.length > 1
+        ? this._offerMetalinkChoice(id, status.followedBy)
+        : this._offerFileChoice(id, task.gid);
+      offer.catch((error) => this.sendLog(id, `aria2 : ${error.message}`));
+    } else if (status.status === 'complete' && task.metalinkGids && task.metalinkGids.size > 1) {
+      // One file of a metalink is done: the task goes on with the others.
+      this.gidToTask.delete(status.gid);
+      task.metalinkGids.delete(status.gid);
+      task.gid = [...task.metalinkGids][0];
     } else if (status.status === 'complete') {
       this.gidToTask.delete(status.gid);
       task.gid = null;
@@ -206,6 +213,22 @@ class Aria2Tasks {
     }
   }
 
+  /** A metalink with several files: one aria2 download per file, all paused until chosen. */
+  async _offerMetalinkChoice(id, gids) {
+    const task = this.tasks.get(id);
+    if (!task || task.finished || task.isCancelled) return;
+    const files = [];
+    let dir = '';
+    for (const [n, gid] of gids.entries()) {
+      const [file] = await this.aria2.getFiles(gid).catch(() => []);
+      if (!dir) dir = ((await this.aria2.tellStatus(gid, ['dir']).catch(() => ({}))).dir) || '';
+      files.push({ index: n + 1, gid, path: displayPath(file ? file.path : '', dir, ''), length: file ? file.length : 0, fullPath: file ? file.path : '' });
+    }
+    task.metalinkGids = new Set(gids);
+    task.awaitingFiles = { gid: gids[0], gids, name: task.options.title || 'Metalink', dir, files };
+    this._sendFileChoice(id);
+  }
+
   _sendFileChoice(id) {
     const task = this.tasks.get(id);
     const pending = task && task.awaitingFiles;
@@ -236,6 +259,21 @@ class Aria2Tasks {
     const valid = new Set(pending.files.map(file => file.index));
     const chosen = [...new Set((Array.isArray(indexes) ? indexes : []).map(Number))].filter(index => valid.has(index)).sort((a, b) => a - b);
     if (!chosen.length) return { success: false, error: 'NO_FILE_SELECTED' };
+    if (pending.gids) {
+      // A metalink: each file is its own download. Those left out are dropped, the others start.
+      const picked = new Set(chosen);
+      task.awaitingFiles = null;
+      for (const file of pending.files) {
+        if (picked.has(file.index)) continue;
+        this.gidToTask.delete(file.gid);
+        task.metalinkGids.delete(file.gid);
+        await this.aria2.remove(file.gid).catch(() => {});
+      }
+      task.gid = [...task.metalinkGids][0];
+      if (!task.isPaused) for (const gid of task.metalinkGids) await this.aria2.unpause(gid).catch(() => {});
+      this.sendLog(id, `aria2 : ${chosen.length}/${pending.files.length} fichiers choisis.`);
+      return { success: true };
+    }
     await this.aria2.selectFiles(pending.gid, chosen);
     task.awaitingFiles = null;
     // Pieces are shared across file boundaries, so aria2 also writes bits of the files left out.
