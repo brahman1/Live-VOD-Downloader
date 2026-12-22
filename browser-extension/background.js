@@ -261,16 +261,19 @@ function dispositionFileName(url) {
   return '';
 }
 
-// Safari has no downloads API: its downloads stay in Safari (the popup hides the option).
-chrome.downloads?.onCreated.addListener(async (item) => {
+/**
+ * Hands a download the browser has just started to the app. True when the app has it (the
+ * browser's own copy is then cancelled), false when the download stays in the browser.
+ */
+async function captureDownload(item) {
   const { settings } = await getStored();
-  if (!settings.captureDownloads) return;
+  if (!settings.captureDownloads) return false;
   // The link the page used: it does not expire, unlike the signed address many sites
   // redirect to (GitHub, CDNs), and the app follows the redirect itself.
   const url = /^(https?|ftp):/i.test(item.url) ? item.url : item.finalUrl || '';
   // blob:/data: downloads only exist inside the browser: leave them alone.
-  if (!/^(https?|ftp):/i.test(url) || item.byExtensionId === chrome.runtime.id) return;
-  if (item.state && item.state !== 'in_progress') return;
+  if (!/^(https?|ftp):/i.test(url) || item.byExtensionId === chrome.runtime.id) return false;
+  if (item.state && item.state !== 'in_progress') return false;
 
   // Chrome only knows the final file name later: look at every place it can show up.
   const names = [fileNameOf(item.filename), urlFileName(item.url), urlFileName(item.finalUrl),
@@ -278,15 +281,19 @@ chrome.downloads?.onCreated.addListener(async (item) => {
   const fileName = names.find(name => CAPTURE_EXT.test(name)) || names[0] || '';
   const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize > 0 ? item.fileSize : null;
   const bigEnough = size !== null && size >= settings.minCaptureMB * 1024 * 1024;
-  if (!CAPTURE_EXT.test(fileName) && !bigEnough) return;
+  if (!CAPTURE_EXT.test(fileName) && !bigEnough) return false;
 
+  // Where the browser was really receiving the file from. Some sites answer the first address
+  // with a waiting page that sends the browser on after a few seconds: that page, not the
+  // file, is what the first address gives the app. The app falls back to this one.
+  const finalUrl = /^https?:/i.test(item.finalUrl || '') && item.finalUrl !== url ? item.finalUrl : undefined;
   const cookies = settings.sendCookies ? await getCookies(url) : '';
   const sent = await sendLinks({
     source: 'download',
     pageUrl: item.referrer || '',
     referer: item.referrer || '',
     cookies,
-    links: [{ url, fileName, size }],
+    links: [{ url, finalUrl, fileName, size }],
   });
   // Only take the download away from the browser once the app has it.
   if (sent) {
@@ -298,7 +305,29 @@ chrome.downloads?.onCreated.addListener(async (item) => {
       await chrome.downloads.erase({ id: item.id });
     } catch { /* already removed */ }
   }
-});
+  return sent;
+}
+
+// How long the browser is kept waiting for the app before it goes on with the download itself.
+const CAPTURE_WAIT_MS = 4000;
+
+// Safari has no downloads API: its downloads stay in Safari (the popup hides the option).
+if (chrome.downloads?.onDeterminingFilename) {
+  // Chromium asks for the file's name before it shows its "Save as" box, and waits for the
+  // answer. The download is handed to the app during that wait, so the box never opens for a
+  // download the app takes: one question, in the app, instead of one in each.
+  chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    let answered = false;
+    // No name of ours: the browser keeps the one it chose.
+    const goOn = () => { if (!answered) { answered = true; try { suggest(); } catch { /* download gone */ } } };
+    const timer = setTimeout(goOn, CAPTURE_WAIT_MS);
+    captureDownload(item).catch(() => false).then(() => { clearTimeout(timer); goOn(); });
+    return true; // the answer comes later
+  });
+} else {
+  // Firefox has no such question: the download is taken as soon as it starts.
+  chrome.downloads?.onCreated.addListener((item) => { captureDownload(item).catch(() => {}); });
+}
 
 // ---------------------------------------------------------------------------
 // Context menus
