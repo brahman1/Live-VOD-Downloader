@@ -208,6 +208,11 @@ class Aria2Tasks {
         try { fs.rmSync(file, { force: true }); } catch (error) { this.sendLog(id, `aria2 : ${path.basename(file)} non retiré (${error.code || error.message}).`); }
       }
       if (leftovers.length) this.sendLog(id, `aria2 : ${leftovers.length} fichier(s) non choisi(s) retiré(s).`);
+      // Files were left out: aria2 sees the torrent as unfinished and keeps its control file
+      // beside the download. The chosen files are complete; nothing reads it again.
+      if (leftovers.length && progress.destination) {
+        try { fs.rmSync(`${progress.destination}.aria2`, { force: true }); } catch (_) { /* still held: harmless */ }
+      }
       this._finishTask(id, 'completed');
     } else if (status.status === 'error') {
       this.gidToTask.delete(status.gid);
