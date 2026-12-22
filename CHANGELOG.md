@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.6
+
+### Changed
+- The Aval extension for Microsoft Edge and Firefox, now sent to their add-on stores, links to the app by itself, like the Chrome one: no pairing code to type.
+
+---
+
+## 1.7.6 (français)
+
+### Modifié
+- L'extension Aval pour Microsoft Edge et Firefox, désormais envoyée sur leurs boutiques d'extensions, se relie toute seule à l'app, comme celle de Chrome : plus de code d'appairage à saisir.
+
+---
+
 ## 1.7.5
 
 ### Fixed
