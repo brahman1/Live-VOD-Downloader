@@ -44,4 +44,24 @@ function ownLivePart(workDir, names, since = 0) {
   return best;
 }
 
-module.exports = { ownLivePart };
+/**
+ * A signature of everything this download has in its folder (the file, its parts, its
+ * fragments): it changes while something is still being written.
+ */
+function ownFilesState(workDir, names) {
+  const stems = [...new Set(names || [])]
+    .filter((name) => typeof name === 'string' && name)
+    .map((name) => path.win32.basename(name).replace(/\.[^.]+$/, ''));
+  if (!stems.length) return '';
+  let entries;
+  try { entries = fs.readdirSync(workDir, { withFileTypes: true }); } catch (_) { return ''; }
+  return entries
+    .filter((entry) => entry.isFile() && stems.some((stem) => entry.name.startsWith(stem)))
+    .map((entry) => {
+      try { const stat = fs.statSync(path.join(workDir, entry.name)); return `${entry.name}:${stat.size}:${stat.mtimeMs}`; } catch (_) { return `${entry.name}:gone`; }
+    })
+    .sort()
+    .join('|');
+}
+
+module.exports = { ownLivePart, ownFilesState };

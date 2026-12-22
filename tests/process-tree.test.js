@@ -36,3 +36,56 @@ test('stopping a process also stops the child it started', { skip: process.platf
   for (let i = 0; i < 20 && alive(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(alive(), false, 'the child is gone too');
 });
+
+test('a stop that is not obeyed is repeated, then enforced; a recording still being written is left alone', (t) => {
+  const { insistOnStop } = require('../electron/process-tree');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const proc = { pid: 42 };
+
+  // Stuck: nothing changes on disk and the programs never end.
+  const sent = [];
+  insistOnStop(proc, { isClosed: () => false, activity: () => 'same', patienceMs: 1000, signal: (p, s) => sent.push(s) });
+  t.mock.timers.tick(999);
+  assert.deepEqual(sent, [], 'the first request gets its time');
+  for (let i = 0; i < 5; i++) t.mock.timers.tick(1000);
+  assert.deepEqual(sent.slice(0, 5), ['SIGINT', 'SIGINT', 'SIGTERM', 'SIGKILL', 'SIGKILL']);
+
+  // yt-dlp is closing a long recording: its files change, nothing is sent; once still, it is.
+  const later = [];
+  let state = 0; let moving = true; let closed = false;
+  insistOnStop(proc, { isClosed: () => closed, activity: () => (moving ? String(state++) : 'still'), patienceMs: 1000, signal: (p, s) => later.push(s) });
+  for (let i = 0; i < 30; i++) t.mock.timers.tick(1000);
+  assert.deepEqual(later, [], 'left alone for as long as it writes');
+  moving = false;
+  t.mock.timers.tick(1000); // the first still look only notes the change
+  t.mock.timers.tick(1000);
+  assert.deepEqual(later, ['SIGINT']);
+  // Ended: nothing more is sent.
+  closed = true;
+  for (let i = 0; i < 5; i++) t.mock.timers.tick(1000);
+  assert.deepEqual(later, ['SIGINT']);
+
+  // Called off (the task finished): no signal at all.
+  const none = [];
+  const off = insistOnStop(proc, { isClosed: () => false, activity: () => 'same', patienceMs: 1000, signal: (p, s) => none.push(s) });
+  off();
+  for (let i = 0; i < 5; i++) t.mock.timers.tick(1000);
+  assert.deepEqual(none, []);
+});
+
+test('a real program that ignores SIGINT is ended, with the child it started', { skip: process.platform === 'win32' }, async () => {
+  const { spawn } = require('child_process');
+  const { insistOnStop } = require('../electron/process-tree');
+  // Like yt-dlp with its ffmpeg: a parent and a child, both deaf to SIGINT.
+  const proc = spawn('sh', ['-c', 'trap "" INT; (trap "" INT; sleep 30) & wait'], ownGroup({ stdio: 'ignore' }));
+  let closed = false;
+  const ended = new Promise((resolve) => proc.once('close', (code, signal) => { closed = true; resolve(signal || code); }));
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  signalTree(proc, 'SIGINT');
+  insistOnStop(proc, { isClosed: () => closed, activity: () => 'same', patienceMs: 150 });
+  const how = await Promise.race([ended, new Promise((resolve) => setTimeout(() => resolve('still running'), 5000))]);
+  assert.match(String(how), /SIGTERM|SIGKILL/);
+  // Nothing of the group is left behind.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.throws(() => process.kill(-proc.pid, 0), /ESRCH/);
+});

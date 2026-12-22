@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { ownLivePart } = require('../electron/live-part');
+const { ownLivePart, ownFilesState } = require('../electron/live-part');
 
 function folder(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aval-live-part-'));
@@ -61,4 +61,18 @@ test('a line cannot point the live at a file outside its folder', (t) => {
   for (const named of [path.join(outside, 'secret.mp4'), `..\\${path.basename(outside)}\\secret.mp4`, `../${path.basename(outside)}/secret.mp4`]) {
     assert.equal(ownLivePart(dir, [named], now - 5000).fullPath, inside, named);
   }
+});
+
+test('the state of a download\'s own files changes when one of them is written, not when a neighbour is', (t) => {
+  const dir = folder(t);
+  const now = Date.now();
+  write(dir, 'chan_1_1080p.mp4.part', 100, now - 5000);
+  write(dir, 'other_2_480p.mp4.part', 100, now - 5000);
+  const before = ownFilesState(dir, ['chan_1_1080p.mp4']);
+  write(dir, 'other_2_480p.mp4.part', 900, now);
+  assert.equal(ownFilesState(dir, ['chan_1_1080p.mp4']), before, 'a neighbour does not count');
+  write(dir, 'chan_1_1080p.temp.mp4', 50, now);
+  assert.notEqual(ownFilesState(dir, ['chan_1_1080p.mp4']), before, 'yt-dlp closing the file counts');
+  assert.equal(ownFilesState(dir, []), '');
+  assert.equal(ownFilesState(path.join(dir, 'missing'), ['chan_1_1080p.mp4']), '');
 });

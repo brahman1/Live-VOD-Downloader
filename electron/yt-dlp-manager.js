@@ -4,7 +4,7 @@ const { markFromInternet } = require('./web-mark');
 const { trackRun, oldestRunStart } = require('./yt-dlp-runs');
 const ytDlpMac = require('./ytdlp-mac');
 const ytDlpUpdate = require('./ytdlp-update');
-const { ownGroup, signalTree } = require('./process-tree');
+const { ownGroup, signalTree, insistOnStop } = require('./process-tree');
 
 /** Printed by yt-dlp just before it downloads, on the free plan: tells a live from a video. */
 const LIVE_MARK = 'AVAL_LIVE=';
@@ -19,7 +19,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { liveArguments, streamPreference } = require('./platform-adapters');
-const { ownLivePart } = require('./live-part');
+const { ownLivePart, ownFilesState } = require('./live-part');
 const { BOT_CHECK } = require('./ytdlp-errors');
 const { movedPath } = require('./ytdlp-output');
 const { DownloadQueue } = require('./download-queue');
@@ -123,6 +123,7 @@ class YtDlpManager {
     if (!task || task.finished) return;
     task.finished = true;
     if (task.retryTimer) clearTimeout(task.retryTimer);
+    if (task.stopFollowUp) { task.stopFollowUp(); task.stopFollowUp = null; }
     if (task.startupTimer) clearTimeout(task.startupTimer);
     if (task.liveMonitor) clearInterval(task.liveMonitor);
     this.processes.delete(id);
@@ -223,6 +224,7 @@ class YtDlpManager {
     const task = this.tasks.get(id);
     if (!task || task.liveMonitor) return;
     task.liveStartedAt = Date.now();
+    task.liveWorkDir = workDir;
     task.liveLastSize = 0;
     task.liveLastSampleAt = task.liveStartedAt;
 
@@ -1268,7 +1270,15 @@ class YtDlpManager {
     task.state = 'finalizing';
     this.sendLog(id, 'Arrêt demandé : le live sera finalisé en MP4.');
     if (os.platform() === 'win32') execFile(winTool('taskkill.exe'), ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
-    else signalTree(proc, 'SIGINT');
+    else {
+      signalTree(proc, 'SIGINT');
+      // FFmpeg stuck on a dead connection can miss it: see insistOnStop.
+      if (task.stopFollowUp) task.stopFollowUp();
+      task.stopFollowUp = insistOnStop(proc, {
+        isClosed: () => this.processes.get(id) !== proc,
+        activity: () => ownFilesState(task.liveWorkDir || task.options.outputFolder || app.getPath('downloads'), task.announced),
+      });
+    }
   }
 
   shutdown() {
