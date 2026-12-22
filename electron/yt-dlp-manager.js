@@ -904,7 +904,12 @@ class YtDlpManager {
     const planHeight = this.planLimits().maxHeight;
     const capped = (height) => (planHeight ? Math.min(height, planHeight) : height);
     // Last choice when nothing matches: any format, but never above the plan (an unknown height passes).
-    const lastResort = planHeight ? `/best[height<=?${planHeight}]` : '/best';
+    const anyFile = planHeight ? `/best[height<=?${planHeight}]` : '/best';
+    // After that: a site that serves picture and sound apart without saying their size (Coub).
+    // The sized choices pass over them and "best" wants both in one file: the download failed
+    // with "Requested format is not available".
+    const pictureAlone = planHeight ? `/bestvideo[height<=?${planHeight}]` : '/bestvideo';
+    const lastResort = `${anyFile}${pictureAlone}+bestaudio`;
 
     // The free plan records one live at a time. A live sent as a video (Type set to "Video", a
     // stream link from the extension) is told apart by yt-dlp just before it downloads.
@@ -937,7 +942,7 @@ class YtDlpManager {
         // best${fit} before plain best: a site that only serves video and sound together (a plain
         // HLS playlist...) has no "bestvideo", and the chosen resolution must still apply there.
         if (options.format === 'video_only') {
-           args.push('-f', `bestvideo[ext=mp4]${fit}/bestvideo${fit}/best${fit}${lastResort}`);
+           args.push('-f', `bestvideo[ext=mp4]${fit}/bestvideo${fit}/best${fit}${anyFile}${pictureAlone}`);
         } else {
            args.push('-f', `bestvideo[ext=mp4]${fit}+bestaudio[ext=m4a]/bestvideo${fit}+bestaudio/best${fit}${lastResort}`);
         }
