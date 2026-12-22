@@ -91,12 +91,12 @@ async function stageUpdate({ dmg, version, appPath = currentBundle(), runFn = ru
 
 // Waits for the app to quit, checks the copy a last time (it may have waited there), swaps the
 // bundles, starts the new one. If the check or the swap fails, the old app stays or is put back,
-// so there is always an Aval to open.
+// so there is always an Aval to open. The text is constant: paths only come in as arguments.
 const SWAP_SCRIPT = [
-  'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done',
+  'while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done',
   'old="$2.old.$$"',
-  'if ! "$5" --verify --deep --strict "-R=$6" "$3"; then rm -rf "$3"',
-  'elif mv "$2" "$old" && mv "$3" "$2"; then rm -rf "$old"; else [ -d "$old" ] && [ ! -d "$2" ] && mv "$old" "$2"; rm -rf "$3"; fi',
+  'if ! "$5" --verify --deep --strict "-R=$6" "$3"; then /bin/rm -rf "$3"',
+  'elif /bin/mv "$2" "$old" && /bin/mv "$3" "$2"; then /bin/rm -rf "$old"; else [ -d "$old" ] && [ ! -d "$2" ] && /bin/mv "$old" "$2"; /bin/rm -rf "$3"; fi',
   '"$4" "$2"',
 ].join('\n');
 

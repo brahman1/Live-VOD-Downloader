@@ -5,7 +5,7 @@
 // move the app to the Applications folder. Nothing here runs on Windows or Linux.
 // `electron` objects are passed in, so this can be tested without Electron.
 
-const WEBSITE_URL = 'https://brahman1.github.io/DownloaderWebSite/';
+const WEBSITE_URL = 'https://avaldownloader.com/';
 
 const TEXTS = {
   fr: {

@@ -18,8 +18,8 @@ function powerCommand(action, platform = process.platform) {
   }
   if (platform === 'darwin') {
     return action === 'shutdown'
-      ? ['osascript', ['-e', 'tell application "System Events" to shut down']]
-      : ['pmset', ['sleepnow']];
+      ? ['/usr/bin/osascript', ['-e', 'tell application "System Events" to shut down']]
+      : ['/usr/bin/pmset', ['sleepnow']];
   }
   return ['systemctl', [action === 'shutdown' ? 'poweroff' : 'suspend']];
 }
