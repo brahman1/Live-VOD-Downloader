@@ -12,7 +12,11 @@ const OUT = path.join(__dirname, '..', 'dist-extension');
 const FILES = ['i18n.js', 'background.js', 'content.js', 'popup.html', 'popup.js', 'consent.html', 'consent.js'];
 // Icons and the name and description in each language (required by the stores).
 const FOLDERS = ['icons', '_locales'];
-const FIREFOX_ID = 'live-vod-downloader@livevault.app';
+const FIREFOX_ID = 'aval@avaldownloader.com';
+// What the extension hands over outside itself (to the app on the same computer), as Firefox asks
+// new add-ons to declare: page addresses, page content and media links, downloads, and one
+// site's sign-in cookies when the user agrees. Declaring it needs Firefox 140 or later.
+const FIREFOX_DATA = ['authenticationInfo', 'browsingActivity', 'websiteActivity', 'websiteContent'];
 // The copy shipped with the app carries a public key: a fixed id, so the app's native host
 // accepts it wherever it is loaded from. The store copies get their id from the store.
 const APP_KEY = fs.readFileSync(path.join(__dirname, '..', 'electron', 'extension-key.pub'), 'utf8').trim();
@@ -22,7 +26,9 @@ function firefoxManifest(manifest) {
   return {
     ...manifest,
     background: { ...background, scripts: ['i18n.js', worker] },
-    browser_specific_settings: { gecko: { id: FIREFOX_ID, strict_min_version: '115.0' } },
+    browser_specific_settings: {
+      gecko: { id: FIREFOX_ID, strict_min_version: '140.0', data_collection_permissions: { required: FIREFOX_DATA } },
+    },
   };
 }
 

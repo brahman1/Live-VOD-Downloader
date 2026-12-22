@@ -65,7 +65,7 @@ async function handshake(client, key, caller, { badProof = false } = {}) {
 
 test('the host knows which extension started it', () => {
   assert.equal(callerFrom(['node', 'host.js', `chrome-extension://${'a'.repeat(32)}/`, '--parent-window=0']), `chrome-extension://${'a'.repeat(32)}/`);
-  assert.equal(callerFrom(['node', 'host.js', 'C:\\x\\com.aval.bridge.json', 'live-vod-downloader@livevault.app']), 'firefox:live-vod-downloader@livevault.app');
+  assert.equal(callerFrom(['node', 'host.js', 'C:\\x\\com.aval.bridge.json', 'aval@avaldownloader.com']), 'firefox:aval@avaldownloader.com');
   assert.equal(callerFrom(['node', 'host.js', 'https://evil.example/']), '');
 });
 
@@ -249,7 +249,7 @@ test('the host is declared to the browsers for this user only', async () => {
     assert.ok(chrome.allowed_origins.includes('chrome-extension://egcpnddcdmghbgpbpjnfngfiecclhjgl/'), 'the Edge Add-ons copy is accepted');
     assert.ok(setup.isAllowedCaller('chrome-extension://egcpnddcdmghbgpbpjnfngfiecclhjgl/'));
     const firefox = JSON.parse(fs.readFileSync(path.join(dir, 'com.aval.bridge.firefox.json'), 'utf8'));
-    assert.deepEqual(firefox.allowed_extensions, ['live-vod-downloader@livevault.app']);
+    assert.deepEqual(firefox.allowed_extensions, ['aval@avaldownloader.com']);
     const adds = calls.filter(args => args[0] === 'add');
     assert.equal(adds.length, 5);
     assert.ok(adds.every(args => args[1].startsWith('HKCU\\')), 'never machine-wide');
@@ -300,7 +300,7 @@ test('macOS: the host is declared to the browsers that are there, and only to th
     fs.mkdirSync(path.join(support, 'Firefox', 'Profiles'), { recursive: true });
     await setup.installNativeHost({ dir, execPath, platform: 'darwin', home });
     const firefox = JSON.parse(fs.readFileSync(path.join(support, 'Mozilla', 'NativeMessagingHosts', 'com.aval.bridge.json'), 'utf8'));
-    assert.deepEqual(firefox.allowed_extensions, ['live-vod-downloader@livevault.app']);
+    assert.deepEqual(firefox.allowed_extensions, ['aval@avaldownloader.com']);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(home, { recursive: true, force: true });

@@ -103,6 +103,7 @@ Category: Productivity.
 
 ## Firefox Add-ons (AMO)
 
-Package: `store/aval-extension-firefox-<version>.zip`. Add-on id: `live-vod-downloader@livevault.app`
-(fixed in the package, so the app already accepts it). Console: https://addons.mozilla.org/developers/
+Package: `store/aval-extension-firefox-<version>.zip`. Add-on id: `aval@avaldownloader.com`
+(fixed in the package; the app accepts it from 1.7.6). Firefox 140 or later: the manifest declares
+the data handed to the app (`data_collection_permissions`), which AMO requires for new add-ons. Console: https://addons.mozilla.org/developers/
 Source code: none needed (no minified or generated code in the package). Same texts.

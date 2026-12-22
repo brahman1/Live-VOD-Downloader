@@ -13,7 +13,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 
 const HOST_NAME = 'com.aval.bridge';
-const FIREFOX_ID = 'live-vod-downloader@livevault.app';
+const FIREFOX_ID = 'aval@avaldownloader.com';
 
 // Public key of the copy of the extension shipped with the app: it gives that copy a fixed id,
 // wherever it is loaded from. (The private key is not needed: nothing is signed with it.)
