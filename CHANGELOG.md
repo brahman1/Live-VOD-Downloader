@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.7.7
+
+### Security
+- Downloaded files now carry Windows' and macOS' "downloaded from the internet" mark, so the system checks a downloaded program before it runs. Opening a program or a shortcut from Aval asks first.
+- A settings file left in the download folder can no longer change how Aval runs its downloads.
+- The cookies Aval passes to its download engines, and the engines' own access key, no longer appear in the list of running programs.
+- Cookies sent with a download only go to the site they belong to, even when the link redirects elsewhere.
+- A new download never writes over a file you already have, and a torrent whose files have the same names goes to a folder of its own.
+- The sign-in windows (Twitch, YouTube...) only show the site and the accounts it signs in with, and always show which address is open.
+- Settings and history files can only be read by your own user account.
+- File names can no longer hide their real type, and the log hides more kinds of signed addresses.
+- The site grabber stays responsive on oversized or malformed pages.
+
+---
+
+## 1.7.7 (français)
+
+### Sécurité
+- Les fichiers téléchargés portent maintenant la marque « téléchargé depuis Internet » de Windows et de macOS : le système vérifie un programme téléchargé avant qu'il ne se lance. Ouvrir un programme ou un raccourci depuis Aval demande d'abord une confirmation.
+- Un fichier de réglages déposé dans le dossier de téléchargement ne peut plus changer la façon dont Aval lance ses téléchargements.
+- Les cookies qu'Aval transmet à ses moteurs de téléchargement, et la clé d'accès de ces moteurs, n'apparaissent plus dans la liste des programmes en cours.
+- Les cookies envoyés avec un téléchargement ne vont qu'au site auquel ils appartiennent, même si le lien redirige ailleurs.
+- Un nouveau téléchargement n'écrase jamais un fichier que vous avez déjà, et un torrent dont les fichiers portent les mêmes noms va dans un dossier à part.
+- Les fenêtres de connexion (Twitch, YouTube…) n'affichent que le site et les comptes avec lesquels il permet de se connecter, et indiquent toujours l'adresse ouverte.
+- Les fichiers de réglages et d'historique ne sont lisibles que par votre propre compte.
+- Un nom de fichier ne peut plus masquer son vrai type, et le journal masque davantage d'adresses signées.
+- L'aspirateur de site reste réactif face aux pages énormes ou mal formées.
+
+---
+
 ## 1.7.6
 
 ### Changed
