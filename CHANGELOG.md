@@ -5,6 +5,10 @@
 ### Fixed
 - TikTok lives record again. Aval asked for a stream that TikTok's servers refuse, so the recording stayed on "Connecting" and gave up after five tries; it now takes the stream TikTok serves. The recording is saved as an MP4, like the other lives.
 - On TikTok's lists of lives (the LIVE page, a search for lives), the download button now sends the live under the pointer. It sent the address of the list, which Aval cannot record.
+- Several lives recorded at once in the same folder no longer get mixed up. A live showed the size of another download as its own progress, and stopping it could save the other download's data under its name. Each recording now follows its own file only.
+- A live recorded as "Audio only" and stopped by hand is saved as an MP3. It was saved as a video.
+- A file whose server refuses many connections at once (answer 429 or 503) or cuts the connection is asked again after a short wait, over fewer connections, and keeps what was already received. The download failed at once.
+- When YouTube asks to confirm you are not a bot, Aval says so and tells you to sign in under Settings › Accounts. The preview spoke of a members-only content and the download ended with an unexplained error.
 
 Extension 3.5.1: it comes with the app. Restart your browser (or reload the extension) after updating Aval.
 
@@ -15,6 +19,10 @@ Extension 3.5.1: it comes with the app. Restart your browser (or reload the exte
 ### Corrigé
 - Les lives TikTok s'enregistrent de nouveau. Aval demandait un flux que les serveurs de TikTok refusent : l'enregistrement restait sur « Connexion » puis abandonnait après cinq essais. Il prend maintenant le flux que TikTok sert. L'enregistrement est gardé en MP4, comme les autres lives.
 - Sur les listes de lives de TikTok (la page LIVE, une recherche de lives), le bouton de téléchargement envoie maintenant le live sous le pointeur. Il envoyait l'adresse de la liste, qu'Aval ne peut pas enregistrer.
+- Plusieurs lives enregistrés en même temps dans le même dossier ne se mélangent plus. Un live affichait la taille d'un autre téléchargement comme sa propre progression, et l'arrêter pouvait garder sous son nom les données de l'autre. Chaque enregistrement suit maintenant son propre fichier, et lui seul.
+- Un live enregistré en « Audio seul » et arrêté à la main est gardé en MP3. Il était gardé en vidéo.
+- Un fichier dont le serveur refuse beaucoup de connexions à la fois (réponse 429 ou 503) ou coupe la connexion est redemandé après une courte attente, avec moins de connexions, et garde ce qui était déjà reçu. Le téléchargement échouait aussitôt.
+- Quand YouTube demande de confirmer que vous n'êtes pas un robot, Aval le dit et vous invite à vous connecter dans Paramètres › Comptes. L'aperçu parlait d'un contenu réservé aux membres et le téléchargement finissait sur une erreur sans explication.
 
 Extension 3.5.1 : elle est fournie avec l'app. Redémarrez votre navigateur (ou rechargez l'extension) après la mise à jour d'Aval.
 
