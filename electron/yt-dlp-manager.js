@@ -1,4 +1,5 @@
 const { ytDlpProcess } = require('./js-runtime');
+const { privateArgs } = require('./private-config');
 const { trackRun, oldestRunStart } = require('./yt-dlp-runs');
 const ytDlpMac = require('./ytdlp-mac');
 const { ownGroup, signalTree } = require('./process-tree');
@@ -738,8 +739,10 @@ class YtDlpManager {
     // stream selection or when the user opts into sharing their session from the
     // extension's download panel.
     const useBrowserSession = useRawStream || options.includeBrowserSession === true;
+    // Kept off the command line (other accounts can read it): see private-config.js.
+    const hiddenArgs = [];
     if (useBrowserSession && options.customCookies) {
-      args.push('--add-header', `Cookie: ${options.customCookies}`);
+      hiddenArgs.push('--add-header', `Cookie: ${options.customCookies}`);
     }
 
     if (useBrowserSession && options.rawHeaders) {
@@ -836,11 +839,15 @@ class YtDlpManager {
       try { fs.chmodSync(unpackedFfmpeg, '755'); } catch(e) {}
     }
 
-    this.sendLog(id, `Process: ${ytDlpPath} ${this._redactArgs(args).join(' ')}`);
+    this.sendLog(id, `Process: ${ytDlpPath} ${this._redactArgs(args).join(' ')}${hiddenArgs.length ? ' [+ cookies]' : ''}`);
 
+    let hidden = { args: [], dispose: () => {} };
     try {
+      hidden = privateArgs(hiddenArgs);
       // Its own process group on macOS/Linux: stopping it also stops the ffmpeg it runs.
-      const proc = trackRun(spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, args, ownGroup())));
+      const proc = trackRun(spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, [...hidden.args, ...args], ownGroup())));
+      proc.on('close', hidden.dispose);
+      proc.on('error', hidden.dispose);
       this.processes.set(id, proc);
       if (options.isLive) this._startLiveMonitor(id, workDir);
       
@@ -1088,6 +1095,7 @@ class YtDlpManager {
       });
 
     } catch (e) {
+      hidden.dispose();
       this.sendToWindow('download-error', { id, error: 'PROCESS_ERROR' });
     }
   }
