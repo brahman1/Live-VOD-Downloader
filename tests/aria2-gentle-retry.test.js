@@ -82,7 +82,7 @@ test('a server that keeps refusing: the download fails after the last try, with 
 
 test('a cut connection or a busy server is tried again too', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  for (const [errorCode, errorMessage] of [['1', 'Got EOF from the server.'], ['1', 'Network problem has occurred. cause:A connection attempt failed'], ['2', 'Timeout.'], ['6', 'Network problem has occurred.'], ['22', 'The response status is not successful. status=503']]) {
+  for (const [errorCode, errorMessage] of [['1', 'Got EOF from the server.'], ['1', 'Failed to receive data, cause: protocol error'], ['1', 'Network problem has occurred. cause:A connection attempt failed'], ['2', 'Timeout.'], ['6', 'Network problem has occurred.'], ['22', 'The response status is not successful. status=503']]) {
     const { finished, task, run } = fakeManager([{ status: 'error', errorCode, errorMessage }]);
     await run();
     assert.deepEqual(finished, [], errorMessage);

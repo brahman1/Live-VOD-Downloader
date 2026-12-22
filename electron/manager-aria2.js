@@ -33,7 +33,9 @@ function refusedOrCut(status) {
   const message = status.errorMessage || '';
   if (code === '22') return /status=(429|503)\b/.test(message);
   // 2: timeout, 6: network problem, 1: "unknown", told apart by its message.
-  return code === '2' || code === '6' || (code === '1' && /\bEOF\b|network problem/i.test(message));
+  // The same cut reads "Got EOF from the server" on Windows and "Failed to receive data, cause:
+  // protocol error" on Linux.
+  return code === '2' || code === '6' || (code === '1' && /\bEOF\b|network problem|failed to (receive|send) data|protocol error|connection (reset|closed|aborted)/i.test(message));
 }
 
 /** The next, gentler try after `tries` of them, never over more connections than before. */
