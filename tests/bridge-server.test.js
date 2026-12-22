@@ -143,3 +143,11 @@ test('Safari: its extension origin is answered, and a shared sign-in needs the t
     bridge.close();
   }
 });
+
+test('a shared sign-in never covers a whole top-level domain', () => {
+  const { sanitizeSession } = require('../electron/bridge-server');
+  const cookies = [{ name: 'a', value: 'b', domain: '.example.com' }];
+  assert.throws(() => sanitizeSession({ url: 'https://example.com/', domains: ['com'], cookies }), /No site/);
+  assert.throws(() => sanitizeSession({ url: 'https://example.co.uk/', domains: ['.co.uk', 'localhost'], cookies }), /No site/);
+  assert.deepEqual(sanitizeSession({ url: 'https://example.com/', domains: ['com', '.Example.com'], cookies }).domains, ['example.com']);
+});

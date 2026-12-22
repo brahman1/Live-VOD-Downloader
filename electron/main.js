@@ -702,6 +702,9 @@ app.whenReady().then(async () => {
     },
     // Safari: a sign-in the user shared from the popup (the cookies are never logged).
     onSession: (data) => {
+      // Only Safari shares a sign-in this way (it has no channel for the app to ask):
+      // other browsers' extensions send cookies with each download instead.
+      if (process.platform !== 'darwin') throw new Error('NOT_SUPPORTED');
       const { count } = sharedSessions.add(data);
       console.log(`[Bridge] sign-in shared for ${data.domains[0]} (${count} cookies)`);
       sendToRenderer('native-status', nativeStatus());

@@ -103,7 +103,9 @@ function sanitizeSession(data) {
   if (!pageUrl) throw new Error('Invalid page URL');
   const domains = [...new Set((Array.isArray(data.domains) ? data.domains : [])
     .filter(domain => typeof domain === 'string' && /^[a-z0-9.-]{1,253}$/i.test(domain))
-    .map(domain => domain.toLowerCase().replace(/^\./, '')))]
+    .map(domain => domain.toLowerCase().replace(/^\./, ''))
+    // A whole top-level domain ("com", "co.uk"-style single labels) would cover every site.
+    .filter(domain => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain) && !/^(co|com|net|org|gov|ac|edu)\.[a-z]{2}$/.test(domain)))]
     .slice(0, 10);
   if (domains.length === 0) throw new Error('No site');
   if (!Array.isArray(data.cookies) || data.cookies.length === 0) throw new Error('NO_SESSION');
