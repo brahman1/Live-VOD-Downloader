@@ -4,7 +4,9 @@ const { app } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const ytDlpMac = require('./ytdlp-mac');
+const ytDlpUpdate = require('./ytdlp-update');
 
 // Where the external tools live. Packaged builds ship them in resources/bin;
 // yt-dlp and ffmpeg are copied to userData/bin so yt-dlp can update itself. macOS: yt-dlp is its
@@ -37,13 +39,22 @@ function linuxFfmpeg(tool) {
   return fs.existsSync(file) ? file : null;
 }
 
+const sha256Of = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+
+// The copies in userData/bin are in a folder the account can write to: one that is not, byte for
+// byte, the program shipped with Aval is replaced by it before it is used.
 function copyIfChanged(source, target) {
   try {
     if (!fs.existsSync(source)) return;
-    const targetSize = fs.existsSync(target) ? fs.statSync(target).size : 0;
-    if (fs.statSync(source).size !== targetSize) fs.copyFileSync(source, target);
+    if (!fs.existsSync(target) || fs.statSync(source).size !== fs.statSync(target).size || sha256Of(source) !== sha256Of(target)) {
+      fs.copyFileSync(source, target);
+    }
   } catch (_) { /* keep the existing copy */ }
 }
+
+// Checked once per run of the app, and again after each update Aval makes (see ytdlp-update.js).
+let ytDlpChecked = false;
+let ytDlpRefused = false;
 
 /** Copies yt-dlp (once) and ffmpeg/ffprobe (when changed) into userData/bin. */
 function ensureBinariesReady() {
@@ -58,8 +69,11 @@ function ensureBinariesReady() {
     // macOS runs yt-dlp's folder build where it is (see ytdlp-mac.js): the single-file copy
     // earlier versions made here is no longer used.
     try { if (fs.lstatSync(ytDlp).isFile()) fs.rmSync(ytDlp, { force: true }); } catch (_) { /* none */ }
-  } else if (!fs.existsSync(ytDlp) && fs.existsSync(bundledYtDlp)) {
-    try { fs.copyFileSync(bundledYtDlp, ytDlp); } catch (_) { /* fall back to the bundled one */ }
+  } else if (!ytDlpChecked) {
+    ytDlpChecked = true;
+    // The shipped yt-dlp, or a release signed by yt-dlp that Aval installed: nothing else runs.
+    const state = ytDlpUpdate.ensureTrusted(ytDlp, { name: ytDlpBinName(), bundledFile: bundledYtDlp, log: (line) => console.warn(`[Engines] ${line}`) });
+    ytDlpRefused = state === 'refused';
   }
   if (!linuxFfmpeg('ffmpeg')) {
     try { copyIfChanged(staticFfmpeg(), ffmpeg); } catch (_) { /* ffmpeg-static missing */ }
@@ -84,7 +98,7 @@ function ytDlpPath() {
   const mac = macFolderBuild();
   if (mac) return mac.exe;
   const userCopy = path.join(userBinDir(), ytDlpBinName());
-  if (fs.existsSync(userCopy)) return userCopy;
+  if (!ytDlpRefused && fs.existsSync(userCopy)) return userCopy;
   const bundled = path.join(bundledBinDir(), ytDlpBinName());
   if (!isWindows()) {
     try { fs.chmodSync(bundled, 0o755); } catch (_) { /* read-only */ }

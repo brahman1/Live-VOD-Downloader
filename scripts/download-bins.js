@@ -10,8 +10,9 @@ if (!fs.existsSync(BINS_DIR)) {
 
 // macOS gets yt-dlp's folder build instead (see ensureYtDlpMacos below).
 // Pinned version and SHA-256 (yt-dlp's own SHA2-256SUMS): a different file is rejected, never
-// shipped. The installed app keeps yt-dlp up to date itself (yt-dlp -U).
-const YTDLP_VERSION = '2026.12.12';
+// shipped. The installed app keeps yt-dlp up to date itself (electron/ytdlp-update.js, which also
+// holds the version: the app refuses a release older than the one it ships).
+const YTDLP_VERSION = require('../electron/ytdlp-update').PINNED.version;
 const FILES = [
   { name: 'yt-dlp.exe', sha256: '4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6',
     url: `https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp.exe` },

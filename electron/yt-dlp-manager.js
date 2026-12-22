@@ -3,6 +3,7 @@ const { privateArgs } = require('./private-config');
 const { markFromInternet } = require('./web-mark');
 const { trackRun, oldestRunStart } = require('./yt-dlp-runs');
 const ytDlpMac = require('./ytdlp-mac');
+const ytDlpUpdate = require('./ytdlp-update');
 const { ownGroup, signalTree } = require('./process-tree');
 
 /** Printed by yt-dlp just before it downloads, on the free plan: tells a live from a video. */
@@ -513,19 +514,20 @@ class YtDlpManager {
       return;
     }
 
-    const ytDlpPath = this.getYtDlpPath();
-        
-    const proc = trackRun(spawn(ytDlpPath, ...ytDlpProcess(ytDlpPath, ['-U'])));
-    
-    proc.stdout.on('data', (data) => this.sendLog(null, data));
-    proc.stderr.on('data', (data) => this.sendLog(null, `[UPDATE ERR] ${data}`));
-    
-    proc.on('close', (code) => {
-      this.sendLog(null, `Update check terminé (Code: ${code})`);
-    });
-
-    proc.on('error', (err) => {
-      this.sendLog(null, `CRITIQUE : yt-dlp introuvable dans le PATH système. ERREUR: ${err.message}`);
+    // Windows, Linux: Aval installs the new version itself, once its hash is found in a list
+    // signed by yt-dlp ("yt-dlp -U" takes the hash from where it takes the file).
+    const file = path.join(binaries.userBinDir(), binaries.ytDlpBinName());
+    if (!fs.existsSync(file) || this.getYtDlpPath() !== file) {
+      this.sendLog(null, 'Update check terminé (yt-dlp fourni avec Aval)');
+      return;
+    }
+    ytDlpUpdate.update({
+      file,
+      name: binaries.ytDlpBinName(),
+      isIdle: () => oldestRunStart() === null,
+      log: (line) => this.sendLog(null, line),
+    }).then((result) => {
+      this.sendLog(null, `Update check terminé (${result.error ? 'erreur' : result.version})`);
     });
   }
 
