@@ -1,0 +1,2 @@
+# Signed by yt-dlp byte for byte: a changed line ending breaks the signature check.
+tests/fixtures/*SHA2-256SUMS* -text

@@ -76,7 +76,7 @@ test('a genuine image of the announced version is checked, copied next to the ap
   }
 });
 
-test('a suspicious image is refused, a good one that cannot be installed may be opened', async () => {
+test('a suspicious image is refused, a good one that cannot be installed may be opened', { skip: process.platform === 'win32' }, async () => {
   const dir = tmp();
   try {
     const appPath = path.join(dir, 'Aval.app');
