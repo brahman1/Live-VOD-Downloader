@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session, clipboard, Tray, Menu, nativeImage, Notification, nativeTheme, safeStorage, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, clipboard, Tray, Menu, nativeImage, Notification, nativeTheme, safeStorage, net, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -11,7 +11,7 @@ const { ProxySessions, signInToProxy, carriedByChromium, chromiumFetch } = requi
 const { setCookieVault, useCookieFile } = require('./cookie-vault');
 const { normalizeSettings, networkArguments } = require('./settings');
 const { Aria2Engine } = require('./aria2-engine');
-const { probeUrl } = require('./url-router');
+const { probeUrl, isDownloadLink } = require('./url-router');
 const { verifyFile } = require('./checksum');
 const { grabSite } = require('./site-grabber');
 const { BridgeServer, sanitizeLinks } = require('./bridge-server');
@@ -22,7 +22,10 @@ const { installNativeHost, isAllowedCaller } = require('./native-setup');
 const { setupDesktopIntegration } = require('./desktop-integration');
 const { License } = require('./license');
 const { AppUpdater } = require('./app-updater');
-const { setupDvr, queuedLiveCheck } = require('./dvr');
+const { setupDvr } = require('./dvr');
+const { queuedLiveCheck } = require('./live-check');
+const { LiveRecorder } = require('./live-recorder');
+const { COOKIE_FIXABLE } = require('./ytdlp-errors');
 const { fetchTwitchFollows } = require('./twitch-follows');
 const binaries = require('./binaries');
 const { setupBackground, HIDDEN_FLAG } = require('./background');
@@ -662,9 +665,30 @@ app.whenReady().then(async () => {
     if (dlManager) dlManager.remove(id);
   });
 
-  ipcMain.handle('check-live', (_event, url) => {
-    if (!dlManager || typeof url !== 'string') return false;
-    return queuedLiveCheck(dlManager.getYtDlpPath(), url, liveCheckArgs());
+  // One check and one decision to record for both lists of channels (see live-recorder.js).
+  const recorder = new LiveRecorder({ getManager: () => dlManager, startDownload, send: sendToRenderer, store });
+  const checkChannel = async (url) => {
+    if (!dlManager || typeof url !== 'string') return { state: 'unknown', code: 'UNKNOWN' };
+    const recording = recorder.active(url);
+    if (recording) return { state: 'recording', id: recording };
+    let answer = await queuedLiveCheck(dlManager.getYtDlpPath(), url, liveCheckArgs());
+    // The site wants to know who asks: the account signed in to the app, if there is one.
+    const account = answer.state === 'unknown' && COOKIE_FIXABLE.has(answer.code) && siteLogin.cookieFileFor(url);
+    if (account) answer = await queuedLiveCheck(dlManager.getYtDlpPath(), url, [...liveCheckArgs(), '--cookies', useCookieFile(account.file)]);
+    if (answer.state === 'offline') recorder.offline(url);
+    return answer;
+  };
+  ipcMain.handle('check-live', (_event, url) => checkChannel(url));
+  ipcMain.handle('record-live', (_event, request) => {
+    const { url, title, liveId, options, manual } = request && typeof request === 'object' ? request : {};
+    if (typeof url !== 'string' || !isDownloadLink(url)) return { refused: 'INVALID_URL' };
+    return recorder.record({
+      url,
+      title: typeof title === 'string' ? title.slice(0, 300) : url,
+      liveId: typeof liveId === 'string' ? liveId.slice(0, 200) : '',
+      options: options && typeof options === 'object' ? options : {},
+      manual: manual === true,
+    });
   });
 
   ipcMain.handle('get-video-info', async (event, url, rawOptions) => {
@@ -713,10 +737,15 @@ app.whenReady().then(async () => {
     getManager: () => dlManager,
     getSettings,
     getDefaultFolder: () => store.get('output_folder', '') || app.getPath('downloads'),
-    liveCheckArgs,
-    startDownload,
+    checkChannel,
+    recorder,
     send: sendToRenderer,
   });
+  // Back from sleep: the channels are checked at once, after a moment for the network to return.
+  powerMonitor.on('resume', () => setTimeout(() => {
+    if (dvr) dvr.check();
+    sendToRenderer('watch-now', {});
+  }, 5000));
 
   ipcMain.on('save-output-folder', (event, folder) => {
     // Only a folder picked in the system dialog becomes the default one.
@@ -832,6 +861,8 @@ app.whenReady().then(async () => {
   const aria2 = new Aria2Engine({ binPath: binaries.aria2Path(), dataDir: appDataPath, log: (message) => console.log(message) });
   dlManager = new YtDlpManager({ fetchFn: appFetch, getWindow: () => mainWindow, getLicenseStatus: () => license.status, taskStore, getSettings, aria2, paths: approvedPaths });
   dlManager.restore();
+  dlManager.onLiveEnded = (task, status, error) => recorder.ended(task, status, error);
+  dlManager.recoverLives();
   desktop = setupDesktopIntegration({ manager: dlManager, getSettings, getWindow: () => mainWindow, taskStore });
   dlManager.checkForUpdates();
   updater.start();

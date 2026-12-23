@@ -11,6 +11,8 @@ const LIVE_MARK = 'AVAL_LIVE=';
 // Before a live's download starts, yt-dlp prints the name of the file it will write: the
 // recording follows that file and no other of the folder (see live-part.js).
 const FILE_MARK = 'AVAL_FILE=';
+// And which live it is: a channel's next live has another identifier (see manager-live.js).
+const LIVE_ID_MARK = 'AVAL_LIVE_ID=';
 const { app } = require('electron');
 const { spawn, execFile, spawnSync } = require('child_process');
 const { winTool } = require('./system-tools');
@@ -21,7 +23,7 @@ const os = require('os');
 const { liveArguments, streamPreference } = require('./platform-adapters');
 const { ownLivePart, ownFilesState } = require('./live-part');
 const { sameDownload } = require('./same-download');
-const { BOT_CHECK } = require('./ytdlp-errors');
+const { BOT_CHECK, classifyYtDlpError } = require('./ytdlp-errors');
 const { movedPath } = require('./ytdlp-output');
 const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
@@ -36,6 +38,7 @@ const Aria2Tasks = require('./manager-aria2');
 const TikTokPhotoTasks = require('./manager-tiktok-photo');
 const MediaTools = require('./manager-media');
 const TwitchTasks = require('./manager-twitch');
+const LiveTasks = require('./manager-live');
 const twitchReady = require('./twitch-ready');
 const { redact } = require('./log-redaction');
 const { useCookieFile } = require('./cookie-vault');
@@ -48,6 +51,20 @@ const playableExt = (ext) => (!ext || /^\.flv$/i.test(ext) ? '.mp4' : ext);
 const TASK_ID = /^[\w-]{1,64}$/;
 // The browsers yt-dlp can read cookies from ('file': a cookies.txt, 'none': no cookies).
 const COOKIE_BROWSERS = ['none', 'file', 'brave', 'chrome', 'chromium', 'edge', 'firefox', 'opera', 'safari', 'vivaldi', 'whale'];
+
+/** The error of a live recording, from yt-dlp's "ERROR:" lines; '' for a passing one. */
+function liveErrorCode(text, options) {
+  const { code } = classifyYtDlpError(text);
+  if (/ffprobe or ffmpeg not found/i.test(text)) return 'FFMPEG_MISSING';
+  if (/No space left on device|Errno 28/i.test(text)) return 'DISK_FULL';
+  if (/subscriber-only|account that has access to this subscriber/i.test(text)) return 'SUB_ONLY';
+  if (code === 'BOT_CHECK') return code;
+  if (code === 'OFFLINE') return code;
+  if (code === 'RATE_LIMITED') return 'IP_BLOCKED';
+  if (code === 'NEEDS_LOGIN' || code === 'SESSION_EXPIRED') return 'NEEDS_COOKIES';
+  if (/HTTP Error 403|Forbidden|access denied/i.test(text)) return options.useCookies ? 'PLATFORM_BLOCKED' : 'NEEDS_COOKIES';
+  return '';
+}
 
 class YtDlpManager {
   constructor({ getWindow = () => null, getLicenseStatus = () => 'FREE', taskStore = null, getSettings = () => DEFAULT_SETTINGS, aria2 = null, paths = null, fetchFn = undefined } = {}) {
@@ -69,6 +86,8 @@ class YtDlpManager {
     /** Hooks set by the main process (notifications, after-done action). */
     this.onFinished = null;
     this.onIdle = null;
+    /** Called with (task, status, error) when a live leaves the list (see live-recorder.js). */
+    this.onLiveEnded = null;
     if (aria2) {
       aria2.on('status', (status) => this._onAria2Status(status));
       aria2.on('exit', (code) => this._onAria2Exit(code));
@@ -147,7 +166,9 @@ class YtDlpManager {
     }
     this.tasks.delete(id);
     this.queue.remove(id);
+    if (task.options?.isLive && !task.apart && this.onLiveEnded) this.onLiveEnded(task, status, error);
     if (status === 'completed') {
+      if (task.options?.isLive && this.taskStore) this.taskStore.update(id, { liveParts: undefined });
       // The system's "downloaded from the internet" mark, so Windows and macOS warn before
       // a downloaded program or shortcut runs (see web-mark.js).
       const destination = this.destinations.get(id);
@@ -163,6 +184,8 @@ class YtDlpManager {
     if (this.onFinished) {
       try { this.onFinished(id, status, error); } catch (_) { /* never break the queue */ }
     }
+    // The saved list knows where the file is: an app that records for weeks need not keep it here too.
+    if (task.options?.isLive && this.taskStore) this.destinations.delete(id);
     if (status === 'completed') this.completedSinceIdle++;
     this._processQueue();
     this._checkIdle();
@@ -228,10 +251,13 @@ class YtDlpManager {
     task.liveWorkDir = workDir;
     task.liveLastSize = 0;
     task.liveLastSampleAt = task.liveStartedAt;
+    task.liveActivityAt = task.liveStartedAt;
+    task.liveFilesState = '';
 
     const sample = () => {
       const currentTask = this.tasks.get(id);
       if (!currentTask || currentTask.finished || currentTask.isCancelled) return;
+      this._watchLiveFlow(id, currentTask, workDir);
       // This recording's own file, never the newest of the folder: other downloads write there too.
       const file = ownLivePart(workDir, currentTask.announced, currentTask.liveStartedAt);
       if (!file || file.stat.size <= currentTask.liveLastSize) return;
@@ -241,10 +267,14 @@ class YtDlpManager {
       const seconds = Math.max((now - currentTask.liveLastSampleAt) / 1000, 0.1);
       currentTask.liveLastSize = file.stat.size;
       currentTask.liveLastSampleAt = now;
-      currentTask.livePartPath = file.fullPath;
+      if (currentTask.livePartPath !== file.fullPath) {
+        currentTask.livePartPath = file.fullPath;
+        this._saveLiveParts(currentTask);
+      }
       this._markStreamStarted(id);
       const elapsedSeconds = Math.floor((now - currentTask.liveStartedAt) / 1000);
-      const elapsed = new Date(elapsedSeconds * 1000).toISOString().slice(11, 19);
+      const two = (value) => String(value).padStart(2, '0');
+      const elapsed = `${two(Math.floor(elapsedSeconds / 3600))}:${two(Math.floor(elapsedSeconds / 60) % 60)}:${two(elapsedSeconds % 60)}`;
       this.sendToWindow('download-progress', {
         id,
         percent: 100,
@@ -282,7 +312,10 @@ class YtDlpManager {
     task.finalizationStarted = true;
     this._rememberLivePart(task);
     const sources = this._liveParts(task);
-    if (!sources.length) {
+    // Picture and sound received apart and merged by yt-dlp: that file has neither part's name.
+    const merged = this.destinations.get(id);
+    if (sources.length && merged && fs.existsSync(merged) && !sources.includes(merged) && await this._validateMediaFile(merged)) sources.push(merged);
+    if (!sources.length || (sources.length === 1 && !/\.part$/i.test(sources[0]))) {
       // macOS: stopped with SIGINT, yt-dlp and FFmpeg close the MP4 themselves and move it to
       // its final name (Windows ends them at once and leaves a .part to remux, below).
       const written = await this._finishedLiveFile(task, id);
@@ -308,7 +341,7 @@ class YtDlpManager {
     const parsedDestination = path.parse(sourceWithoutPart);
     const destination = path.join(
       parsedDestination.dir,
-      `${parsedDestination.name}_stopped-${Date.now()}${playableExt(parsedDestination.ext)}`
+      `${parsedDestination.name}${task.options?.relentlessMode && !task.userStopped ? '_full' : '_stopped'}-${Date.now()}${playableExt(parsedDestination.ext)}`
     );
     if (sources.length > 1) {
       this.sendToWindow('download-progress', { id, percent: 100, speed: 'Finalisation...', eta: 'Assemblage', size: '' });
@@ -596,12 +629,14 @@ class YtDlpManager {
     const task = this.tasks.get(id);
     const lines = text.split(/\r?\n/);
     for (const line of lines) {
-      if (!line.startsWith(FILE_MARK) || !task) continue;
+      if (!task) continue;
+      if (line.startsWith(LIVE_ID_MARK)) this._noteLiveId(id, task, line.slice(LIVE_ID_MARK.length).trim());
+      if (!line.startsWith(FILE_MARK)) continue;
       // The name alone: it is looked for in the download's own folder, whatever the line says.
       const name = path.win32.basename(line.slice(FILE_MARK.length).trim());
       if (name) task.announced = [...new Set([...(task.announced || []), name])];
     }
-    return lines.filter(line => !line.startsWith(FILE_MARK)).join('\n');
+    return lines.filter(line => !line.startsWith(FILE_MARK) && !line.startsWith(LIVE_ID_MARK)).join('\n');
   }
 
   _processQueue() {
@@ -639,6 +674,12 @@ class YtDlpManager {
     this._emitQueueOrder();
   }
 
+  /** Puts a task in the queue. A live goes before the files and videos: what it broadcasts now is lost by waiting. */
+  _enqueue(id) {
+    const live = this.tasks.get(id)?.options?.isLive;
+    this.queue.enqueue(id, live ? (other) => !this.tasks.get(other)?.options?.isLive : undefined);
+  }
+
   /** What the current plan allows (see plan.js). */
   planLimits() {
     return limitsFor(this.getLicenseStatus());
@@ -662,7 +703,8 @@ class YtDlpManager {
     const limits = this.planLimits();
     if (!limits.proFeatures && twitchReady.isTwitchReady(options)) return 'PLAN_PRO_ONLY';
     if (livesCounted(limits) && options.isLive) {
-      const counts = (task) => !activeOnly || task.state === 'running' || task.state === 'retrying';
+      // A watched channel is not held back by a live left on pause: only by those being recorded or waiting.
+      const counts = (task) => (activeOnly ? task.state === 'running' || task.state === 'retrying' : !(options.watched && task.isPaused));
       const lives = [...this.tasks].filter(([other, task]) => other !== id && task.options?.isLive && counts(task)).length;
       if (lives >= limits.maxLives) return 'PLAN_LIVE_LIMIT';
     }
@@ -711,7 +753,7 @@ class YtDlpManager {
     if (!this.tasks.has(id)) {
       let downloads = '';
       try { downloads = app.getPath('downloads'); } catch (_) { /* no Electron app (tests) */ }
-      const twin = [...this.tasks].find(([other, task]) => other !== id && !task.finished && sameDownload({ url, options }, task, downloads));
+      const twin = [...this.tasks].find(([other, task]) => other !== id && !task.finished && !(options.isLive && (task.isPaused || task.state === 'finalizing')) && sameDownload({ url, options }, task, downloads));
       if (twin) {
         this.sendLog(id, this.language === 'fr' ? 'Non lancé : ce lien est déjà dans la liste avec les mêmes réglages.' : 'Not started: this link is already in the list with the same settings.');
         this.sendToWindow('download-error', { id, error: 'ALREADY_IN_LIST' });
@@ -789,7 +831,7 @@ class YtDlpManager {
       }
     }
 
-    this.queue.enqueue(id);
+    this._enqueue(id);
     this.sendLog(id, this.language === 'fr' ? 'Mis en file d\'attente...' : 'Queued...');
     this.sendToWindow('download-progress', { id, percent: 0, speed: this.language === 'fr' ? 'En attente' : 'Queued', eta: '', size: '' });
     this._processQueue();
@@ -801,6 +843,11 @@ class YtDlpManager {
     
     const currentTask = this.tasks.get(id);
     let workDir = downloadsDir;
+    // Recording again (after a cut or a pause) writes another file: the ones before it are kept.
+    if (options.isLive && currentTask) {
+      this._rememberLivePart(currentTask);
+      currentTask.livePartPath = null;
+    }
 
     const twitchMode = twitchReady.isTwitchReady(options) && !currentTask?.isTikTokPhoto;
     if (twitchMode && currentTask) {
@@ -932,7 +979,7 @@ class YtDlpManager {
     // The free plan records one live at a time. A live sent as a video (Type set to "Video", a
     // stream link from the extension) is told apart by yt-dlp just before it downloads.
     if (livesCounted(this.planLimits()) && !options.isLive) args.push('--print', `before_dl:${LIVE_MARK}%(is_live)s`);
-    if (options.isLive) args.push('--print', `before_dl:${FILE_MARK}%(filename)s`);
+    if (options.isLive) args.push('--print', `before_dl:${LIVE_ID_MARK}%(id)s`, '--print', `before_dl:${FILE_MARK}%(filename)s`);
 
     if (twitchMode) {
       // A missing fragment must stop the download, not leave a hole in the video.
@@ -1085,6 +1132,18 @@ class YtDlpManager {
         
         if (twitchMode && this._noteTwitchError(this.tasks.get(id) || {}, errOut)) return;
 
+        // A long live meets passing errors (a piece refused, then received at the next try): only yt-dlp's
+        // own last word counts, on a line that starts with "ERROR:".
+        const spoken = options.isLive ? errOut.split(/\r?\n/).filter(line => /^\s*ERROR:/.test(line)).join('\n') : errOut;
+        if (!spoken) return;
+        // A recording that can go on says why it failed only once it is over (see manager-live.js).
+        if (options.isLive && options.relentlessMode) {
+          const task = this.tasks.get(id);
+          const code = liveErrorCode(spoken, options);
+          if (task && code) { task.hasFatalError = true; task.fatalErrorCode = code; }
+          return;
+        }
+
         // Smart Error Mapping
         if (errOut.includes('subscriber-only') || errOut.includes('You must be logged into an account that has access to this subscriber')) {
            const task = this.tasks.get(id);
@@ -1131,7 +1190,8 @@ class YtDlpManager {
         this.processes.delete(id);
 
         const task = this.tasks.get(id);
-        if (!task || task.finished) return;
+        // Closing the app: the recording is left as it is, to be finished at the next start.
+        if (!task || task.finished || this.shuttingDown) return;
         if (task.liveMonitor) {
           clearInterval(task.liveMonitor);
           task.liveMonitor = null;
@@ -1159,6 +1219,11 @@ class YtDlpManager {
 
         if (task && task.isFinalizingLive) {
           this._finalizeLivePart(id, task, downloadsDir);
+          return;
+        }
+
+        if (options.isLive && options.relentlessMode && !task.isCancelled) {
+          this._liveEnded(id, task, code);
           return;
         }
 
@@ -1191,25 +1256,6 @@ class YtDlpManager {
         }
 
         if (code !== 0) {
-          // Transient network failures on a live should not turn into a fake
-          // completed file. Retry a bounded number of times while keeping the
-          // existing queue slot; explicit platform/offline errors above remain
-          // terminal and are never retried.
-          if (options.isLive && options.relentlessMode && (task.retryCount || 0) < 5) {
-            task.retryCount = (task.retryCount || 0) + 1;
-            task.state = 'retrying';
-            // The next attempt writes a new file: keep this one to join them at the end.
-            this._rememberLivePart(task);
-            this.sendLog(id, `Live interrompu ; nouvelle tentative ${task.retryCount}/5 dans 5 secondes.`);
-            task.retryTimer = setTimeout(() => {
-              const currentTask = this.tasks.get(id);
-              if (currentTask && !currentTask.isCancelled && !currentTask.hasFatalError) {
-                currentTask.state = 'running';
-                this._executeYtDlp(id, currentTask.url, currentTask.options);
-              }
-            }, 5000);
-            return;
-          }
           const twitchError = twitchMode ? await this._twitchFailure(task) : null;
           this._finishTask(id, 'failed', twitchError || `CRASH|${code === null ? 'SIGNALLED' : code}`);
           return;
@@ -1276,15 +1322,25 @@ class YtDlpManager {
 
   stopLive(id) {
     const task = this.tasks.get(id);
-    if (!task || !task.options?.isLive) return this.cancel(id);
-    const proc = this.processes.get(id);
-    if (!proc) {
-      this._finalizeLivePart(id, task, task.options.outputFolder || app.getPath('downloads'));
+    // Still waiting for its turn: nothing was recorded.
+    if (!task || !task.options?.isLive || task.state === 'queued') return this.cancel(id);
+    // Already being finished: a second click must not end the FFmpeg that writes the final file.
+    if (task.concluding || task.finalizationStarted) return;
+    task.userStopped = true;
+    if (!this.processes.has(id)) {
+      this._concludeLive(id, task);
       return;
     }
     task.isFinalizingLive = true;
     task.state = 'finalizing';
     this.sendLog(id, 'Arrêt demandé : le live sera finalisé en MP4.');
+    this._endLiveProcess(id, task);
+  }
+
+  /** Ends the yt-dlp of a live with the FFmpeg it runs. */
+  _endLiveProcess(id, task) {
+    const proc = this.processes.get(id);
+    if (!proc) return;
     if (os.platform() === 'win32') execFile(winTool('taskkill.exe'), ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
     else {
       signalTree(proc, 'SIGINT');
@@ -1311,6 +1367,8 @@ class YtDlpManager {
         signalTree(proc, 'SIGTERM');
       }
     }
+    // Lives between two tries have no process, only a timer.
+    for (const task of this.tasks.values()) if (task.retryTimer) clearTimeout(task.retryTimer);
     this.processes.clear();
     this.shuttingDown = true;
     if (this.aria2) this.aria2.stop();
@@ -1386,10 +1444,11 @@ class YtDlpManager {
   /** Puts a paused task back in the queue; yt-dlp's -c flag resumes from the .part file. */
   _requeue(task) {
     task.isPaused = false;
+    task.interrupted = false;
     task.state = 'queued';
     if (this.taskStore) this.taskStore.update(task.id, { status: 'pending', interrupted: undefined });
     this.sendToWindow('download-state', { id: task.id, status: 'pending' });
-    this.queue.enqueue(task.id);
+    this._enqueue(task.id);
     this.sendToWindow('download-progress', {
       id: task.id,
       percent: this.taskStore?.get(task.id)?.progress || 0,
@@ -1412,14 +1471,19 @@ class YtDlpManager {
         state: 'paused',
         isPaused: true,
         isCancelled: false,
+        // Cut by the app closing, not paused by the user.
+        interrupted: Boolean(record.interrupted),
         parts: [],
         url: record.url,
+        liveId: record.liveId,
         options: { ...record.options },
         isTikTokPhoto: false,
         twitchSource: record.twitchSource,
         twitchDuration: record.twitchDuration
       });
       if (record.destination) this.destinations.set(record.id, record.destination);
+      // Only files of this download's own folder: the record is a plain file on the disk.
+      if (Array.isArray(record.liveParts)) this.tasks.get(record.id).parts = record.liveParts.filter(part => typeof part === 'string' && this._insideOutputFolder(record.id, part));
     }
   }
 
@@ -1483,7 +1547,6 @@ class YtDlpManager {
     if (part && !task.parts.includes(part)) task.parts.push(part);
   }
 
-  /** The recorded parts of a live that still exist and hold data, oldest first. */
   /** The live file yt-dlp itself completed when it was stopped, if it is a valid video. */
   async _finishedLiveFile(task, id) {
     const candidates = [this.destinations.get(id), ...[...(task.parts || []), task.livePartPath]
@@ -1496,11 +1559,15 @@ class YtDlpManager {
     return null;
   }
 
+  /**
+   * The recorded parts of a live that still exist and hold data, oldest first. A part that yt-dlp
+   * closed by itself has lost its ".part": it is found under its final name.
+   */
   _liveParts(task) {
-    const parts = [...(task.parts || []), task.livePartPath].filter(Boolean);
-    return [...new Set(parts)].filter((part) => {
-      try { return fs.statSync(part).size > 0; } catch (_) { return false; }
-    });
+    const holdsData = (file) => { try { return fs.statSync(file).size > 0; } catch (_) { return false; } };
+    const parts = [...(task.parts || []), task.livePartPath].filter(Boolean)
+      .map(part => [part, part.replace(/\.part$/i, '')].find(holdsData));
+    return [...new Set(parts.filter(Boolean))];
   }
 
   _runFfmpeg(id, args) {
@@ -1586,7 +1653,7 @@ class YtDlpManager {
 }
 
 // The manager is split by concern; these classes only hold methods.
-for (const Mixin of [Aria2Tasks, TikTokPhotoTasks, MediaTools, TwitchTasks]) {
+for (const Mixin of [Aria2Tasks, TikTokPhotoTasks, MediaTools, TwitchTasks, LiveTasks]) {
   for (const name of Object.getOwnPropertyNames(Mixin.prototype)) {
     if (name !== 'constructor') Object.defineProperty(YtDlpManager.prototype, name, Object.getOwnPropertyDescriptor(Mixin.prototype, name));
   }

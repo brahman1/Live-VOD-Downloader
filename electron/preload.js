@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pauseDownload: (id) => ipcRenderer.send('pause-download', id),
   resumeDownload: (id) => ipcRenderer.send('resume-download', id),
   checkLive: (url) => ipcRenderer.invoke('check-live', url),
+  recordLive: (request) => ipcRenderer.invoke('record-live', request),
+  onWatchNow: (callback) => subscribe('watch-now', callback),
   getVideoInfo: (url, options) => ipcRenderer.invoke('get-video-info', url, options),
   selectFolder: () => ipcRenderer.invoke('select-folder'),
   getDownloadsPath: () => ipcRenderer.invoke('get-downloads-path'),

@@ -1,7 +1,8 @@
 // Design preview only: when the page is opened in a plain browser (vite dev
 // server, no Electron), this stands in for the main process with sample
 // downloads in every state. It is never part of a production build.
-import { DownloadOptions, StoredTask } from '../types';
+import { DownloadOptions, LiveRequest, StoredTask } from '../types';
+import { version } from '../../package.json';
 
 const thumb = (a: string, b: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="160" height="90" fill="url(#g)"/></svg>`)}`;
@@ -40,27 +41,34 @@ const settings = {
 const channelRecords = () => { try { return JSON.parse(localStorage.getItem('social_channels') || '[]').some((channel: { url: string; enabled: boolean }) => /novaplays/.test(channel.url) && channel.enabled); } catch { return false; } };
 /** Id of the recording started by the channel list, fed with progress like the sample one. */
 let liveId = 'live1';
+let recordingNova = false;
 
 const listeners: Record<string, Array<(data: unknown) => void>> = {};
 const emit = (channel: string, data: unknown) => (listeners[channel] || []).forEach(listener => listener(data));
 
 const fixed: Record<string, unknown> = {
   getTasks: async () => (params.has('empty') ? [] : channelRecords() ? tasks.filter(task => task.id !== 'live1') : tasks),
-  download: async (id: string, _url: string, options: DownloadOptions) => { if (options.isLive) liveId = id; },
   getSettings: async () => settings,
   setSettings: async (patch: object) => Object.assign(settings, patch),
   getLicenseStatus: async () => ({ status: params.get('plan') || 'TRIAL', key: '', trialDaysLeft: 9, trialDays: 14, limits: { maxChannels: params.get('plan') === 'FREE' ? 1 : 50 } }),
   getQueueState: async () => ({ waiting: ['wait1', 'wait2'], held: false }),
   getWatchlist: async () => [{ id: 'w1', url: 'https://www.twitch.tv/novaplays', name: 'NovaPlays' }, { id: 'w2', url: 'https://www.youtube.com/@atlasdocs', name: 'Atlas Docs' }],
   getFreeSpace: async () => ({ free: 212 * 1024 ** 3, total: 931 * 1024 ** 3 }),
-  getAppVersion: async () => '1.6.0',
+  getAppVersion: async () => version,
   getDownloadsPath: async () => DIR,
   getFileChoices: async () => [],
   getAccounts: async () => [],
   getBridgeStatus: async () => ({ port: 5123, paired: false }),
   probeUrl: async () => ({ kind: 'media' }),
   // One sample channel is live, to show the state in the list of channels.
-  checkLive: async (url: string) => /novaplays/.test(url),
+  checkLive: async (url: string) => (/novaplays/.test(url) ? (recordingNova ? { state: 'recording', id: liveId } : { state: 'live', liveId: 'n1' }) : { state: 'offline' }),
+  recordLive: async ({ url, title, options }: LiveRequest) => {
+    recordingNova = true;
+    liveId = `live-${Date.now()}`;
+    emit('onDownloadAdded', { id: liveId, url, title, options: { ...base, ...options, isLive: true } });
+    return { id: liveId };
+  },
+  stopLive: (id: string) => { if (id === liveId) recordingNova = false; emit('onDownloadComplete', { id }); },
   getVideoInfo: async () => new Promise(resolve => setTimeout(() => resolve({ success: true, title: tr('Exemple : une vidéo de démonstration', 'Example: a demo video'), isLive: false, duration: '12:34', extractor: 'youtube', filesize: 734003200, thumbnail: thumb('#0b7a75', '#0c1214') }), 900)),
 };
 

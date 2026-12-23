@@ -19,7 +19,7 @@ import { CategoryChoice } from './categories';
 import { Button, Dialog, IconButton } from './components/ui';
 import { parseRate } from './taskDisplay';
 import { queueLinks } from './queueLinks';
-import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult, AccountStatus, SignInResult, TwitchReport } from './types';
+import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult, AccountStatus, SignInResult, TwitchReport, LiveAnswer, LiveRequest } from './types';
 import locales from './locales.json';
 import { IS_MAC, TEXT_SUFFIX } from './platform';
 
@@ -88,7 +88,9 @@ declare global {
       stopLive: (id: string) => void;
       pauseDownload: (id: string) => void;
       resumeDownload: (id: string) => void;
-      checkLive: (url: string) => Promise<boolean>;
+      checkLive: (url: string) => Promise<LiveAnswer>;
+      recordLive: (request: LiveRequest) => Promise<{ id?: string; refused?: string }>;
+      onWatchNow: (callback: () => void) => Unsubscribe;
       getVideoInfo: (url: string, options?: any) => Promise<{success: boolean, title?: string, thumbnail?: string, isLive?: boolean, filesize?: number, duration?: string, extractor?: string, error?: string}>;
       selectFolder: () => Promise<string | null>;
       getDownloadsPath: () => Promise<string>;
@@ -282,6 +284,7 @@ export default function App() {
 
       unsubscribers.push(window.electronAPI.onDownloadError(({id, error}) => {
          if (id) {
+           speedHistory.current.delete(id);
            setFileChoices(prev => prev.filter(item => item.id !== id));
            setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'error', errorMsg: error } : task));
            // A limit of the free plan: the offer explains what Pro adds.
@@ -450,6 +453,15 @@ export default function App() {
 
     window.electronAPI?.download(id, url, { ...options, outputFolder: finalFolder, language });
     return id;
+  }, [language, outputFolder, defaultFolder]);
+
+  /** Records a watched channel's live; the main process adds it to the list, unless it is already recorded. */
+  const handleRecordLive = useCallback(async (request: LiveRequest) => {
+    const result = await window.electronAPI?.recordLive?.({
+      ...request,
+      options: { ...request.options, outputFolder: outputFolder || defaultFolder, language } as DownloadOptions,
+    });
+    return result || {};
   }, [language, outputFolder, defaultFolder]);
 
   const handleCancelDownload = (id: string) => {
@@ -729,7 +741,7 @@ export default function App() {
           {/* The watchlist stays mounted too: it keeps checking the channels. */}
           <div className={view === 'channels' ? 'flex-1 min-h-0 overflow-auto p-5' : 'hidden'}>
             <div className="max-w-4xl space-y-6">
-              <SocialHub onStartDownload={handleStartDownload} t={t} onChannels={setChannels} maxAutoRecord={maxChannels} isFree={licenseStatus === 'FREE'} previousList={previousList} onOpenLicense={() => setShowLicenseModal(true)} />
+              <SocialHub onRecordLive={handleRecordLive} t={t} onChannels={setChannels} maxAutoRecord={maxChannels} isFree={licenseStatus === 'FREE'} previousList={previousList} onOpenLicense={() => setShowLicenseModal(true)} />
               <Watchlist items={watchlist} onChange={setWatchlist} t={t} />
             </div>
           </div>

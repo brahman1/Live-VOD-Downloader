@@ -6,9 +6,12 @@
 /** Version of the naming below, stored with each download. */
 const NAMES_VERSION = 2;
 
-/** "Channel_20261219_videoId_1080p.mp4"; lives that retry after a drop add the time of each attempt. */
+/**
+ * "Channel_20261219_videoId_1080p.mp4". Lives add the time of each attempt: recording the same
+ * live again (after a cut, a pause, a stop) must never write over what was already recorded.
+ */
 function outputTemplate(options = {}) {
-  const attempt = options.relentlessMode ? '-%(epoch)s' : '';
+  const attempt = options.relentlessMode || options.isLive ? '-%(epoch)s' : '';
   const base = '%(uploader,channel,title).40s_%(upload_date,epoch)s';
   // Started by an earlier version and paused since: its partial file has the old name.
   if (options.namesVersion !== NAMES_VERSION) return `${base}${attempt}.%(ext)s`;

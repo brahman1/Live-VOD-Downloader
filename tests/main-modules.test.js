@@ -10,7 +10,8 @@ const { SimpleStore } = require('../electron/simple-store');
 const { License, TrialClock, readPurchase, GUMROAD_PRODUCT_ID, MAX_ACTIVATIONS } = require('../electron/license');
 const { limitsFor, TRIAL_DAYS } = require('../electron/plan');
 const { AppUpdater, isNewerVersion, pickAsset, releaseFromPage, installerName } = require('../electron/app-updater');
-const { isLiveNow, makeWatchItem, MAX_WATCHLIST } = require('../electron/dvr');
+const { makeWatchItem, MAX_WATCHLIST } = require('../electron/dvr');
+const { checkLive, liveAddress, channelKey } = require('../electron/live-check');
 const { readAuthToken, channelsFromResponses } = require('../electron/twitch-follows');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lv-main-'));
@@ -304,22 +305,42 @@ test('watchlist entries are validated', () => {
   assert.equal(makeWatchItem({ url: 'https://y.example/' }, full).error, 'WATCHLIST_FULL');
 });
 
-test('live check reads yt-dlp is_live and fails closed', async () => {
-  const fakeSpawn = (output, { fail = false } = {}) => (bin, args) => {
+test('the live check tells live, offline and "could not ask" apart', async () => {
+  const fakeSpawn = (output, { fail = false, stderr = '' } = {}) => (bin, args) => {
     const proc = new EventEmitter();
     proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
     proc.kill = () => {};
     proc.args = args;
     setImmediate(() => {
       if (fail) return proc.emit('error', new Error('ENOENT'));
       proc.stdout.emit('data', Buffer.from(output));
-      proc.emit('close', 0);
+      if (stderr) proc.stderr.emit('data', Buffer.from(stderr));
+      proc.emit('close', stderr ? 1 : 0);
     });
     return proc;
   };
-  assert.equal(await isLiveNow('yt-dlp', 'https://x', ['--proxy', 'http://p:1'], fakeSpawn('True\n')), true);
-  assert.equal(await isLiveNow('yt-dlp', 'https://x', [], fakeSpawn('False\n')), false);
-  assert.equal(await isLiveNow('yt-dlp', 'https://x', [], fakeSpawn('', { fail: true })), false);
+  const answer = (output, options) => checkLive('yt-dlp', 'https://x', ['--proxy', 'http://p:1'], fakeSpawn(output, options));
+  assert.deepEqual(await answer('True|is_live|318940728152\n'), { state: 'live', liveId: '318940728152' });
+  assert.deepEqual(await answer('False|not_live|abc\n'), { state: 'offline' });
+  assert.deepEqual(await answer('False|is_upcoming|abc\n'), { state: 'offline' }, 'announced for later');
+  assert.deepEqual(await answer('', { stderr: 'ERROR: [twitch:stream] monstercat: The channel is not currently live\n' }), { state: 'offline' });
+  // Without an answer from the site, nothing says that a live is over.
+  assert.deepEqual(await answer('', { stderr: 'ERROR: Unable to download webpage: getaddrinfo failed\n' }), { state: 'unknown', code: 'NETWORK' });
+  assert.equal((await answer('', { stderr: 'ERROR: HTTP Error 429: Too Many Requests\n' })).code, 'RATE_LIMITED');
+  assert.equal((await answer('', { stderr: 'ERROR: Sign in to confirm you’re not a bot\n' })).code, 'BOT_CHECK');
+  assert.equal((await answer('', { fail: true })).state, 'unknown');
+});
+
+test('a YouTube channel is asked at its live address, never for all its videos', () => {
+  for (const page of ['@Someone', '@Someone/', '@Someone/videos', '@Someone/streams', '@Someone/live', '@Someone/featured']) {
+    assert.equal(liveAddress(`https://www.youtube.com/${page}`), 'https://www.youtube.com/@Someone/live');
+  }
+  assert.equal(liveAddress('https://m.youtube.com/channel/UCabc'), 'https://www.youtube.com/channel/UCabc/live');
+  for (const other of ['https://www.youtube.com/watch?v=abc', 'https://www.youtube.com/playlist?list=x', 'https://www.twitch.tv/someone', 'https://kick.com/someone', 'not a link']) assert.equal(liveAddress(other), other);
+  assert.equal(channelKey('https://m.twitch.tv/SomeOne/'), channelKey('https://www.twitch.tv/someone'));
+  assert.equal(channelKey('https://youtube.com/@Someone'), channelKey('https://www.youtube.com/@someone/live'));
+  assert.notEqual(channelKey('https://kick.com/someone'), channelKey('https://www.twitch.tv/someone'));
 });
 
 test('twitch follows: token from cookies.txt and merged channel list', () => {
@@ -339,8 +360,8 @@ test('twitch follows: token from cookies.txt and merged channel list', () => {
 test('the live check never starts yt-dlp on a text that is not a link', async () => {
   let started = 0;
   const spawnFn = () => { started++; throw new Error('must not run'); };
-  assert.equal(await isLiveNow('yt-dlp', '--exec', [], spawnFn), false);
-  assert.equal(await isLiveNow('yt-dlp', 'twitch.tv/someone', [], spawnFn), false);
+  assert.equal((await checkLive('yt-dlp', '--exec', [], spawnFn)).state, 'unknown');
+  assert.equal((await checkLive('yt-dlp', 'twitch.tv/someone', [], spawnFn)).state, 'unknown');
   assert.equal(started, 0);
 });
 

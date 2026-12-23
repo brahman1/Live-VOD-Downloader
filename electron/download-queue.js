@@ -21,9 +21,11 @@ class DownloadQueue {
     this.active = new Set();
   }
 
-  enqueue(id) {
+  /** Adds an id at the end, or before the first waiting one that `before` accepts. */
+  enqueue(id, before = null) {
     if (this.active.has(id) || this.waiting.includes(id)) return false;
-    this.waiting.push(id);
+    const index = before ? this.waiting.findIndex(before) : -1;
+    this.waiting.splice(index === -1 ? this.waiting.length : index, 0, id);
     return true;
   }
 
