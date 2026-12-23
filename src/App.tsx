@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { ClipboardPaste, X, Power, ArrowUpCircle } from 'lucide-react';
+import { ClipboardPaste, X, Power, ArrowUpCircle, Loader2 } from 'lucide-react';
 import AddBar from './components/AddBar';
 import BatchAdd from './components/BatchAdd';
 import DownloadList, { StatusFilter } from './components/DownloadList';
@@ -149,6 +149,8 @@ export default function App() {
   const [defaultFolder, setDefaultFolder] = useState<string>('');
 
   const [updateError, setUpdateError] = useState<string | null>(null);
+  // "Restart & install" was clicked: the button waits for the app to leave, or for an error.
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const [appUpdate, setAppUpdate] = useState<{
     available: boolean;
     notAvailable: boolean;
@@ -404,7 +406,7 @@ export default function App() {
         }));
       }));
 
-      unsubscribers.push(apiAny.onAppUpdateError?.((code: string) => setUpdateError(code || 'UPDATE_LAUNCH_FAILED')));
+      unsubscribers.push(apiAny.onAppUpdateError?.((code: string) => { setInstallingUpdate(false); setUpdateError(code || 'UPDATE_LAUNCH_FAILED'); }));
       unsubscribers.push(apiAny.onAppUpdateDownloaded?.((data: any) => {
         setAppUpdate(prev => ({
           ...prev,
@@ -608,7 +610,21 @@ export default function App() {
                 </span>
               </div>
               {appUpdate.downloaded ? (
-                <Button size="sm" variant="primary" onClick={() => (window.electronAPI as any)?.installAppUpdate?.()}>{t('UPDATE_RESTART_INSTALL')}</Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={installingUpdate}
+                  onClick={() => {
+                    setInstallingUpdate(true);
+                    setUpdateError(null);
+                    // If the app is still here after a minute, the button comes back for another try.
+                    window.setTimeout(() => setInstallingUpdate(false), 60000);
+                    (window.electronAPI as any)?.installAppUpdate?.();
+                  }}
+                >
+                  {installingUpdate && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {t(installingUpdate ? 'UPDATE_INSTALLING' : 'UPDATE_RESTART_INSTALL')}
+                </Button>
               ) : appUpdate.downloading ? (
                 <div className="w-32 h-1.5 rounded-full bg-track overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={appUpdate.percent}>
                   <div className="h-full bg-accent transition-[width] duration-300" style={{ width: `${appUpdate.percent}%` }} />

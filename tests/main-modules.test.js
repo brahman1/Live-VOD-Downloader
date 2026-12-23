@@ -443,3 +443,77 @@ test('a keychain that cannot be read or written never blocks the trial', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a second "install" while the first one works starts nothing, and a failed one can be tried again', async () => {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'Aval_macOS_arm64.dmg');
+    fs.writeFileSync(file, 'verified image');
+    const sent = [];
+    let staging = 0;
+    let release;
+    const updater = new AppUpdater({
+      getWindow: () => ({ isDestroyed: () => false, webContents: { send: (channel, payload) => sent.push([channel, payload]) } }),
+      launch: async () => '',
+      macInstaller: {
+        // The check and the copy take a while: this is when the second click used to land.
+        stageUpdate: () => { staging++; return new Promise((resolve, reject) => { release = () => reject(new Error('OTHER_DEVELOPER')); }); },
+        scheduleSwap: () => assert.fail('nothing to swap'),
+      },
+    });
+    updater.updateFilePath = file;
+    updater.updateVersion = '1.7.9';
+    // The platform's own path is not the point here: the guard is the same for the three.
+    updater._install = function () { return this._installMac(file); };
+
+    const first = updater.install();
+    const second = updater.install();
+    const third = updater.install();
+    assert.equal(await second, undefined);
+    assert.equal(await third, undefined);
+    assert.equal(staging, 1, 'one installation, however many clicks');
+    assert.equal(fs.existsSync(file), true, 'the file the first one uses is still there');
+    release();
+    await first;
+    assert.deepEqual(sent.filter(([channel]) => channel === 'app-update-error'), [['app-update-error', 'UPDATE_REFUSED']]);
+    // It ended without leaving the app: another try is allowed.
+    fs.writeFileSync(file, 'verified image');
+    updater.updateFilePath = file;
+    const again = updater.install();
+    assert.equal(staging, 2);
+    release();
+    await again;
+
+    // Once the app is leaving, nothing more starts.
+    updater.leaving = true;
+    await updater.install();
+    assert.equal(staging, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a second "update now" while the file downloads does not fetch it twice', async () => {
+  const sent = [];
+  let requests = 0;
+  const sha = 'a'.repeat(64);
+  const updater = new AppUpdater({
+    getWindow: () => ({ isDestroyed: () => false, webContents: { send: (channel, payload) => sent.push([channel, payload]) } }),
+    fetchFn: async (url) => ({ ok: true, text: async () => (String(url).endsWith('.sig') ? 'signature' : `${sha}  Aval_Setup.exe`) }),
+    verifySignature: () => true,
+    // The transfer never answers: it stays "in progress".
+    request: () => { requests++; return { on: () => {} }; },
+  });
+  updater.latest = { version: '1.7.9', fileName: 'Aval_Setup.exe', isDirectDownload: true, downloadUrl: 'https://example.com/Aval_Setup.exe', checksumUrl: 'https://example.com/Aval_Setup.exe.sha256', signatureUrl: 'https://example.com/Aval_Setup.exe.sig' };
+  const [a, b] = await Promise.all([updater.download(), updater.download()]);
+  assert.deepEqual([a, b], [{ success: true }, { success: true }]);
+  assert.deepEqual(await updater.download(), { success: true });
+  assert.equal(requests, 1);
+  fs.rmSync(path.dirname(updater.updateFilePath), { recursive: true, force: true });
+
+  // A check that fails before the transfer leaves the way open for a new try.
+  const refused = new AppUpdater({ getWindow: () => null, fetchFn: async () => ({ ok: false, text: async () => '' }), verifySignature: () => true, request: () => assert.fail('no transfer') });
+  refused.latest = updater.latest;
+  assert.deepEqual(await refused.download(), { success: false });
+  assert.equal(refused.downloading, false);
+});

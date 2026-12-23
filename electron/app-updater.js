@@ -109,6 +109,9 @@ class AppUpdater {
     this.latest = null;
     this.lastCheckTime = 0;
     this.updateFilePath = null;
+    this.installing = false;
+    this.leaving = false;
+    this.downloading = false;
   }
 
   _send(channel, payload) {
@@ -182,7 +185,20 @@ class AppUpdater {
     }
   }
 
+  /** One download at a time: a second click would fetch the file twice and swap the first away. */
   async download() {
+    if (this.downloading) return { success: true };
+    this.downloading = true;
+    this.transferStarted = false;
+    try {
+      return await this._download();
+    } finally {
+      // Still true only while the file is really being fetched; its end or its failure clears it.
+      if (!this.transferStarted) this.downloading = false;
+    }
+  }
+
+  async _download() {
     const latest = this.latest;
     if (!latest || !latest.downloadUrl || !latest.checksumUrl || (latest.isDirectDownload && !latest.signatureUrl)) {
       this._send('app-update-error', 'UPDATE_NO_CHECKSUM');
@@ -226,7 +242,9 @@ class AppUpdater {
     this.updateHash = expected;
     this.updateVersion = latest.version;
 
+    this.transferStarted = true;
     const fail = (message) => {
+      this.downloading = false;
       fs.unlink(target, () => {});
       this._send('app-update-error', message);
     };
@@ -257,6 +275,7 @@ class AppUpdater {
             fail('UPDATE_CHECKSUM_MISMATCH');
             return;
           }
+          this.downloading = false;
           this._send('app-update-progress', { percent: 100 });
           this._send('app-update-downloaded', { version: latest.version });
         });
@@ -266,7 +285,31 @@ class AppUpdater {
     return { success: true };
   }
 
-  install() {
+  /**
+   * One installation at a time. A second click while the first one checks or copies the update
+   * started a second installation, which deleted the file the first was using: on macOS the app
+   * closed without being replaced and a half-removed copy stayed in Applications. Once the app
+   * is leaving, nothing more is started either.
+   */
+  async install() {
+    if (this.installing || this.leaving) return undefined;
+    this.installing = true;
+    try {
+      return await this._install();
+    } finally {
+      this.installing = false;
+    }
+  }
+
+  /** Quits for the installation. If the app is still there after a while, a new try is allowed. */
+  _quit() {
+    this.leaving = true;
+    const timer = setTimeout(() => { this.leaving = false; }, 60000);
+    if (timer.unref) timer.unref();
+    app.quit();
+  }
+
+  _install() {
     const file = this.updateFilePath;
     if (!file || !fs.existsSync(file)) {
       shell.openExternal(WEBSITE_URL);
@@ -284,14 +327,14 @@ class AppUpdater {
     if (os.platform() === 'linux') return this._installLinux(file);
     if (os.platform() !== 'win32' || path.extname(file).toLowerCase() !== '.exe') {
       shell.showItemInFolder(file);
-      app.quit();
+      this._quit();
       return;
     }
     // The installer asks Windows for administrator rights. A plain process start cannot
     // grant them (it fails with EACCES); opening the file like Explorer shows the prompt.
     return Promise.resolve()
       .then(() => this.launch(file))
-      .then((problem) => { if (problem) throw new Error(problem); app.quit(); })
+      .then((problem) => { if (problem) throw new Error(problem); this._quit(); })
       .catch((error) => {
         console.error('Failed to start the update installer:', error.message);
         this._send('app-update-error', 'UPDATE_LAUNCH_FAILED');
@@ -311,7 +354,7 @@ class AppUpdater {
         replaceAppImage(file, appImage);
         this._log('Updated in place: Aval restarts');
         app.relaunch({ execPath: appImage, args: [] });
-        app.quit();
+        this._quit();
       } catch (error) {
         this._log(`Replacing the AppImage is not possible (${error.message}): showing the new file`);
         try { fs.chmodSync(file, 0o755); } catch { /* shown either way */ }
@@ -326,7 +369,7 @@ class AppUpdater {
       shell.showItemInFolder(file);
       return;
     }
-    app.quit();
+    this._quit();
   }
 
   /**
@@ -356,7 +399,7 @@ class AppUpdater {
       const failed = await Promise.resolve(this.launch(file)).catch(() => 'failed');
       if (failed) shell.showItemInFolder(file);
     }
-    app.quit();
+    this._quit();
   }
 
   /** Checks now, then every few hours while the app runs. */
