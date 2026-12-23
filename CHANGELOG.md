@@ -1,5 +1,53 @@
 # Changelog
 
+## 1.7.10
+
+A stability release: watched channels, limits, and downloads that need a sign-in.
+
+### Changed
+- The limits are the ones announced, in the app and on the website. Free: 2 downloads at a time, 1 channel recorded automatically, 1 live at a time. Pro: 10 downloads, 50 channels, 10 lives. You can still follow as many channels as you like. No channel is removed or turned off by this update: with more than 50 already on, all of them keep recording, and only turning on another one is refused.
+- In the free version, one channel is recorded automatically in all, whichever list it is in. After the trial, the other channels keep their place for Aval Pro, and the app says which one is recorded.
+- Scheduled hours: a new setting, "Allow automatic live recordings outside these hours". It is off, so nothing changes unless you turn it on. When it is off, a live still on when the hours begin is recorded from that moment.
+
+### Fixed
+- A watched channel is recorded live after live, for as long as Aval stays open. After a first recording, the next lives of the same channel were missed until Aval was restarted.
+- YouTube channels: the live of a watched channel is found from the channel's address. Aval read its list of videos instead.
+- A live that drops or stalls: Aval asks whether it is still on, then goes on or finishes the file. The parts are joined, and no existing recording is replaced.
+- A live you stop by hand is not started again by itself; the channel's next live is.
+- After the computer sleeps, the channels are checked at once. After an unexpected close, the automatic recordings cut short are finished at the next start.
+- The same channel written in two ways (with sharing parameters, in capitals, with or without "www") is one channel: it is counted and recorded once.
+- "Allow this time" in the browser works for every link. After the first video, the next one failed without the browser asking again.
+- Two links of the same site no longer share one cookies file, which could spoil a download still running.
+- "Ready for Twitch": the final check of the file always ends. It could wait for ever, and hold a place in the queue, when FFmpeg stopped early.
+- Updates: clicking "Restart & install" twice no longer starts two installations. On macOS, that could close Aval without updating it.
+- macOS: an update cut short no longer leaves its disk image open until the Mac restarts.
+
+---
+
+## 1.7.10 (français)
+
+Une version de stabilité : chaînes surveillées, limites, et téléchargements qui demandent une connexion.
+
+### Modifié
+- Les limites sont celles qui sont annoncées, dans l'app et sur le site. Gratuit : 2 téléchargements à la fois, 1 chaîne enregistrée automatiquement, 1 live à la fois. Pro : 10 téléchargements, 50 chaînes, 10 lives. Vous pouvez toujours suivre autant de chaînes que vous voulez. Cette mise à jour ne supprime et ne désactive aucune chaîne : si vous en aviez déjà plus de 50 activées, toutes continuent d'être enregistrées, et seule l'activation d'une chaîne de plus est refusée.
+- Dans la version gratuite, une seule chaîne est enregistrée automatiquement en tout, quelle que soit sa liste. Après l'essai, les autres chaînes gardent leur place pour Aval Pro, et l'app indique laquelle est enregistrée.
+- Plages horaires : un nouveau réglage, « Autoriser les enregistrements automatiques de lives en dehors des plages horaires ». Il est désactivé : rien ne change si vous n'y touchez pas. Désactivé, un live encore en cours à l'ouverture de la plage est enregistré à partir de ce moment.
+
+### Corrigé
+- Une chaîne surveillée est enregistrée live après live, aussi longtemps qu'Aval reste ouvert. Après un premier enregistrement, les lives suivants de la même chaîne étaient manqués jusqu'au redémarrage d'Aval.
+- Chaînes YouTube : le live d'une chaîne surveillée est trouvé à partir de l'adresse de la chaîne. Aval lisait la liste de ses vidéos à la place.
+- Un live qui coupe ou se fige : Aval demande s'il est toujours en cours, puis continue ou termine le fichier. Les morceaux sont réunis et aucun enregistrement existant n'est remplacé.
+- Un live que vous arrêtez à la main ne repart pas tout seul ; le live suivant de la chaîne, si.
+- Après une mise en veille, les chaînes sont vérifiées tout de suite. Après une fermeture inattendue, les enregistrements automatiques interrompus sont terminés au démarrage suivant.
+- Une même chaîne écrite de deux façons (paramètres de partage, majuscules, avec ou sans « www ») est une seule chaîne : elle est comptée et enregistrée une fois.
+- « Autoriser cette fois », dans le navigateur, fonctionne pour chaque lien. Après la première vidéo, la suivante échouait sans que le navigateur redemande.
+- Deux liens du même site ne partagent plus un seul fichier de cookies, ce qui pouvait gâcher un téléchargement encore en cours.
+- « Prêt pour Twitch » : le contrôle final du fichier se termine toujours. Il pouvait attendre sans fin, et garder une place dans la file, quand FFmpeg s'arrêtait trop tôt.
+- Mises à jour : cliquer deux fois sur « Redémarrer et installer » ne lance plus deux installations. Sur macOS, cela pouvait fermer Aval sans le mettre à jour.
+- macOS : une mise à jour interrompue ne laisse plus son image disque ouverte jusqu'au redémarrage du Mac.
+
+---
+
 ## 1.7.9
 
 ### Fixed
