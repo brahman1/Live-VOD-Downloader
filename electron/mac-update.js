@@ -57,9 +57,29 @@ async function checkApp(bundle, version, runFn) {
   if (!version || found !== version) throw new Error(`OTHER_VERSION (${found.slice(0, 40)})`);
 }
 
+// The images this process has open right now: those are never closed as leftovers.
+const openMounts = new Set();
+
+/**
+ * An update that was cut short (the app quit before the end) leaves its image open, hidden, until
+ * the Mac restarts. It is closed before the next try. Only folders this module names are touched.
+ */
+async function closeLeftovers(tmpDir, runFn) {
+  let names = [];
+  try { names = fs.readdirSync(tmpDir); } catch (_) { return; }
+  for (const name of names) {
+    const leftover = path.join(tmpDir, name);
+    if (!name.startsWith('aval-dmg-') || openMounts.has(leftover)) continue;
+    await runFn('/usr/bin/hdiutil', ['detach', leftover, '-force', '-quiet']).catch(() => {});
+    try { fs.rmdirSync(leftover); } catch (_) { /* not empty: not ours to delete */ }
+  }
+}
+
 /** Checks the new app inside the disk image and copies it next to the running one. */
 async function stageUpdate({ dmg, version, appPath = currentBundle(), runFn = run, tmpDir = os.tmpdir() }) {
+  await closeLeftovers(tmpDir, runFn);
   const mount = fs.mkdtempSync(path.join(tmpDir, 'aval-dmg-'));
+  openMounts.add(mount);
   try {
     await runFn('/usr/bin/hdiutil', ['attach', dmg, '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mount]);
     const source = path.join(mount, APP_NAME);
@@ -86,6 +106,7 @@ async function stageUpdate({ dmg, version, appPath = currentBundle(), runFn = ru
     await runFn('/usr/bin/hdiutil', ['detach', mount, '-quiet'])
       .catch(() => runFn('/usr/bin/hdiutil', ['detach', mount, '-force', '-quiet']).catch(() => {}));
     try { fs.rmdirSync(mount); } catch (_) { /* still busy: the system cleans it */ }
+    openMounts.delete(mount);
   }
 }
 
