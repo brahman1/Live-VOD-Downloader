@@ -76,6 +76,67 @@ test('a genuine image of the announced version is checked, copied next to the ap
   }
 });
 
+test('an image left open by an update that was cut short is closed before the next try', async () => {
+  const dir = tmp();
+  try {
+    const appPath = path.join(dir, 'Aval.app');
+    fs.mkdirSync(appPath);
+    const leftover = path.join(dir, 'aval-dmg-before');
+    fs.mkdirSync(path.join(leftover, 'Aval.app', 'Contents'), { recursive: true });
+    const other = path.join(dir, 'someone-else');
+    fs.mkdirSync(other);
+    const { runFn, calls } = tools();
+    const detached = [];
+    const result = await stageUpdate({
+      dmg: '/tmp/Aval_macOS_arm64.dmg', version: '1.7.7', appPath, tmpDir: dir,
+      runFn: (command, args) => { if (args[0] === 'detach') detached.push(args[1]); return runFn(command, args); },
+    });
+    assert.equal(detached[0], leftover, 'the leftover is closed first');
+    assert.equal(detached.length, 2, 'then only this update\'s own image');
+    assert.notEqual(detached[1], leftover);
+    assert.equal(fs.existsSync(leftover), false, 'its empty folder goes too');
+    assert.ok(fs.existsSync(other), 'a folder that is not ours stays');
+    assert.ok(fs.existsSync(path.join(result.staged, 'Contents')));
+    assert.equal(calls[0], 'hdiutil detach');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('two updates at once never close each other\'s image', async () => {
+  const dir = tmp();
+  try {
+    const appPath = path.join(dir, 'Aval.app');
+    fs.mkdirSync(appPath);
+    const first = tools();
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    let copying;
+    const reached = new Promise((resolve) => { copying = resolve; });
+    // The first update waits inside its copy, image open, while the second one starts.
+    const one = stageUpdate({
+      dmg: '/tmp/a.dmg', version: '1.7.7', appPath: path.join(dir, 'Aval.app'), tmpDir: dir,
+      runFn: async (command, args) => { if (path.basename(command) === 'ditto') { copying(); await held; } return first.runFn(command, args); },
+    });
+    await reached;
+    const firstMount = path.join(dir, fs.readdirSync(dir).find(n => n.startsWith('aval-dmg-')));
+    const second = tools();
+    const detached = [];
+    const otherApp = path.join(dir, 'Other', 'Aval.app');
+    fs.mkdirSync(otherApp, { recursive: true });
+    await stageUpdate({
+      dmg: '/tmp/b.dmg', version: '1.7.7', appPath: otherApp, tmpDir: dir,
+      runFn: (command, args) => { if (args[0] === 'detach') detached.push(args[1]); return second.runFn(command, args); },
+    });
+    assert.ok(!detached.includes(firstMount), 'the image in use is left alone');
+    assert.ok(fs.existsSync(path.join(firstMount, 'Aval.app')));
+    release();
+    await one;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a suspicious image is refused, a good one that cannot be installed may be opened', { skip: process.platform === 'win32' }, async () => {
   const dir = tmp();
   try {
