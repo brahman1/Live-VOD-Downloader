@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { liveAddress, channelKey } = require('./live-check');
+const { liveAddress, channelKey } = require('./watched-channels');
 
 const FIRST_WAIT_MS = 60 * 1000;
 const LONGEST_WAIT_MS = 30 * 60 * 1000;
@@ -22,9 +22,11 @@ class LiveRecorder {
    * @param {(id: string, url: string, options: object) => boolean} options.startDownload
    * @param {(channel: string, payload: object) => void} options.send to the window
    * @param {{get: Function, set: Function}} options.store keeps the stopped lives over a restart
+   * @param {(url: string) => boolean} [options.recordsItself] whether the plan lets this channel
+   *   record without being asked, both lists together
    */
-  constructor({ getManager, startDownload, send, store, now = Date.now }) {
-    Object.assign(this, { getManager, startDownload, send, store, now });
+  constructor({ getManager, startDownload, send, store, recordsItself = () => true, now = Date.now }) {
+    Object.assign(this, { getManager, startDownload, send, store, recordsItself, now });
     this.failures = new Map(); // channel -> { liveId, count, retryAt }
   }
 
@@ -86,6 +88,7 @@ class LiveRecorder {
       this.failures.delete(key);
       this._forgetStopped(key);
     } else {
+      if (!this.recordsItself(url)) return { refused: 'PLAN_CHANNEL_LIMIT' };
       // Its file is being finished, and the site still says "live" for a moment.
       if (this._tasksOf(url).some(task => task.state === 'finalizing' && same(task.liveId))) return { refused: 'FINISHING' };
       // Paused by the user: that live waits for them. One cut by the app closing does not count.

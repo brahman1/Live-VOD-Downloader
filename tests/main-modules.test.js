@@ -11,7 +11,8 @@ const { License, TrialClock, readPurchase, GUMROAD_PRODUCT_ID, MAX_ACTIVATIONS }
 const { limitsFor, TRIAL_DAYS } = require('../electron/plan');
 const { AppUpdater, isNewerVersion, pickAsset, releaseFromPage, installerName } = require('../electron/app-updater');
 const { makeWatchItem, MAX_WATCHLIST } = require('../electron/dvr');
-const { checkLive, liveAddress, channelKey } = require('../electron/live-check');
+const { checkLive } = require('../electron/live-check');
+const { liveAddress, channelKey } = require('../electron/watched-channels');
 const { readAuthToken, channelsFromResponses } = require('../electron/twitch-follows');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lv-main-'));

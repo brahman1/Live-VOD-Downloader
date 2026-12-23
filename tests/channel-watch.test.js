@@ -12,7 +12,8 @@ const vm = require('vm');
 const Manager = require('../electron/yt-dlp-manager');
 const { DownloadQueue } = require('../electron/download-queue');
 const { LiveRecorder } = require('../electron/live-recorder');
-const { channelKey } = require('../electron/live-check');
+const { AutomaticChannels } = require('../electron/automatic-channels');
+const { channelKey } = require('../electron/watched-channels');
 const { normalizeSettings } = require('../electron/settings');
 const { setupDvr } = require('../electron/dvr');
 const { loadTypeScript } = require('./helpers/load-typescript');
@@ -27,6 +28,7 @@ afterEach(() => mock.timers.reset());
 
 /** The app, its two lists and the sites. `lives` is what is on: channel address -> live id. */
 function open({ status = 'PRO', maxConcurrent = 10, channels = [], previous = [], intervalMinutes = 1 } = {}) {
+  const plan = { status };
   mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.UTC(2026, 0, 1) });
   const app = { lives: new Map(), offline: false, checks: new Map(), recorded: [], ended: [], errors: [], saved: { watchlist: previous.map(url => ({ id: url, url })) } };
   app.channels = channels.map(url => ({ id: url, url, enabled: true, status: 'waiting' }));
@@ -41,11 +43,12 @@ function open({ status = 'PRO', maxConcurrent = 10, channels = [], previous = []
   Object.assign(manager, {
     language: 'en', tasks: new Map(), processes: new Map(), destinations: new Map(), gidToTask: new Map(), queue: new DownloadQueue(1),
     held: false, shuttingDown: false, completedSinceIdle: 0, aria2: null, taskStore: null,
-    getLicenseStatus: () => status, getSettings: () => normalizeSettings({ maxConcurrent }), getWindow: () => null, sendToWindow: send, sendLog() {},
+    getLicenseStatus: () => plan.status, getSettings: () => normalizeSettings({ maxConcurrent }), getWindow: () => null, sendToWindow: send, sendLog() {},
     _executeYtDlp(id, url, options) { if (options.isLive) app.recorded.push({ id, url, liveId: liveOf(url) }); },
   });
   manager.applyPlan();
-  const recorder = new LiveRecorder({ getManager: () => manager, startDownload: (id, url, options) => manager.download(id, url, options), send, store });
+  const recorder = new LiveRecorder({ getManager: () => manager, startDownload: (id, url, options) => manager.download(id, url, options), send, store, recordsItself: (url) => automatic.includes(url) });
+  const automatic = new AutomaticChannels({ store, getLimits: () => manager.planLimits() });
   manager.onLiveEnded = (task, how, error) => recorder.ended(task, how, error);
   // As main.js does it.
   const checkChannel = async (url) => {
@@ -60,19 +63,21 @@ function open({ status = 'PRO', maxConcurrent = 10, channels = [], previous = []
     return { state: 'offline' };
   };
   const options = { format: 'optimized', outputFolder: os.tmpdir() };
-  const plan = { max: manager.planLimits().maxChannels, free: status === 'FREE' };
+  // As the window does it: it tells the ticked channels each time they change.
+  const tell = () => automatic.setTicked(app.channels.filter(one => one.enabled).map(one => one.url));
+  tell();
   const watch = new ChannelWatch({
     channels: () => app.channels,
     update: (id, patch) => { app.channels = app.channels.map(one => (one.id === id ? { ...one, ...patch } : one)); },
     check: checkChannel,
     record: async (channel, liveId) => recorder.record({ url: channel.url, title: channel.url, liveId, options }).id,
-    records: channel => channel.enabled && recordsItself(app.channels, channel.id, plan),
+    records: channel => channel.enabled && recordsItself(app.channels, channel.id, { max: manager.planLimits().maxChannels, free: plan.status === 'FREE', previousList: previous }),
     clock: () => '',
   });
   watch.start(intervalMinutes * MINUTE);
-  const dvr = setupDvr({ ipcMain: { handle() {} }, store, getManager: () => manager, getSettings: () => ({}), getDefaultFolder: os.tmpdir, checkChannel, recorder, send });
+  const dvr = setupDvr({ ipcMain: { handle() {} }, store, getManager: () => manager, getSettings: () => ({}), getDefaultFolder: os.tmpdir, getTicked: () => automatic.ticked() || [], checkChannel, recorder, send });
   return Object.assign(app, {
-    manager, recorder, watch, options,
+    manager, recorder, watch, options, plan, tell,
     async minutes(count) { for (let minute = 0; minute < count; minute += 1) { mock.timers.tick(MINUTE); await settle(); } },
     task: (url) => [...manager.tasks.values()].find(task => channelKey(task.url) === channelKey(url)),
     state: (url) => app.channels.find(one => one.url === url),
@@ -214,15 +219,15 @@ test('the next live begins while the file of the last one is being finished', as
 
 test('Free records one live at a time, silently; Pro ten, and the eleventh waits', async () => {
   const names = Array.from({ length: 11 }, (_, index) => twitch(`c${index}`));
-  const free = open({ status: 'FREE', channels: [names[0]], previous: [names[1]] });
-  for (const url of names.slice(0, 2)) free.lives.set(url, 'one');
+  const free = open({ status: 'FREE', channels: [names[0]] });
+  free.lives.set(names[0], 'one');
+  assert.ok(free.recorder.record({ url: names[1], title: 'by hand', options: free.options, manual: true }).id);
   await free.minutes(30);
   assert.equal(free.manager.tasks.size, 1);
   assert.deepEqual(free.errors, [], 'no error, no licence window at each check');
-  const [{ url }] = free.recorded;
-  await free.over(url);
+  await free.finish(names[1]);
   await free.minutes(4);
-  assert.equal(free.recorded.length, 2, 'the other one as soon as there is room');
+  assert.equal(free.recorded.length, 2, 'the channel as soon as there is room');
   free.close();
   mock.timers.reset();
 
@@ -235,6 +240,58 @@ test('Free records one live at a time, silently; Pro ten, and the eleventh waits
   assert.equal(pro.recorded.length, 11);
   assert.deepEqual(pro.errors, []);
   pro.close();
+});
+
+test('Free: one channel records by itself, both lists together', async () => {
+  const cases = [
+    // The first ticked of the main list, and nothing of the previous one.
+    [{ channels: [twitch('a'), twitch('b')], previous: [twitch('old')] }, twitch('a')],
+    // Nothing ticked in the main list: the first of the previous one.
+    [{ previous: [twitch('old'), twitch('older')] }, twitch('old')],
+    // The same channel in both.
+    [{ channels: [twitch('a')], previous: ['https://m.twitch.tv/A/?utm_source=share', twitch('old')] }, twitch('a')],
+  ];
+  for (const [lists, only] of cases) {
+    const app = open({ status: 'FREE', ...lists });
+    for (const live of ['one', 'two', 'three']) {
+      for (const url of [...(lists.channels || []), ...lists.previous]) app.lives.set(url, live);
+      await app.minutes(10);
+      assert.deepEqual([...app.manager.tasks.values()].map(task => channelKey(task.url)), [channelKey(only)]);
+      app.lives.clear();
+      await app.finish(only);
+      await app.minutes(10);
+    }
+    assert.equal(app.recorded.length, 3);
+    app.close();
+    mock.timers.reset();
+  }
+});
+
+test('the end of the trial: from all channels to one, and back with Pro, without changing the lists', async () => {
+  const main = [twitch('a'), twitch('b')];
+  const app = open({ status: 'TRIAL', channels: main, previous: [twitch('old')] });
+  const all = [...main, twitch('old')];
+  const round = async (live) => {
+    app.recorded.length = 0;
+    for (const url of all) app.lives.set(url, live);
+    await app.minutes(5);
+    const urls = app.recorded.map(one => one.url).sort();
+    app.lives.clear();
+    for (const task of [...app.manager.tasks.values()]) app.manager._finishTask(task.id, 'completed');
+    await app.minutes(5);
+    return urls;
+  };
+  assert.deepEqual(await round('trial'), all);
+  app.plan.status = 'FREE';
+  assert.deepEqual(await round('free'), [twitch('a')]);
+  assert.ok(app.channels.every(one => one.enabled) && app.saved.watchlist.length === 1, 'nothing removed or unticked');
+  // The first one unticked by the user: the next one takes its place.
+  app.channels = app.channels.map(one => (one.url === twitch('a') ? { ...one, enabled: false } : one));
+  app.tell();
+  assert.deepEqual(await round('free again'), [twitch('b')]);
+  app.plan.status = 'PRO';
+  assert.deepEqual(await round('pro'), [twitch('b'), twitch('old')]);
+  app.close();
 });
 
 test('a full queue: a live goes before the files that wait, and is queued once', async () => {

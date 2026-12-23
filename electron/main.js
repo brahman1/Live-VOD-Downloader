@@ -25,6 +25,7 @@ const { AppUpdater } = require('./app-updater');
 const { setupDvr } = require('./dvr');
 const { queuedLiveCheck } = require('./live-check');
 const { LiveRecorder } = require('./live-recorder');
+const { AutomaticChannels } = require('./automatic-channels');
 const { COOKIE_FIXABLE } = require('./ytdlp-errors');
 const { fetchTwitchFollows } = require('./twitch-follows');
 const binaries = require('./binaries');
@@ -666,7 +667,9 @@ app.whenReady().then(async () => {
   });
 
   // One check and one decision to record for both lists of channels (see live-recorder.js).
-  const recorder = new LiveRecorder({ getManager: () => dlManager, startDownload, send: sendToRenderer, store });
+  const automatic = new AutomaticChannels({ store, getLimits: () => dlManager.planLimits() });
+  ipcMain.on('ticked-channels', (_event, urls) => automatic.setTicked(urls));
+  const recorder = new LiveRecorder({ getManager: () => dlManager, startDownload, send: sendToRenderer, store, recordsItself: (url) => automatic.includes(url) });
   const checkChannel = async (url) => {
     if (!dlManager || typeof url !== 'string') return { state: 'unknown', code: 'UNKNOWN' };
     const recording = recorder.active(url);
@@ -737,6 +740,7 @@ app.whenReady().then(async () => {
     getManager: () => dlManager,
     getSettings,
     getDefaultFolder: () => store.get('output_folder', '') || app.getPath('downloads'),
+    getTicked: () => automatic.ticked() || [],
     checkChannel,
     recorder,
     send: sendToRenderer,

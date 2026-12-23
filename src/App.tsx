@@ -13,6 +13,7 @@ import TorrentFilesModal, { TorrentFileChoice } from './components/TorrentFilesM
 import LicenseModal from './components/LicenseModal';
 import SocialHub, { ChannelSummary } from './components/SocialHub';
 import Watchlist from './components/Watchlist';
+import { autoRecorded, channelKey } from '../electron/watched-channels.js';
 import LinksModal from './components/LinksModal';
 import Tools from './components/Tools';
 import { CategoryChoice } from './categories';
@@ -91,6 +92,7 @@ declare global {
       checkLive: (url: string) => Promise<LiveAnswer>;
       recordLive: (request: LiveRequest) => Promise<{ id?: string; refused?: string }>;
       onWatchNow: (callback: () => void) => Unsubscribe;
+      setTickedChannels?: (urls: string[]) => void;
       getVideoInfo: (url: string, options?: any) => Promise<{success: boolean, title?: string, thumbnail?: string, isLive?: boolean, filesize?: number, duration?: string, extractor?: string, error?: string}>;
       selectFolder: () => Promise<string | null>;
       getDownloadsPath: () => Promise<string>;
@@ -572,12 +574,13 @@ export default function App() {
   }, [targetFolder]);
 
   // Both watch lists, for the sidebar: the main one, then the older one kept by the main process.
-  const recordingUrls = tasks.filter(task => task.status === 'downloading' && task.options.isLive).map(task => task.url.toLowerCase());
+  const recordingUrls = tasks.filter(task => task.status === 'downloading' && task.options.isLive).map(task => channelKey(task.url));
+  const recordedChannels = autoRecorded({ main: channels.filter(channel => channel.ticked).map(channel => channel.url), previous: previousList, max: maxChannels, free: licenseStatus === 'FREE' });
   const watchedChannels: ChannelSummary[] = [
     ...channels,
     ...watchlist
-      .filter(item => !channels.some(channel => channel.url.toLowerCase() === item.url.toLowerCase()))
-      .map(item => ({ id: item.id || item.url, name: item.name || item.url, url: item.url, live: recordingUrls.includes(item.url.toLowerCase()) })),
+      .filter(item => !channels.some(channel => channelKey(channel.url) === channelKey(item.url)))
+      .map(item => ({ id: item.id || item.url, name: item.name || item.url, url: item.url, live: recordingUrls.includes(channelKey(item.url)) })),
   ];
 
   const selectedTask = tasks.find(task => task.id === selectedId) || null;
@@ -742,7 +745,7 @@ export default function App() {
           <div className={view === 'channels' ? 'flex-1 min-h-0 overflow-auto p-5' : 'hidden'}>
             <div className="max-w-4xl space-y-6">
               <SocialHub onRecordLive={handleRecordLive} t={t} onChannels={setChannels} maxAutoRecord={maxChannels} isFree={licenseStatus === 'FREE'} previousList={previousList} onOpenLicense={() => setShowLicenseModal(true)} />
-              <Watchlist items={watchlist} onChange={setWatchlist} t={t} />
+              <Watchlist items={watchlist} isRecorded={url => recordedChannels.has(channelKey(url))} onChange={setWatchlist} t={t} />
             </div>
           </div>
           {view === 'tools' && (

@@ -9,6 +9,7 @@ const { ytDlpProcess } = require('./js-runtime');
 const { trackRun } = require('./yt-dlp-runs');
 const { hideSecrets } = require('./private-config');
 const { isDownloadLink } = require('./url-router');
+const { liveAddress } = require('./watched-channels');
 const { classifyYtDlpError } = require('./ytdlp-errors');
 const { ownGroup, signalTree } = require('./process-tree');
 const { winTool } = require('./system-tools');
@@ -18,28 +19,6 @@ const LIVE_CHECK_TIMEOUT_MS = 30000;
 // folder (_MEI…) and removes it only when it ends normally: a hundred watched channels checked
 // together slowed the unpacking past the timeout above, and each check stopped there left its folder.
 const LIVE_CHECK_PARALLEL = 4;
-
-const parse = (url) => { try { return new URL(String(url).trim()); } catch (_) { return null; } };
-const YOUTUBE_CHANNEL = /^\/(@[^/]+|(?:channel|c|user)\/[^/]+)(?:\/(?:featured|videos|streams|shorts|live|playlists|community|about))?\/?$/i;
-
-/**
- * The address where a channel's live is found. A YouTube channel's own page lists its videos:
- * yt-dlp went through all of them, never found the live, and would have downloaded them all.
- */
-function liveAddress(url) {
-  const address = parse(url);
-  if (!address || !/^(www\.|m\.)?youtube\.com$/i.test(address.hostname)) return url;
-  const channel = YOUTUBE_CHANNEL.exec(address.pathname);
-  return channel ? `https://www.youtube.com/${channel[1]}/live` : url;
-}
-
-/** The same text for every way of writing one channel's address. */
-function channelKey(url) {
-  const address = parse(liveAddress(url));
-  if (!address) return String(url || '');
-  const host = address.hostname.toLowerCase().replace(/^(www|m)\./, '');
-  return `${host}${address.pathname.toLowerCase().replace(/\/+$/, '')}${address.search}`;
-}
 
 /** Runs the given async jobs at most `max` at a time, in the order they were queued. */
 function createLimiter(max) {
@@ -118,4 +97,4 @@ function queuedLiveCheck(ytDlpPath, url, extraArgs = [], spawnFn = spawn) {
   return liveCheckSlot(() => checkLive(ytDlpPath, url, extraArgs, spawnFn));
 }
 
-module.exports = { checkLive, queuedLiveCheck, createLimiter, liveAddress, channelKey, LIVE_CHECK_PARALLEL, LIVE_CHECK_TIMEOUT_MS };
+module.exports = { checkLive, queuedLiveCheck, createLimiter, LIVE_CHECK_PARALLEL, LIVE_CHECK_TIMEOUT_MS };

@@ -5,7 +5,8 @@ import { Translator } from '../App';
 import { Button, Dialog, IconButton, Segmented, Tag, cx } from './ui';
 import { remoteImage } from '../taskDisplay';
 import { ChannelWatch } from '../channelWatch';
-import { AutoRecordLimit, autoRecordCount, autoRecordRoom, importedChannels, recordsItself, turnOn } from '../autoRecord';
+import { channelKey } from '../../electron/watched-channels.js';
+import { AutoRecordLimit, autoRecordCount, importedChannels, recordingChannels, recordsItself, turnOn } from '../autoRecord';
 
 /** What the rest of the window needs to know about a watched channel. */
 export interface ChannelSummary {
@@ -13,6 +14,8 @@ export interface ChannelSummary {
   name: string;
   url: string;
   live: boolean;
+  /** Ticked for automatic recording. */
+  ticked?: boolean;
 }
 
 interface WatchedChannel {
@@ -83,9 +86,9 @@ function loadChannels(): WatchedChannel[] {
 }
 
 export default function SocialHub({ onRecordLive, t, onChannels, maxAutoRecord, isFree, previousList, onOpenLicense }: SocialHubProps) {
-  const planRef = useRef({ max: maxAutoRecord, free: isFree });
-  planRef.current = { max: maxAutoRecord, free: isFree };
   const limit: AutoRecordLimit = { max: maxAutoRecord, previousList };
+  const planRef = useRef({ ...limit, free: isFree });
+  planRef.current = { ...limit, free: isFree };
   /** Why a channel was not turned on, shown until the next action on the list. */
   const [limitNotice, setLimitNotice] = useState('');
   const [channels, setChannels] = useState<WatchedChannel[]>(loadChannels);
@@ -130,7 +133,7 @@ export default function SocialHub({ onRecordLive, t, onChannels, maxAutoRecord, 
   const channelsRef = useRef<WatchedChannel[]>(channels);
   useEffect(() => { channelsRef.current = channels; }, [channels]);
   useEffect(() => {
-    onChannels?.(channels.map(channel => ({ id: channel.id, name: channel.label, url: channel.url, live: channel.status === 'live' || Boolean(channel.recordingTaskId) })));
+    onChannels?.(channels.map(channel => ({ id: channel.id, name: channel.label, url: channel.url, live: channel.status === 'live' || Boolean(channel.recordingTaskId), ticked: channel.enabled })));
   }, [channels, onChannels]);
 
 
@@ -238,8 +241,12 @@ export default function SocialHub({ onRecordLive, t, onChannels, maxAutoRecord, 
     update: setChannel,
     check: async url => (await window.electronAPI?.checkLive(url)) || { state: 'unknown' },
     record: async (channel, liveId) => (await recordLiveRef.current(channel, liveId)).id,
-    records: channel => channel.enabled && recordsItself(channelsRef.current, channel.id, planRef.current),
+    records: channel => recordsItself(channelsRef.current, channel.id, planRef.current),
   }));
+
+  // The main process records the previous list and applies the plan to both: it needs to know this one.
+  const tickedList = JSON.stringify(channels.filter(c => c.enabled).map(c => c.url));
+  useEffect(() => { window.electronAPI?.setTickedChannels?.(JSON.parse(tickedList)); }, [tickedList]);
 
   useEffect(() => {
     watch.start(pollingInterval * 1000);
@@ -281,9 +288,10 @@ export default function SocialHub({ onRecordLive, t, onChannels, maxAutoRecord, 
       platform: detectPlatform(url),
       label: labelFromUrl(url),
       status: 'waiting',
-      // Always added; recorded automatically only while the plan has room.
-      enabled: autoRecordRoom(channels, limit) > 0,
+      enabled: false,
     };
+    // Always added; recorded automatically only while the plan has room.
+    newCh.enabled = turnOn([...channels, newCh], [newCh.id], limit).turnedOn.length > 0;
     setChannels(prev => [...prev, newCh]);
     setLimitNotice(newCh.enabled ? '' : t(isFree ? 'CH_ADDED_OFF_FREE' : 'CH_ADDED_OFF').replace('{name}', newCh.label).replace('{max}', String(maxAutoRecord)));
     setInputUrl('');
@@ -378,9 +386,13 @@ export default function SocialHub({ onRecordLive, t, onChannels, maxAutoRecord, 
   const activeSitterCount = channels.filter(c => c.enabled).length;
   const liveNowCount = channels.filter(c => c.status === 'live').length;
   const usedCount = autoRecordCount(channels, limit);
-  const onlyRecorded = isFree && activeSitterCount > maxAutoRecord ? channels.find(c => c.enabled) : undefined;
+  // The free version: the one channel recorded among those of both lists.
+  const [onlyKey] = isFree ? recordingChannels(channels, { ...limit, free: true }) : [];
+  const onAnywhere = new Set([...channels.filter(c => c.enabled).map(c => c.url), ...(previousList || [])].map(channelKey)).size;
+  const onlyUrl = onAnywhere > maxAutoRecord ? [...channels.map(c => c.url), ...(previousList || [])].find(url => channelKey(url) === onlyKey) : undefined;
+  const onlyRecorded = onlyUrl && (channels.find(c => c.url === onlyUrl)?.label || labelFromUrl(onlyUrl));
   const limitLine = onlyRecorded
-    ? t('CH_LIMIT_FREE_OVER').replace('{name}', onlyRecorded.label)
+    ? t('CH_LIMIT_FREE_OVER').replace('{name}', onlyRecorded)
     : !isFree && usedCount > maxAutoRecord ? t('CH_LIMIT_OVER') : '';
 
   const PLATFORM_NAMES: Record<WatchedChannel['platform'], string> = { twitch: 'Twitch', youtube: 'YouTube', kick: 'Kick', other: t('CH_OTHER_SITE') };

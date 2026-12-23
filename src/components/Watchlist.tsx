@@ -8,7 +8,7 @@ import { IconButton } from './ui';
  * 3 minutes). They keep working; new channels go to the main list, so this
  * section only shows while it still holds something.
  */
-export default function Watchlist({ items, onChange, t }: { items: WatchItem[]; onChange: (items: WatchItem[]) => void; t: Translator }) {
+export default function Watchlist({ items, isRecorded, onChange, t }: { items: WatchItem[]; isRecorded: (url: string) => boolean; onChange: (items: WatchItem[]) => void; t: Translator }) {
   if (items.length === 0) return null;
 
   const remove = async (item: WatchItem) => {
@@ -28,6 +28,7 @@ export default function Watchlist({ items, onChange, t }: { items: WatchItem[]; 
               <span className="block font-semibold text-ink truncate">{item.name || item.url}</span>
               <span className="block text-xs text-ink2 truncate">
                 {item.url}
+                {isRecorded(item.url) ? '' : ` · ${t('CH_LEGACY_OFF')}`}
                 {item.lastRecordingAt ? ` · ${t('DVR_LAST_RECORDING')} ${new Date(item.lastRecordingAt).toLocaleString()}` : ''}
               </span>
             </span>

@@ -158,7 +158,7 @@ test('channels of the previous list count too, once each', () => {
   assert.deepEqual(turnOn(channels(40, 1), ['off1'], limit).refused, ['off1']);
   const both = [...channels(40), { id: 'same', url: `${previousList[0]}/`, enabled: false }, { id: 'again', url: previousList[0], enabled: false }];
   const result = turnOn(both, ['same', 'again'], limit);
-  assert.deepEqual([result.turnedOn, result.refused], [['same'], ['again']], 'the same channel, already counted, may be turned on here');
+  assert.deepEqual([result.turnedOn, result.refused], [['same', 'again'], []], 'the same channel, already counted, may be turned on here, on both its lines');
   assert.equal(autoRecordCount(result.channels, limit), 50);
 });
 

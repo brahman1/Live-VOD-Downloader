@@ -5,6 +5,8 @@
  * The limit only refuses to turn more channels on. It never turns one off, and never limits how
  * many channels the list holds: someone already above it keeps every channel they had on.
  */
+import { autoRecorded, channelKey } from '../electron/watched-channels.js';
+
 export interface AutoRecordChannel {
   id: string;
   url: string;
@@ -18,14 +20,11 @@ export interface AutoRecordLimit {
   previousList?: string[];
 }
 
-const sameAddress = (url: string) => url.trim().toLowerCase().replace(/\/+$/, '');
+const ticked = (channels: AutoRecordChannel[]) => channels.filter(channel => channel.enabled).map(channel => channel.url);
 
-/** Channels with automatic recording on, in both lists. The same channel in both counts once. */
+/** Channels with automatic recording on, in both lists. The same channel, however written, counts once. */
 export function autoRecordCount(channels: AutoRecordChannel[], { max, previousList = [] }: AutoRecordLimit): number {
-  const on = channels.filter(channel => channel.enabled);
-  const known = new Set(on.map(channel => sameAddress(channel.url)));
-  // The main process itself records no more than `max` channels of the previous list.
-  return on.length + previousList.slice(0, max).filter(url => !known.has(sameAddress(url))).length;
+  return autoRecorded({ main: ticked(channels), previous: previousList, max, free: false }).size;
 }
 
 /** How many more channels can be turned on: 0 at the limit and above it. */
@@ -36,18 +35,16 @@ export function autoRecordRoom(channels: AutoRecordChannel[], limit: AutoRecordL
 /** Turns on the channels of `ids`, in that order, as far as the plan allows. */
 export function turnOn<T extends AutoRecordChannel>(channels: T[], ids: string[], limit: AutoRecordLimit): { channels: T[]; turnedOn: string[]; refused: string[] } {
   const byId = new Map(channels.map(channel => [channel.id, channel]));
-  const previous = new Set((limit.previousList || []).slice(0, limit.max).map(sameAddress));
-  for (const channel of channels) if (channel.enabled) previous.delete(sameAddress(channel.url));
+  const counted = autoRecorded({ main: ticked(channels), previous: limit.previousList, max: limit.max, free: false });
   const turnedOn: string[] = [];
   const refused: string[] = [];
-  let room = autoRecordRoom(channels, limit);
   for (const id of new Set(ids)) {
     const channel = byId.get(id);
     if (!channel || channel.enabled) continue;
-    // Already counted through the previous list: turning it on here adds no channel.
-    const counted = previous.delete(sameAddress(channel.url));
-    if (!counted && room === 0) { refused.push(id); continue; }
-    if (!counted) room -= 1;
+    const key = channelKey(channel.url);
+    // Already counted (the previous list, or the same channel written differently): it adds none.
+    if (!counted.has(key) && counted.size >= limit.max) { refused.push(id); continue; }
+    counted.add(key);
     turnedOn.push(id);
   }
   const on = new Set(turnedOn);
@@ -56,21 +53,22 @@ export function turnOn<T extends AutoRecordChannel>(channels: T[], ids: string[]
 
 /** The followed channels that are not in the list yet, all with automatic recording off. */
 export function importedChannels<T extends { url: string }>(channels: { url: string }[], followed: T[]): (T & { enabled: false })[] {
-  const known = new Set(channels.map(channel => sameAddress(channel.url)));
+  const known = new Set(channels.map(channel => channelKey(channel.url)));
   return followed.filter(channel => {
-    const address = sameAddress(channel.url);
-    if (known.has(address)) return false;
-    known.add(address);
+    const key = channelKey(channel.url);
+    if (known.has(key)) return false;
+    known.add(key);
     return true;
   }).map(channel => ({ ...channel, enabled: false as const }));
 }
 
-/**
- * Whether a channel that is live gets recorded. The free version records its first channel only:
- * the others stay on from the trial and record again with Pro. With Pro, all of them record,
- * including those above the limit.
- */
-export function recordsItself(channels: AutoRecordChannel[], id: string, { max, free }: { max: number; free: boolean }): boolean {
-  const on = channels.filter(channel => channel.enabled);
-  return (free ? on.slice(0, max) : on).some(channel => channel.id === id);
+/** The channels that record by themselves with this plan, both lists together (see watched-channels.js). */
+export function recordingChannels(channels: AutoRecordChannel[], { max, previousList, free }: AutoRecordLimit & { free: boolean }): Set<string> {
+  return autoRecorded({ main: ticked(channels), previous: previousList, max, free });
+}
+
+/** Whether this channel of the main list gets recorded when it is live. */
+export function recordsItself(channels: AutoRecordChannel[], id: string, plan: AutoRecordLimit & { free: boolean }): boolean {
+  const channel = channels.find(one => one.id === id);
+  return Boolean(channel?.enabled) && recordingChannels(channels, plan).has(channelKey(channel!.url));
 }
