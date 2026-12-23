@@ -17,6 +17,7 @@ const { grabSite } = require('./site-grabber');
 const { BridgeServer, sanitizeLinks } = require('./bridge-server');
 const { NativeBridge, toNetscape, cleanCookies } = require('./native-bridge');
 const { SafariPairing, SharedSessions } = require('./safari-link');
+const { lendSession } = require('./lent-sessions');
 const macUpdate = require('./mac-update');
 const { installNativeHost, isAllowedCaller } = require('./native-setup');
 const { setupDesktopIntegration } = require('./desktop-integration');
@@ -412,11 +413,9 @@ ipcMain.handle('browser-session', async (_event, url) => {
   const answer = await nativeBridge.cookiesFor(String(url || ''));
   if (!answer.cookies) return { error: answer.error || 'NO_SESSION' };
   if (!answer.cookies.length) return { error: 'NO_SESSION' };
-  const host = new URL(String(url)).hostname.replace(/[^a-z0-9.-]/gi, '_');
-  fs.mkdirSync(browserSessionDir, { recursive: true });
-  const file = path.join(browserSessionDir, `${host}.cookies.txt`);
-  fs.writeFileSync(file, toNetscape(answer.cookies), { mode: 0o600 });
-  console.log(`[Native] browser session for ${host} (${answer.cookies.length} cookies)`);
+  const inUse = dlManager ? [...dlManager.tasks.values()].map(task => task.options && task.options.cookieFilePath) : [];
+  const file = lendSession(browserSessionDir, String(url), toNetscape(answer.cookies), inUse);
+  console.log(`[Native] browser session for ${new URL(String(url)).hostname} (${answer.cookies.length} cookies)`);
   return { file };
 });
 
