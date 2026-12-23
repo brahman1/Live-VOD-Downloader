@@ -4,6 +4,7 @@ import { AccountStatus, DownloadOptions } from '../types';
 import { Translator } from '../App';
 import { Button, Dialog, IconButton, Segmented, Tag, cx } from './ui';
 import { remoteImage } from '../taskDisplay';
+import { AutoRecordLimit, autoRecordCount, autoRecordRoom, importedChannels, recordsItself, turnOn } from '../autoRecord';
 
 /** What the rest of the window needs to know about a watched channel. */
 export interface ChannelSummary {
@@ -31,8 +32,11 @@ interface SocialHubProps {
   t: Translator;
   /** Called whenever the list or a live status changes. */
   onChannels?: (channels: ChannelSummary[]) => void;
-  /** Channels the plan records automatically; 0 for no limit. */
-  maxAutoRecord?: number;
+  /** Channels the plan records automatically (electron/plan.js). */
+  maxAutoRecord: number;
+  isFree: boolean;
+  /** Addresses of the previous list (Watchlist.tsx): they count in the plan's number too. */
+  previousList?: string[];
   onOpenLicense?: () => void;
 }
 
@@ -78,9 +82,12 @@ function loadChannels(): WatchedChannel[] {
   }
 }
 
-export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecord = 0, onOpenLicense }: SocialHubProps) {
-  const maxAutoRecordRef = useRef(maxAutoRecord);
-  maxAutoRecordRef.current = maxAutoRecord;
+export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecord, isFree, previousList, onOpenLicense }: SocialHubProps) {
+  const planRef = useRef({ max: maxAutoRecord, free: isFree });
+  planRef.current = { max: maxAutoRecord, free: isFree };
+  const limit: AutoRecordLimit = { max: maxAutoRecord, previousList };
+  /** Why a channel was not turned on, shown until the next action on the list. */
+  const [limitNotice, setLimitNotice] = useState('');
   const [channels, setChannels] = useState<WatchedChannel[]>(loadChannels);
   const [inputUrl, setInputUrl] = useState('');
   const [cookiePath, setCookiePath] = useState(() => stored('social_cookie') || '');
@@ -173,18 +180,15 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
       }
 
       // Filter out channels already in the list
-      const existingUrls = new Set(channels.map(c => c.url.toLowerCase()));
-      const newChannels: WatchedChannel[] = result.channels
-        .filter((ch: any) => !existingUrls.has(ch.url.toLowerCase()))
-        .map((ch: any) => ({
-          id: generateId(),
-          url: ch.url,
-          platform: 'twitch' as const,
-          label: ch.displayName || ch.login,
-          avatarUrl: ch.profileImage || undefined,
-          status: 'waiting' as const,
-          enabled: false, // Imported channels start disabled so user can pick which ones to sit!
-        }));
+      // Imported channels start with automatic recording off: the user picks which ones to record.
+      const newChannels: WatchedChannel[] = importedChannels(channels, result.channels.map((ch: any) => ({
+        id: generateId(),
+        url: ch.url,
+        platform: 'twitch' as const,
+        label: ch.displayName || ch.login,
+        avatarUrl: ch.profileImage || undefined,
+        status: 'waiting' as const,
+      })));
 
       // Twitch lets apps read 200 follows at most: say so instead of a silent cut.
       const limited = result.total > result.channels.length
@@ -265,10 +269,7 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
         let taskId: string | undefined = freshCh.recordingTaskId;
 
         // ONLY auto-start recording if channel Sitter ON is strictly enabled by user!
-        // The free plan records its first enabled channel only.
-        const limit = maxAutoRecordRef.current;
-        const allowed = !limit || channelsRef.current.filter(c => c.enabled).slice(0, limit).some(c => c.id === ch.id);
-        if (isSitterEnabled && allowed && !taskId) {
+        if (isSitterEnabled && recordsItself(channelsRef.current, ch.id, planRef.current) && !taskId) {
           taskId = onStartDownloadRef.current(ch.url, {
             format: 'optimized',
             resolution: '1080',
@@ -343,25 +344,29 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
       platform: detectPlatform(url),
       label: labelFromUrl(url),
       status: 'waiting',
-      // On the free plan a new channel records automatically only while none does yet.
-      enabled: !maxAutoRecord || channels.filter(c => c.enabled).length < maxAutoRecord,
+      // Always added; recorded automatically only while the plan has room.
+      enabled: autoRecordRoom(channels, limit) > 0,
     };
     setChannels(prev => [...prev, newCh]);
+    setLimitNotice(newCh.enabled ? '' : t(isFree ? 'CH_ADDED_OFF_FREE' : 'CH_ADDED_OFF').replace('{name}', newCh.label).replace('{max}', String(maxAutoRecord)));
     setInputUrl('');
     setTimeout(() => checkChannel(newCh), 300);
   };
 
   const removeChannel = (id: string) => {
     checkingRef.current.delete(id);
+    setLimitNotice('');
     setChannels(prev => prev.filter(c => c.id !== id));
   };
 
   const toggleChannelEnabled = (id: string) => {
     const target = channels.find(c => c.id === id);
-    if (maxAutoRecord && target && !target.enabled && channels.filter(c => c.enabled).length >= maxAutoRecord) {
-      onOpenLicense?.();
+    if (target && !target.enabled && turnOn(channels, [id], limit).refused.length > 0) {
+      if (isFree) onOpenLicense?.();
+      else setLimitNotice(t('CH_LIMIT_REACHED').replace('{max}', String(maxAutoRecord)));
       return;
     }
+    setLimitNotice('');
     setChannels(prev => prev.map(c => {
       if (c.id !== id) return c;
       const nextEnabled = !c.enabled;
@@ -420,14 +425,20 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
 
   // Bulk Actions
   const enableAllFiltered = () => {
-    if (maxAutoRecord) {
+    // In the order of the screen: the first ones shown are the ones turned on.
+    const ids = sortedFilteredChannels.map(c => c.id);
+    const { turnedOn, refused } = turnOn(channels, ids, limit);
+    // The free version has one place: rather than choosing the channel itself, the app says so.
+    if (isFree && refused.length > 0) {
       onOpenLicense?.();
       return;
     }
-    setChannels(prev => prev.map(c => isChannelFiltered(c) ? { ...c, enabled: true } : c));
+    setChannels(prev => turnOn(prev, ids, limit).channels);
+    setLimitNotice(refused.length === 0 ? '' : t('CH_LIMIT_PARTIAL').replace('{on}', String(turnedOn.length)).replace('{off}', String(refused.length)).replace('{max}', String(maxAutoRecord)));
   };
 
   const disableAllFiltered = () => {
+    setLimitNotice('');
     setChannels(prev => prev.map(c => isChannelFiltered(c) ? { ...c, enabled: false } : c));
   };
 
@@ -441,6 +452,7 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
   const clearAllChannels = () => {
     if (window.confirm(t('CONFIRM_CLEAR_CHANNELS'))) {
       checkingRef.current.clear();
+      setLimitNotice('');
       setChannels([]);
     }
   };
@@ -462,6 +474,11 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
   const totalCount = channels.length;
   const activeSitterCount = channels.filter(c => c.enabled).length;
   const liveNowCount = channels.filter(c => c.status === 'live').length;
+  const usedCount = autoRecordCount(channels, limit);
+  const onlyRecorded = isFree && activeSitterCount > maxAutoRecord ? channels.find(c => c.enabled) : undefined;
+  const limitLine = onlyRecorded
+    ? t('CH_LIMIT_FREE_OVER').replace('{name}', onlyRecorded.label)
+    : !isFree && usedCount > maxAutoRecord ? t('CH_LIMIT_OVER') : '';
 
   const PLATFORM_NAMES: Record<WatchedChannel['platform'], string> = { twitch: 'Twitch', youtube: 'YouTube', kick: 'Kick', other: t('CH_OTHER_SITE') };
 
@@ -530,6 +547,11 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
             <Button size="sm" variant="ghost" onClick={disableAllFiltered}>{t('CH_WATCH_NONE')}</Button>
             <IconButton label={t('CH_CHECK_ALL')} onClick={checkAllFiltered}><RefreshCw /></IconButton>
             <IconButton label={t('CH_CLEAR_ALL')} onClick={clearAllChannels}><Trash2 /></IconButton>
+          </div>
+
+          <div className="px-3 py-2 border-b border-line text-xs text-ink2">
+            <p>{t('CH_LIMIT_COUNT').replace('{count}', String(usedCount)).replace('{max}', String(maxAutoRecord))}{usedCount > activeSitterCount && ` · ${t('CH_LIMIT_PREVIOUS').replace('{count}', String(usedCount - activeSitterCount))}`}{limitLine && ` · ${limitLine}`}</p>
+            <p role="status" className={cx('font-semibold text-ink', limitNotice && 'mt-1')}>{limitNotice}</p>
           </div>
 
           {sortedFilteredChannels.length === 0 ? (

@@ -27,7 +27,7 @@ const { DownloadQueue } = require('./download-queue');
 const { DEFAULT_SETTINGS, networkArguments } = require('./settings');
 const { globalOptionsFromSettings } = require('./aria2-engine');
 const { torrentInfo, isDownloadLink } = require('./url-router');
-const { limitsFor } = require('./plan');
+const { limitsFor, livesCounted } = require('./plan');
 const { matchRule, applyRule } = require('./site-rules');
 const { categoryFor, folderNameFor } = require('./categories');
 const binaries = require('./binaries');
@@ -661,7 +661,7 @@ class YtDlpManager {
   _planRefusal(id, options, { activeOnly = false } = {}) {
     const limits = this.planLimits();
     if (!limits.proFeatures && twitchReady.isTwitchReady(options)) return 'PLAN_PRO_ONLY';
-    if (limits.maxLives && options.isLive) {
+    if (livesCounted(limits) && options.isLive) {
       const counts = (task) => !activeOnly || task.state === 'running' || task.state === 'retrying';
       const lives = [...this.tasks].filter(([other, task]) => other !== id && task.options?.isLive && counts(task)).length;
       if (lives >= limits.maxLives) return 'PLAN_LIVE_LIMIT';
@@ -931,7 +931,7 @@ class YtDlpManager {
 
     // The free plan records one live at a time. A live sent as a video (Type set to "Video", a
     // stream link from the extension) is told apart by yt-dlp just before it downloads.
-    if (this.planLimits().maxLives && !options.isLive) args.push('--print', `before_dl:${LIVE_MARK}%(is_live)s`);
+    if (livesCounted(this.planLimits()) && !options.isLive) args.push('--print', `before_dl:${LIVE_MARK}%(is_live)s`);
     if (options.isLive) args.push('--print', `before_dl:${FILE_MARK}%(filename)s`);
 
     if (twitchMode) {

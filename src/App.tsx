@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ClipboardPaste, X, Power, ArrowUpCircle, Loader2 } from 'lucide-react';
 import AddBar from './components/AddBar';
 import BatchAdd from './components/BatchAdd';
@@ -130,6 +130,7 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showBatch, setShowBatch] = useState(false);
   const [watchlist, setWatchlist] = useState<WatchItem[]>([]);
+  const previousList = useMemo(() => watchlist.map(item => item.url), [watchlist]);
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
   const [freeSpace, setFreeSpace] = useState<number | null>(null);
   // Recent speeds of each running download, for the curve of the detail panel.
@@ -141,6 +142,8 @@ export default function App() {
   const [showSupportWindow, setShowSupportWindow] = useState(false);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [licenseStatus, setLicenseStatus] = useState<string>('FREE');
+  // Channels the plan records automatically; the figure comes from electron/plan.js with the status.
+  const [maxChannels, setMaxChannels] = useState(1);
   // Days of Pro trial left while no key is active (0 once it is over).
   const [trialDaysLeft, setTrialDaysLeft] = useState(0);
   
@@ -255,6 +258,7 @@ export default function App() {
     api?.getLicenseStatus?.().then((res: any) => {
       if (!res?.status) return;
       setLicenseStatus(res.status);
+      if (res.limits) setMaxChannels(res.limits.maxChannels);
       setTrialDaysLeft(res.trialDaysLeft || 0);
       // The end of the trial is announced once, not at every launch.
       if (res.status === 'FREE' && !localStorage.getItem('trialEndSeen')) {
@@ -338,6 +342,7 @@ export default function App() {
       unsubscribers.push(apiAny.onLicenseUpdated?.((res: any) => {
          if (!res?.status) return;
          setLicenseStatus(res.status);
+         if (res.limits) setMaxChannels(res.limits.maxChannels);
          setTrialDaysLeft(res.trialDaysLeft || 0);
       }));
 
@@ -724,7 +729,7 @@ export default function App() {
           {/* The watchlist stays mounted too: it keeps checking the channels. */}
           <div className={view === 'channels' ? 'flex-1 min-h-0 overflow-auto p-5' : 'hidden'}>
             <div className="max-w-4xl space-y-6">
-              <SocialHub onStartDownload={handleStartDownload} t={t} onChannels={setChannels} maxAutoRecord={licenseStatus === 'FREE' ? 1 : 0} onOpenLicense={() => setShowLicenseModal(true)} />
+              <SocialHub onStartDownload={handleStartDownload} t={t} onChannels={setChannels} maxAutoRecord={maxChannels} isFree={licenseStatus === 'FREE'} previousList={previousList} onOpenLicense={() => setShowLicenseModal(true)} />
               <Watchlist items={watchlist} onChange={setWatchlist} t={t} />
             </div>
           </div>

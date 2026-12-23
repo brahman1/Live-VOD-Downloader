@@ -39,8 +39,8 @@ function serve(media, requested) {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-/** Runs one download on the free plan; `prepare(media)` adds the playlists the test needs. */
-async function freeDownload(prepare, link, downloadOptions, { settings = {}, running = {}, during } = {}) {
+/** Runs one download, on the free plan unless `plan` says otherwise; `prepare(media)` adds the playlists the test needs. */
+async function planDownload(prepare, link, downloadOptions, { settings = {}, running = {}, during, plan = 'FREE' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-dl-'));
   const media = path.join(dir, 'media');
   const out = path.join(dir, 'out');
@@ -55,7 +55,7 @@ async function freeDownload(prepare, link, downloadOptions, { settings = {}, run
     Object.assign(manager, {
       language: 'en', tasks: new Map(Object.entries(running)), processes: new Map(), destinations: new Map(), gidToTask: new Map(), queue: new DownloadQueue(2),
       held: false, shuttingDown: false, completedSinceIdle: 0, tempDir: dir, aria2: null, taskStore: null,
-      getLicenseStatus: () => 'FREE', getSettings: () => normalizeSettings(settings), getWindow: () => null,
+      getLicenseStatus: () => plan, getSettings: () => normalizeSettings(settings), getWindow: () => null,
       getFfmpegBin: () => ffmpeg, getFfmpegDir: () => ffmpeg, getFfprobeBin: () => ffprobe, getYtDlpPath: () => ytDlp,
       sendToWindow() {}, sendLog: (_id, message) => logs.push(String(message)),
     });
@@ -84,21 +84,27 @@ function twoSizes(media) {
 }
 
 test('a stream link from the extension stays within 1080p on the free plan', options, async () => {
-  const result = await freeDownload(twoSizes, 'page', { interceptMode: 'raw', rawUrl: 'master.m3u8' });
+  const result = await planDownload(twoSizes, 'page', { interceptMode: 'raw', rawUrl: 'master.m3u8' });
   assert.equal(result.status, 'completed', `${result.error}\n${result.logs}`);
   assert.ok(result.requested.includes('v.m3u8'), result.requested.join(' '));
   assert.ok(!result.requested.includes('big.m3u8'), 'the 1440p variant is never downloaded');
 });
 
+test('with Pro the same stream link is downloaded in the source\'s own size', options, async () => {
+  const result = await planDownload(twoSizes, 'page', { interceptMode: 'raw', rawUrl: 'master.m3u8' }, { plan: 'PRO' });
+  assert.equal(result.status, 'completed', `${result.error}\n${result.logs}`);
+  assert.ok(result.requested.includes('big.m3u8'), result.requested.join(' '));
+});
+
 test('Twitch-ready set as the default profile does not apply on the free plan', options, async () => {
-  const result = await freeDownload(() => {}, 'v.m3u8', {}, { settings: { outputProfile: 'twitch' } });
+  const result = await planDownload(() => {}, 'v.m3u8', {}, { settings: { outputProfile: 'twitch' } });
   assert.equal(result.status, 'completed', `${result.error}\n${result.logs}`);
   assert.equal(result.files.length, 1);
   assert.doesNotMatch(result.files[0], /_Twitch/);
 });
 
 test('asking for Twitch-ready directly is refused on the free plan', options, async () => {
-  const result = await freeDownload(() => {}, 'v.m3u8', { outputProfile: 'twitch' });
+  const result = await planDownload(() => {}, 'v.m3u8', { outputProfile: 'twitch' });
   assert.equal(result.status, 'refused');
 });
 
@@ -110,7 +116,7 @@ function live(media) {
 
 test('a live sent as a video is refused when the free plan already records one', options, async () => {
   const recording = { a: { id: 'a', state: 'running', options: { isLive: true } } };
-  const result = await freeDownload(live, 'live.m3u8', {}, { running: recording });
+  const result = await planDownload(live, 'live.m3u8', {}, { running: recording });
   assert.equal(result.status, 'failed', result.logs);
   assert.equal(result.error, 'PLAN_LIVE_LIMIT');
   assert.deepEqual(result.files.filter(name => !name.endsWith('.part')), []);
@@ -118,7 +124,7 @@ test('a live sent as a video is refused when the free plan already records one',
 
 test('a live sent as a video becomes the free plan\'s one live recording', options, async () => {
   let seenLive = false;
-  const result = await freeDownload(live, 'live.m3u8', {}, {
+  const result = await planDownload(live, 'live.m3u8', {}, {
     during: (manager, logs) => {
       const timer = setInterval(() => {
         if (!logs.some(line => line.includes('This is a live'))) return;

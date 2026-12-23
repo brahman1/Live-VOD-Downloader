@@ -49,7 +49,7 @@ const fixed: Record<string, unknown> = {
   download: async (id: string, _url: string, options: DownloadOptions) => { if (options.isLive) liveId = id; },
   getSettings: async () => settings,
   setSettings: async (patch: object) => Object.assign(settings, patch),
-  getLicenseStatus: async () => ({ status: params.get('plan') || 'TRIAL', key: '', trialDaysLeft: 9, trialDays: 14 }),
+  getLicenseStatus: async () => ({ status: params.get('plan') || 'TRIAL', key: '', trialDaysLeft: 9, trialDays: 14, limits: { maxChannels: params.get('plan') === 'FREE' ? 1 : 50 } }),
   getQueueState: async () => ({ waiting: ['wait1', 'wait2'], held: false }),
   getWatchlist: async () => [{ id: 'w1', url: 'https://www.twitch.tv/novaplays', name: 'NovaPlays' }, { id: 'w2', url: 'https://www.youtube.com/@atlasdocs', name: 'Atlas Docs' }],
   getFreeSpace: async () => ({ free: 212 * 1024 ** 3, total: 931 * 1024 ** 3 }),
