@@ -13,6 +13,7 @@ const Manager = require('../electron/yt-dlp-manager');
 const { DownloadQueue } = require('../electron/download-queue');
 const { LiveRecorder } = require('../electron/live-recorder');
 const { AutomaticChannels } = require('../electron/automatic-channels');
+const { Scheduler } = require('../electron/scheduler');
 const { channelKey } = require('../electron/watched-channels');
 const { normalizeSettings } = require('../electron/settings');
 const { setupDvr } = require('../electron/dvr');
@@ -27,7 +28,7 @@ const settle = async () => { for (let turn = 0; turn < 3; turn += 1) await new P
 afterEach(() => mock.timers.reset());
 
 /** The app, its two lists and the sites. `lives` is what is on: channel address -> live id. */
-function open({ status = 'PRO', maxConcurrent = 10, channels = [], previous = [], intervalMinutes = 1 } = {}) {
+function open({ status = 'PRO', maxConcurrent = 10, channels = [], previous = [], intervalMinutes = 1, settings = {} } = {}) {
   const plan = { status };
   mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.UTC(2026, 0, 1) });
   const app = { lives: new Map(), offline: false, checks: new Map(), recorded: [], ended: [], errors: [], saved: { watchlist: previous.map(url => ({ id: url, url })) } };
@@ -43,7 +44,7 @@ function open({ status = 'PRO', maxConcurrent = 10, channels = [], previous = []
   Object.assign(manager, {
     language: 'en', tasks: new Map(), processes: new Map(), destinations: new Map(), gidToTask: new Map(), queue: new DownloadQueue(1),
     held: false, shuttingDown: false, completedSinceIdle: 0, aria2: null, taskStore: null,
-    getLicenseStatus: () => plan.status, getSettings: () => normalizeSettings({ maxConcurrent }), getWindow: () => null, sendToWindow: send, sendLog() {},
+    getLicenseStatus: () => plan.status, getSettings: () => normalizeSettings({ maxConcurrent, ...settings }), getWindow: () => null, sendToWindow: send, sendLog() {},
     _executeYtDlp(id, url, options) { if (options.isLive) app.recorded.push({ id, url, liveId: liveOf(url) }); },
   });
   manager.applyPlan();
@@ -63,6 +64,9 @@ function open({ status = 'PRO', maxConcurrent = 10, channels = [], previous = []
     return { state: 'offline' };
   };
   const options = { format: 'optimized', outputFolder: os.tmpdir() };
+  // As desktop-integration.js does it.
+  const scheduler = new Scheduler({ getSettings: () => (manager.planLimits().proFeatures ? manager.getSettings() : { scheduleEnabled: false }), onChange: (hours) => manager.setHeld(!hours) });
+  scheduler.start();
   // As the window does it: it tells the ticked channels each time they change.
   const tell = () => automatic.setTicked(app.channels.filter(one => one.enabled).map(one => one.url));
   tell();
@@ -77,13 +81,13 @@ function open({ status = 'PRO', maxConcurrent = 10, channels = [], previous = []
   watch.start(intervalMinutes * MINUTE);
   const dvr = setupDvr({ ipcMain: { handle() {} }, store, getManager: () => manager, getSettings: () => ({}), getDefaultFolder: os.tmpdir, getTicked: () => automatic.ticked() || [], checkChannel, recorder, send });
   return Object.assign(app, {
-    manager, recorder, watch, options, plan, tell,
+    manager, recorder, watch, options, plan, settings, tell,
     async minutes(count) { for (let minute = 0; minute < count; minute += 1) { mock.timers.tick(MINUTE); await settle(); } },
     task: (url) => [...manager.tasks.values()].find(task => channelKey(task.url) === channelKey(url)),
     state: (url) => app.channels.find(one => one.url === url),
     async finish(url, how = 'completed', error) { manager._finishTask(this.task(url).id, how, error); await settle(); },
     async over(url) { app.lives.delete(url); await this.finish(url); },
-    close() { watch.stop(); dvr.stop(); },
+    close() { watch.stop(); dvr.stop(); scheduler.stop(); },
   });
 }
 const twitch = (name) => `https://www.twitch.tv/${name}`;
@@ -291,6 +295,50 @@ test('the end of the trial: from all channels to one, and back with Pro, without
   assert.deepEqual(await round('free again'), [twitch('b')]);
   app.plan.status = 'PRO';
   assert.deepEqual(await round('pro'), [twitch('b'), twitch('old')]);
+  app.close();
+});
+
+test('scheduled hours: the option decides for the lives of watched channels, and for nothing else', async () => {
+  // The simulated clock starts at midnight UTC; hours far from it, whatever the computer's zone.
+  const at = (hours) => new Date(Date.UTC(2026, 0, 1) + hours * 60 * MINUTE).toTimeString().slice(0, 5);
+  const hours = { scheduleEnabled: true, scheduleStart: at(4), scheduleStop: at(8) };
+  for (const allowed of [undefined, false, true]) {
+    for (const lists of [{ channels: [twitch('a')] }, { previous: [twitch('a')] }]) {
+      const app = open({ ...lists, settings: { ...hours, ...(allowed === undefined ? {} : { liveOutsideSchedule: allowed }) } });
+      app.manager.download('file', 'https://example.org/file', { format: 'video_all', outputFolder: os.tmpdir() });
+      app.lives.set(twitch('a'), 'one');
+      await app.minutes(120);
+      assert.equal(app.manager.held, true);
+      assert.equal(app.recorded.length, allowed ? 1 : 0);
+      assert.equal(app.manager.tasks.get('file').state, 'queued', 'files wait for the hours');
+      assert.deepEqual(app.errors, []);
+      // Recorded by hand outside the hours: waits like any download the user adds.
+      const byHand = app.recorder.record({ url: twitch('hand'), title: 'hand', options: app.options, manual: true });
+      assert.equal(app.manager.tasks.get(byHand.id).state, 'queued');
+      await app.minutes(125);
+      assert.equal(app.manager.held, false);
+      assert.equal(app.recorded.filter(one => one.url === twitch('a')).length, 1, 'still on when the hours begin: recorded once');
+      assert.equal(app.manager.tasks.get('file').state, 'running');
+      // The hours end: the live goes on, the file is paused.
+      await app.minutes(240);
+      assert.equal(app.manager.held, true);
+      assert.equal(app.task(twitch('a')).state, 'running');
+      assert.equal(app.manager.tasks.get('file').isPaused, true);
+      app.close();
+      mock.timers.reset();
+    }
+  }
+});
+
+test('the option turned on during a live, outside the hours: recorded at the next check', async () => {
+  const at = (hours) => new Date(Date.UTC(2026, 0, 1) + hours * 60 * MINUTE).toTimeString().slice(0, 5);
+  const app = open({ channels: [twitch('a')], settings: { scheduleEnabled: true, scheduleStart: at(4), scheduleStop: at(8) } });
+  app.lives.set(twitch('a'), 'one');
+  await app.minutes(10);
+  assert.equal(app.recorded.length, 0);
+  app.settings.liveOutsideSchedule = true;
+  await app.minutes(1);
+  assert.equal(app.recorded.length, 1);
   app.close();
 });
 

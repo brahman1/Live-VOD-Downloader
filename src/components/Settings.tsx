@@ -184,6 +184,9 @@ function AutomationSettings({ settings, onUpdateSettings, t, isFree }: Part) {
           </label>
         </div>
       )}
+      {settings.scheduleEnabled && !isFree && (
+        <Toggle label={t('SCHEDULE_LIVES')} hint={t('SCHEDULE_LIVES_HINT')} checked={settings.liveOutsideSchedule} onChange={value => onUpdateSettings({ liveOutsideSchedule: value })} />
+      )}
       <Row label={t('AFTER_DONE')} hint={t('AFTER_DONE_HINT')}>
         <select value={settings.afterDone} onChange={event => onUpdateSettings({ afterDone: event.target.value as 'none' | 'sleep' | 'shutdown' })} className={FIELD}>
           <option value="none">{t('AFTER_DONE_NONE')}</option>

@@ -101,7 +101,9 @@ class LiveRecorder {
       const failed = this.failures.get(key);
       if (failed && failed.liveId === liveId && this.now() < failed.retryAt) return { refused: 'WAITING' };
     }
-    const chosen = { ...options, title, isLive: true, relentlessMode: true, watched: true };
+    const chosen = { ...options, title, isLive: true, relentlessMode: true, watched: true, automatic: !manual };
+    // Not queued until the hours begin: the live may be over by then. Seen again then if it is not.
+    if (!manual && manager.held && !manager.startsWhileHeld(chosen)) return { refused: 'OUT_OF_HOURS' };
     const refusal = manager.liveRefusal(chosen);
     if (refusal) return { refused: refusal };
 

@@ -34,7 +34,7 @@ const tasks: StoredTask[] = [
 const settings = {
   maxConcurrent: 3, speedLimitKBps: 0, proxy: '', language: english ? 'en' : 'fr', defaultCookieBrowser: 'chrome', organizeByCategory: false,
   clipboardMonitor: false, notifications: true, theme: 'system', closeToTray: true, launchAtStartup: false,
-  scheduleEnabled: false, scheduleStart: '02:00', scheduleStop: '08:00', afterDone: 'none', siteRules: [], outputProfile: 'best', twitchBitrateKbps: 6000,
+  scheduleEnabled: false, scheduleStart: '02:00', scheduleStop: '08:00', liveOutsideSchedule: false, afterDone: 'none', siteRules: [], outputProfile: 'best', twitchBitrateKbps: 6000,
 };
 
 /** True when the saved channels will start the sample recording themselves (see checkLive). */

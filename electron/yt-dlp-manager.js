@@ -80,7 +80,7 @@ class YtDlpManager {
     this.aria2 = aria2;
     this.gidToTask = new Map();
     this.shuttingDown = false;
-    // Outside the scheduled hours the queue is held: nothing new starts.
+    // Outside the scheduled hours the queue is held: nothing new starts (but see startsWhileHeld).
     this.held = false;
     this.completedSinceIdle = 0;
     /** Hooks set by the main process (notifications, after-done action). */
@@ -639,9 +639,15 @@ class YtDlpManager {
     return lines.filter(line => !line.startsWith(FILE_MARK) && !line.startsWith(LIVE_ID_MARK)).join('\n');
   }
 
+  /** Outside the scheduled hours, only the lives of watched channels may start, if the user allowed it. */
+  startsWhileHeld(options) {
+    return Boolean(options && options.isLive && options.automatic && this.getSettings().liveOutsideSchedule);
+  }
+
   _processQueue() {
     let id;
-    while (!this.held && (id = this.queue.startNext()) !== null) {
+    const mayStart = (one) => !this.held || this.startsWhileHeld(this.tasks.get(one)?.options);
+    while ((id = this.queue.startNext(mayStart)) !== null) {
       const task = this.tasks.get(id);
       if (!task || task.state !== 'queued') {
         this.queue.release(id);

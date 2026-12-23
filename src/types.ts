@@ -106,6 +106,8 @@ export interface AppSettings {
   /** HH:MM, local time. */
   scheduleStart: string;
   scheduleStop: string;
+  /** Lives of watched channels are recorded at any hour. */
+  liveOutsideSchedule: boolean;
   afterDone: 'none' | 'sleep' | 'shutdown';
   siteRules: SiteRule[];
   outputProfile: OutputProfile;

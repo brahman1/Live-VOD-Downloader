@@ -29,10 +29,12 @@ class DownloadQueue {
     return true;
   }
 
-  /** Takes the next waiting id and gives it a slot, or returns null. */
-  startNext() {
-    if (this.active.size >= this.maxConcurrent || this.waiting.length === 0) return null;
-    const id = this.waiting.shift();
+  /** Takes the next waiting id (the next one `accepts` agrees to) and gives it a slot, or returns null. */
+  startNext(accepts = () => true) {
+    if (this.active.size >= this.maxConcurrent) return null;
+    const index = this.waiting.findIndex(accepts);
+    if (index === -1) return null;
+    const [id] = this.waiting.splice(index, 1);
     this.active.add(id);
     return id;
   }

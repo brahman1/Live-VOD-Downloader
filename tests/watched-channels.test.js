@@ -10,6 +10,7 @@ const { channelKey, liveAddress, autoRecorded } = require('../electron/watched-c
 const { AutomaticChannels } = require('../electron/automatic-channels');
 const { makeWatchItem } = require('../electron/dvr');
 const { limitsFor } = require('../electron/plan');
+const { normalizeSettings } = require('../electron/settings');
 const { loadTypeScript } = require('./helpers/load-typescript');
 
 const window = loadTypeScript(path.join(__dirname, '..', 'src', 'autoRecord.ts'));
@@ -108,4 +109,13 @@ test('what the window tells is checked and saved only when it changes', () => {
   const before = data.ticked_channels;
   channels.setTicked(['https://kick.com/a']);
   assert.equal(data.ticked_channels, before);
+});
+
+test('settings saved before the option existed keep their behaviour', () => {
+  const saved = { scheduleEnabled: true, scheduleStart: '01:00', scheduleStop: '05:00', maxConcurrent: 4 };
+  const settings = normalizeSettings(saved);
+  assert.equal(settings.liveOutsideSchedule, false);
+  assert.deepEqual({ ...saved }, Object.fromEntries(Object.keys(saved).map(key => [key, settings[key]])));
+  assert.equal(normalizeSettings({ liveOutsideSchedule: true }, settings).liveOutsideSchedule, true);
+  assert.equal(normalizeSettings({ liveOutsideSchedule: 'yes' }, settings).liveOutsideSchedule, false);
 });
