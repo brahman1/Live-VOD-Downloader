@@ -28,6 +28,9 @@ function fakeManager(dir) {
     _rememberLivePart: proto._rememberLivePart,
     _stoppedLiveDone: proto._stoppedLiveDone,
     _liveToAudio: proto._liveToAudio,
+    _probe: proto._probe,
+    _liveTimesOff: proto._liveTimesOff,
+    _settleLiveFrames: proto._settleLiveFrames,
   };
 }
 
@@ -198,6 +201,23 @@ test('a frame with a display time hours away does not make the finished live cla
     const one = manager.destinations.get('one');
     assert.ok(Math.abs(duration(one) - 4) < 0.6, `duration of the finished file: ${duration(one)}`);
     assert.equal(streams(one), 'aac,audio h264,video');
+
+    // Stopped on macOS or Linux: yt-dlp closed the MP4 itself, with the stray frames in it.
+    const own = path.join(dir, 'own.mp4');
+    strayPart(`${own}.ts`, 4);
+    assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', `${own}.ts`, '-c', 'copy', own], { windowsHide: true }).status, 0);
+    fs.unlinkSync(`${own}.ts`);
+    assert.equal(await proto._liveTimesOff.call(manager, own), true, 'the plain copy keeps the stray frames');
+    finishes.length = 0;
+    manager._finishedLiveFile = proto._finishedLiveFile;
+    await proto._finalizeLivePart.call(manager, 'own', { livePartPath: `${own}.part`, options: { format: 'optimized' } }, dir);
+    for (let i = 0; i < 300 && !finishes.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(finishes, [['completed', undefined]], manager.logs.join('\n'));
+    assert.equal(manager.destinations.get('own'), own, 'the file keeps its name');
+    assert.equal(await proto._liveTimesOff.call(manager, own), false, 'the frames are back at their turn');
+    assert.ok(Math.abs(duration(own) - 4) < 0.6, `duration of the file yt-dlp closed: ${duration(own)}`);
+    assert.equal(streams(own), 'aac,audio h264,video');
+    assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith('own')), ['own.mp4'], 'no copy left beside it');
 
     // Cut by a drop: each part is copied, then they are joined.
     const first = path.join(dir, 'drop-100.mp4.part');
