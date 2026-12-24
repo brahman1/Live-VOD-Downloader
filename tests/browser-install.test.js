@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { findBrowsers, openCommand, openBrowser } = require('../electron/browser-install');
+const { findBrowsers, openCommand, openBrowser, STORE_PAGES } = require('../electron/browser-install');
 
 const WIN_ENV = { ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' };
 
@@ -32,21 +32,31 @@ test('macOS and Linux: applications and commands on the path', () => {
 });
 
 test('the only thing started is the chosen browser, with no address and no option', () => {
-  const browsers = [{ id: 'edge', name: 'Microsoft Edge', program: 'C:\\edge\\msedge.exe' }];
+  const browsers = [{ id: 'brave', name: 'Brave', program: 'C:\\brave\\brave.exe' }];
   const runs = [];
   const run = (program, args, options) => { runs.push([program, args, options.detached]); return { unref() {}, on() {} }; };
-  assert.equal(openBrowser('edge', { browsers, platform: 'win32', run }), true);
-  assert.deepEqual(runs, [['C:\\edge\\msedge.exe', [], true]]);
+  assert.equal(openBrowser('brave', { browsers, platform: 'win32', run }), true);
+  assert.deepEqual(runs, [['C:\\brave\\brave.exe', [], true]]);
   // Not one of the browsers found, or not a name at all: nothing is started.
   for (const id of ['chrome', '', '..\\cmd.exe', 'C:\\Windows\\System32\\cmd.exe', undefined]) {
     assert.equal(openBrowser(id, { browsers, platform: 'win32', run }), false);
   }
   assert.equal(runs.length, 1);
   // A browser that cannot be started is said so, without an error going up.
-  assert.equal(openBrowser('edge', { browsers, platform: 'win32', run: () => { throw new Error('ENOENT'); } }), false);
+  assert.equal(openBrowser('brave', { browsers, platform: 'win32', run: () => { throw new Error('ENOENT'); } }), false);
 });
 
 test('macOS opens the application itself', () => {
   assert.deepEqual(openCommand({ id: 'chrome', program: '/Applications/Google Chrome.app' }, 'darwin'),
     ['/usr/bin/open', ['-a', '/Applications/Google Chrome.app']]);
+});
+
+test('Edge is opened on its own store page for the extension, the others on nothing', () => {
+  assert.match(STORE_PAGES.edge, /^https:\/\/microsoftedge\.microsoft\.com\/addons\/detail\/[a-p]{32}$/);
+  assert.deepEqual(Object.keys(STORE_PAGES), ['edge']);
+  assert.deepEqual(openCommand({ id: 'edge', program: 'C:\\edge\\msedge.exe' }, 'win32'), ['C:\\edge\\msedge.exe', [STORE_PAGES.edge]]);
+  assert.deepEqual(openCommand({ id: 'edge', program: '/Applications/Microsoft Edge.app' }, 'darwin'), ['/usr/bin/open', ['-a', '/Applications/Microsoft Edge.app', STORE_PAGES.edge]]);
+  assert.deepEqual(openCommand({ id: 'chrome', program: 'C:\\chrome.exe' }, 'win32'), ['C:\\chrome.exe', []]);
+  // An address slipped into an entry is not followed: the page comes from the module alone.
+  assert.deepEqual(openCommand({ id: 'brave', program: 'C:\\brave.exe', store: 'https://example.invalid/' }, 'win32'), ['C:\\brave.exe', []]);
 });

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Puzzle } from 'lucide-react';
 import { Button } from './ui';
 
-type Browser = { id: string; name: string };
+type Browser = { id: string; name: string; store?: string };
 type Info = { success: boolean; path?: string; linked?: boolean; browsers?: Browser[] };
 
 type InstallApi = {
@@ -14,9 +14,10 @@ type InstallApi = {
 const api = () => (window as unknown as { electronAPI?: InstallApi }).electronAPI;
 
 /**
- * Installing the extension shipped with the app, in the browser the user picks. The app starts
- * that browser with the address of its extensions page already copied; the gestures in the
- * browser are the user's (electron/browser-install.js says why). It then waits for the
+ * Installing the extension in the browser the user picks. Where the browser's store lists it
+ * (Edge), the app opens that page and the user adds it there. Elsewhere the app starts the
+ * browser with the address of its extensions page already copied, and the user loads the
+ * extension shipped with the app (electron/browser-install.js says why). It then waits for the
  * extension to link itself, and says so. The same steps serve for a second browser later.
  */
 export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: (key: string) => string; onLinked?: () => void; onAlreadyLinked?: () => void }) {
@@ -91,9 +92,23 @@ export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: 
         <div className="mt-3" aria-live="polite">
           {chosen && (
             <p className="text-xs text-ink2">
-              {(failed ? t('EXT_OPEN_FAILED') : t('EXT_OPENED')).replace('{browser}', chosen.name)}
+              {t(chosen.store ? (failed ? 'EXT_STORE_FAILED' : 'EXT_STORE_OPENED') : (failed ? 'EXT_OPEN_FAILED' : 'EXT_OPENED')).replace(/\{browser\}/g, chosen.name)}
             </p>
           )}
+          {chosen?.store ? (
+          <ol className="mt-2 space-y-2 list-decimal pl-5">
+            {failed && (
+              <li>
+                {t('EXT_STORE_STEP_ADDRESS').replace('{browser}', chosen.name)}
+                <span className="mt-1 block">
+                  <code className="px-1.5 py-0.5 rounded bg-raised font-mono text-xs break-all select-all">{chosen.store}</code>
+                </span>
+              </li>
+            )}
+            <li>{t('EXT_STORE_STEP_GET')}</li>
+            <li>{t('EXT_STORE_STEP_ADD')}</li>
+          </ol>
+          ) : (
           <ol className="mt-2 space-y-2 list-decimal pl-5">
             <li>
               {t('EXT_STEP_ADDRESS')}
@@ -112,6 +127,7 @@ export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: 
             </li>
             <li>{t('EXT_STEP_LOAD')}</li>
           </ol>
+          )}
           <p className={`mt-3 flex items-center gap-1.5 text-xs ${linkedNow ? 'text-ok' : 'text-ink2'}`}>
             {linkedNow && <Check className="w-3.5 h-3.5" />}
             {linkedNow ? t('EXT_LINKED_NOW') : t('EXT_WAITING')}

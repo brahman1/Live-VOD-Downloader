@@ -12,6 +12,9 @@
  * around those gestures and never makes them itself: it does not click in the browser, write
  * in its settings or change how it starts.
  *
+ * Edge is the exception: its store lists the extension, so the app opens that page in Edge
+ * and the user adds the extension there with one click.
+ *
  * Only browsers of the Chrome family are listed, and only those the app also declares itself
  * to (native-setup.js): the extension then links to the app with no code to type.
  */
@@ -21,7 +24,13 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
+const { STORE_IDS } = require('./native-setup');
+
 const EXTENSIONS_PAGE = 'chrome://extensions';
+/** Where a browser's own store lists the extension. Fixed here: no caller chooses an address. */
+const STORE_PAGES = {
+  edge: `https://microsoftedge.microsoft.com/addons/detail/${STORE_IDS.edge}`,
+};
 
 /** Windows: where each browser installs itself, under the three program folders. */
 const WINDOWS = [
@@ -53,15 +62,16 @@ const isDir = (file) => {
 };
 
 /**
- * The browsers found, each as { id, name, program }: `program` is what is started to open
- * the browser (its executable; on macOS its application). One entry per browser.
+ * The browsers found, each as { id, name, program, store? }: `program` is what is started to
+ * open the browser (its executable; on macOS its application), `store` the page of its store
+ * that lists the extension, when there is one. One entry per browser.
  */
 function findBrowsers({ platform = process.platform, env = process.env, home = os.homedir(), exists } = {}) {
   const there = exists || (platform === 'darwin' ? isDir : isFile);
   const found = [];
   const add = (browser, candidates) => {
     const program = candidates.find(candidate => candidate && there(candidate));
-    if (program) found.push({ id: browser.id, name: browser.name, program });
+    if (program) found.push({ id: browser.id, name: browser.name, program, ...(STORE_PAGES[browser.id] ? { store: STORE_PAGES[browser.id] } : {}) });
   };
   if (platform === 'win32') {
     const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean);
@@ -75,14 +85,19 @@ function findBrowsers({ platform = process.platform, env = process.env, home = o
   return found;
 }
 
-/** What is run to bring a browser up: [program, arguments]. Never an address, never an option. */
+/**
+ * What is run to bring a browser up: [program, arguments]. Never an option, and no address
+ * but the browser's own store page for the extension (taken from this file, not from the entry).
+ */
 function openCommand(browser, platform = process.platform) {
-  if (platform === 'darwin') return ['/usr/bin/open', ['-a', browser.program]];
-  return [browser.program, []];
+  const page = STORE_PAGES[browser.id] ? [STORE_PAGES[browser.id]] : [];
+  if (platform === 'darwin') return ['/usr/bin/open', ['-a', browser.program, ...page]];
+  return [browser.program, page];
 }
 
 /**
- * Starts one of the browsers found (a new window when it is already running). Answers false
+ * Starts one of the browsers found (a new window when it is already running), on its store's
+ * page for the extension when it has one. Answers false
  * when the browser is not one of them or could not be started. The browser lives on after
  * the app: it is detached.
  */
@@ -100,4 +115,4 @@ function openBrowser(id, { browsers = findBrowsers(), platform = process.platfor
   }
 }
 
-module.exports = { findBrowsers, openCommand, openBrowser, EXTENSIONS_PAGE };
+module.exports = { findBrowsers, openCommand, openBrowser, EXTENSIONS_PAGE, STORE_PAGES };

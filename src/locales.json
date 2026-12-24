@@ -556,12 +556,12 @@
     "ERR_LICENSE_OFFLINE": "The licence service cannot be reached. Check your connection and try again.",
     "LICENSE_RELEASE": "Remove the licence from this PC",
     "LICENSE_RELEASE_HINT": "Removes the licence from this PC. The key stays yours.",
-    "EXT_INSTALL_DESC": "The extension comes with the app. Aval starts your browser and guides you: four short steps, about a minute.",
+    "EXT_INSTALL_DESC": "Aval starts your browser and guides you. In Edge: one click in its add-on store. In Chrome and Brave: four short steps with the extension that comes with the app.",
     "EXT_INSTALL": "Install the extension",
     "EXT_STEP_2": "Turn on \"Developer mode\" (top right of that page).",
     "EXT_COPY_PATH": "Copy the path",
     "EXT_COPIED": "Copied",
-    "EXT_NOTE": "The extension updates with the app. Firefox only accepts extensions from its own store: this guided install does not cover it.",
+    "EXT_NOTE": "In Chrome and Brave the extension updates with the app, in Edge through its store. Firefox only accepts extensions from its own store: this guided install does not cover it.",
     "EXT_INSTALL_MORE_DESC": "Use Aval from another browser too: the same extension, installed the same way.",
     "EXT_INSTALL_MORE": "Install on another browser",
     "EXT_CHOOSE_ONE": "Aval found this browser. Click it to start:",
@@ -581,7 +581,12 @@
     "EXT_ASK_LATER": "Later",
     "EXT_ASK_DONE": "Done",
     "EXT_COPY_ADDRESS": "Copy the address",
-    "EXT_STEP_PATH": "Come back here and copy the path of the extension's folder:"
+    "EXT_STEP_PATH": "Come back here and copy the path of the extension's folder:",
+    "EXT_STORE_OPENED": "{browser} is opening the Aval extension's page in its add-on store. Two steps:",
+    "EXT_STORE_FAILED": "Aval could not start {browser}. Open it yourself. Three steps:",
+    "EXT_STORE_STEP_ADDRESS": "In {browser}, open this address (it is copied: Ctrl+V in the address bar, then Enter):",
+    "EXT_STORE_STEP_GET": "On that page, click \"Get\".",
+    "EXT_STORE_STEP_ADD": "In the box that appears, click \"Add extension\"."
   },
   "fr": {
     "PAUSE_BTN": "Pause",
@@ -1140,12 +1145,12 @@
     "ERR_LICENSE_OFFLINE": "Le service de licence est injoignable. Vérifiez votre connexion puis réessayez.",
     "LICENSE_RELEASE": "Retirer la licence de ce PC",
     "LICENSE_RELEASE_HINT": "Retire la licence de ce PC. La clé reste à vous.",
-    "EXT_INSTALL_DESC": "L'extension est fournie avec l'app. Aval lance votre navigateur et vous guide : quatre courtes étapes, une minute environ.",
+    "EXT_INSTALL_DESC": "Aval lance votre navigateur et vous guide. Dans Edge : un clic dans sa boutique de modules. Dans Chrome et Brave : quatre courtes étapes avec l'extension fournie avec l'app.",
     "EXT_INSTALL": "Installer l'extension",
     "EXT_STEP_2": "Activez le « Mode développeur » (en haut à droite de cette page).",
     "EXT_COPY_PATH": "Copier le chemin",
     "EXT_COPIED": "Copié",
-    "EXT_NOTE": "L'extension se met à jour avec l'app. Firefox n'accepte que les extensions de son propre store : cette installation guidée ne le concerne pas.",
+    "EXT_NOTE": "Dans Chrome et Brave, l'extension se met à jour avec l'app ; dans Edge, par sa boutique. Firefox n'accepte que les extensions de son propre store : cette installation guidée ne le concerne pas.",
     "EXT_INSTALL_MORE_DESC": "Utilisez Aval depuis un autre navigateur aussi : la même extension, installée de la même façon.",
     "EXT_INSTALL_MORE": "Installer sur un autre navigateur",
     "EXT_CHOOSE_ONE": "Aval a trouvé ce navigateur. Cliquez dessus pour commencer :",
@@ -1165,6 +1170,11 @@
     "EXT_ASK_LATER": "Plus tard",
     "EXT_ASK_DONE": "Terminé",
     "EXT_COPY_ADDRESS": "Copier l'adresse",
-    "EXT_STEP_PATH": "Revenez ici et copiez le chemin du dossier de l'extension :"
+    "EXT_STEP_PATH": "Revenez ici et copiez le chemin du dossier de l'extension :",
+    "EXT_STORE_OPENED": "{browser} ouvre la page de l'extension Aval dans sa boutique de modules. Deux étapes :",
+    "EXT_STORE_FAILED": "Aval n'a pas pu lancer {browser}. Ouvrez-le vous-même. Trois étapes :",
+    "EXT_STORE_STEP_ADDRESS": "Dans {browser}, ouvrez cette adresse (elle est copiée : Ctrl+V dans la barre d'adresse, puis Entrée) :",
+    "EXT_STORE_STEP_GET": "Sur cette page, cliquez sur « Obtenir ».",
+    "EXT_STORE_STEP_ADD": "Dans la boîte qui apparaît, cliquez sur « Ajouter une extension »."
   }
 }

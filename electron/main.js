@@ -409,10 +409,13 @@ ipcMain.handle('extension-install', (_event, action, id) => {
   const linked = (nativeBridge ? nativeBridge.connected().length : 0) > 0 || Boolean(bridge && bridge.isPaired());
   if (action === 'open') {
     if (!ready || typeof id !== 'string') return { success: false };
-    clipboard.writeText(browserInstall.EXTENSIONS_PAGE);
+    // A browser whose store lists the extension is opened on that page; the others get the
+    // address of their extensions page to paste.
+    const store = (browsers.find(browser => browser.id === id) || {}).store;
+    clipboard.writeText(store || browserInstall.EXTENSIONS_PAGE);
     return { success: browserInstall.openBrowser(id, { browsers }), path: dir };
   }
-  return { success: ready, path: dir, linked, browsers: browsers.map(browser => ({ id: browser.id, name: browser.name })) };
+  return { success: ready, path: dir, linked, browsers: browsers.map(browser => ({ id: browser.id, name: browser.name, store: browser.store })) };
 });
 
 // Browser extension pairing: a short one-time code typed in the extension popup.
