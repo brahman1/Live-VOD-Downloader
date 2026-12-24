@@ -147,7 +147,21 @@ async function installNativeHost({ dir, execPath = process.execPath, platform = 
   return { dir, launcher };
 }
 
+/**
+ * For the extension loaded from the app's folder, and for it alone: the version now in that
+ * folder. An app update replaces those files while the browser still runs the old ones; told
+ * the version, the extension reloads itself (a store's copy is updated by its store).
+ */
+function shippedExtension(caller, dir) {
+  if (caller !== `chrome-extension://${extensionIdFromKey(BUNDLED_PUBLIC_KEY)}/`) return {};
+  try {
+    const { version } = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    return typeof version === 'string' ? { extension: version } : {};
+  } catch (_) {
+    return {};
+  }
+}
+
 module.exports = {
   HOST_NAME, FIREFOX_ID, BUNDLED_PUBLIC_KEY, STORE_IDS, REGISTRY_KEYS,
-  extensionIdFromKey, allowedChromeIds, isAllowedCaller, installNativeHost, manifestFolders,
-};
+  extensionIdFromKey, allowedChromeIds, isAllowedCaller, installNativeHost, manifestFolders, shippedExtension };

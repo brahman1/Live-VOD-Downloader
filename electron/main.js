@@ -19,7 +19,7 @@ const { NativeBridge, toNetscape, cleanCookies } = require('./native-bridge');
 const { SafariPairing, SharedSessions } = require('./safari-link');
 const { lendSession } = require('./lent-sessions');
 const macUpdate = require('./mac-update');
-const { installNativeHost, isAllowedCaller } = require('./native-setup');
+const { installNativeHost, isAllowedCaller, shippedExtension } = require('./native-setup');
 const { setupDesktopIntegration } = require('./desktop-integration');
 const { ReviewPrompt } = require('./review-prompt');
 const { License } = require('./license');
@@ -869,7 +869,7 @@ app.whenReady().then(async () => {
       nativeBridge = new NativeBridge({
         dir,
         isAllowedCaller,
-        getPairing: () => ({ token: bridge.tokenForExtension(), port: bridge.port, version: app.getVersion(), language: getSettings().language }),
+        getPairing: (caller) => ({ token: bridge.tokenForExtension(), port: bridge.port, version: app.getVersion(), language: getSettings().language, ...shippedExtension(caller, extensionDir()) }),
         log: (message) => console.log(`[Native] ${message}`),
         onChange: () => sendToRenderer('native-status', nativeStatus()),
       });

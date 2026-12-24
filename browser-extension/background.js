@@ -562,8 +562,35 @@ async function onNativeMessage(message) {
     await chrome.storage.local.set(update);
     clearError();
   }
+  if (message.type === 'paired') await reloadIfOutdated(message.extension);
   if (message.type === 'app') nativeApp = message.running === true;
   if (message.type === 'cookies_request' && typeof message.id === 'string') answerCookieRequest(message.id, message.url);
+}
+
+/** Whether version `a` comes after version `b` (numbers separated by dots). */
+function versionAfter(a, b) {
+  const left = a.split('.').map(Number);
+  const right = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    if ((left[i] || 0) !== (right[i] || 0)) return (left[i] || 0) > (right[i] || 0);
+  }
+  return false;
+}
+
+/**
+ * The copy loaded from the app's folder: an update of the app has put a newer extension in
+ * that folder, which the browser would only read at its next start. The app says which version
+ * is there (to that copy alone); when it is newer, the extension reloads itself, once per
+ * version: if the browser still gives the old one after that, it is left alone.
+ */
+async function reloadIfOutdated(shipped) {
+  if (typeof shipped !== 'string' || !/^\d{1,5}(\.\d{1,5}){1,3}$/.test(shipped)) return;
+  if (!chrome.runtime.getManifest || !chrome.runtime.reload) return;
+  if (!versionAfter(shipped, chrome.runtime.getManifest().version)) return;
+  const { reloadedFor } = await chrome.storage.local.get('reloadedFor');
+  if (reloadedFor === shipped) return;
+  await chrome.storage.local.set({ reloadedFor: shipped });
+  chrome.runtime.reload();
 }
 
 // --- Sessions: one site's cookies for the app, with the user's consent ---------------------

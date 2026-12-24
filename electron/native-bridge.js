@@ -61,7 +61,8 @@ class NativeBridge {
    * @param {object} options
    * @param {string} options.dir folder of the host files (key, pipe address)
    * @param {(caller: string) => boolean} options.isAllowedCaller Aval's own extensions only
-   * @param {() => object} options.getPairing what a connected extension needs: token, port, version, language
+   * @param {(caller: string) => object} options.getPairing what a connected extension needs: token, port,
+   *   version, language; it is told who asks, for what only one of Aval's extensions is to know
    */
   constructor({ dir, isAllowedCaller, getPairing, address = pipeAddress(), log = () => {}, onChange = () => {} }) {
     this.dir = dir;
@@ -155,7 +156,7 @@ class NativeBridge {
           client = { socket, caller };
           this.clients.unshift(client);
           this.log(`extension connected (${caller.replace(/^chrome-extension:\/\/|\/$/g, '')})`);
-          this._send(client, { type: 'paired', ...this.getPairing() });
+          this._send(client, { type: 'paired', ...this.getPairing(client.caller) });
           this.onChange();
           continue;
         }
@@ -182,11 +183,11 @@ class NativeBridge {
 
   /** Tells every connected extension the new pairing (token or language changed). */
   refresh() {
-    for (const client of this.clients) this._send(client, { type: 'paired', ...this.getPairing() });
+    for (const client of this.clients) this._send(client, { type: 'paired', ...this.getPairing(client.caller) });
   }
 
   _message(client, message) {
-    if (message.type === 'hello_again') { this._send(client, { type: 'paired', ...this.getPairing() }); return; }
+    if (message.type === 'hello_again') { this._send(client, { type: 'paired', ...this.getPairing(client.caller) }); return; }
     if (message.type !== 'cookies_response') return;
     const waiting = this.pending.get(message.id);
     if (!waiting || waiting.client !== client) return;

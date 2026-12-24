@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.7.13
+
+### Changed
+- In Chrome, Brave and Chromium, the extension installed from the app now follows the app's updates by itself: after an update of Aval it reloads on its own, with nothing to do and no browser to restart. A page open before the update gets the button back once it is reloaded. In Edge, the extension is updated by Edge's add-on store.
+
+Extension 3.5.2. The first time, coming from an older extension, the browser still has to be restarted once.
+
+---
+
+## 1.7.13 (français)
+
+### Modifié
+- Dans Chrome, Brave et Chromium, l'extension installée depuis l'app suit maintenant d'elle-même les mises à jour de l'app : après une mise à jour d'Aval elle se recharge seule, sans rien faire ni redémarrer le navigateur. Une page ouverte avant la mise à jour retrouve le bouton une fois rechargée. Dans Edge, l'extension est mise à jour par la boutique de modules d'Edge.
+
+Extension 3.5.2. La première fois, en venant d'une extension plus ancienne, le navigateur doit encore être redémarré une fois.
+
+---
+
 ## 1.7.12
 
 ### Changed
