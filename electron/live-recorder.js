@@ -82,6 +82,9 @@ class LiveRecorder {
     if (!manager) return { refused: 'NOT_READY' };
     const running = this.active(url);
     if (running) return { id: running };
+    // Cut by a forced close: what is left of its recorder is being ended (left-recorders.js).
+    // Nothing new until then: two recorders of one live must never run at once.
+    if (manager.endingLeftRecorders && this._tasksOf(url).some(task => task.isPaused && task.interrupted)) return { refused: 'FINISHING' };
     const key = channelKey(url);
     const same = (one) => !one || !liveId || one === liveId;
     if (manual) {

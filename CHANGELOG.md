@@ -14,7 +14,7 @@ A stability release: watched channels, limits, and downloads that need a sign-in
 - YouTube channels: the live of a watched channel is found from the channel's address. Aval read its list of videos instead.
 - A live that drops or stalls: Aval asks whether it is still on, then goes on or finishes the file. The parts are joined, and no existing recording is replaced.
 - A live you stop by hand is not started again by itself; the channel's next live is.
-- After the computer sleeps, the channels are checked at once. After an unexpected close, the automatic recordings cut short are finished at the next start.
+- After the computer sleeps, the channels are checked at once. After an unexpected close, even a forced one that left the recorders running, the automatic recordings cut short are finished at the next start.
 - The same channel written in two ways (with sharing parameters, in capitals, with or without "www") is one channel: it is counted and recorded once.
 - "Allow this time" in the browser works for every link. After the first video, the next one failed without the browser asking again.
 - Two links of the same site no longer share one cookies file, which could spoil a download still running.
@@ -40,7 +40,7 @@ Une version de stabilité : chaînes surveillées, limites, et téléchargements
 - Chaînes YouTube : le live d'une chaîne surveillée est trouvé à partir de l'adresse de la chaîne. Aval lisait la liste de ses vidéos à la place.
 - Un live qui coupe ou se fige : Aval demande s'il est toujours en cours, puis continue ou termine le fichier. Les morceaux sont réunis et aucun enregistrement existant n'est remplacé.
 - Un live que vous arrêtez à la main ne repart pas tout seul ; le live suivant de la chaîne, si.
-- Après une mise en veille, les chaînes sont vérifiées tout de suite. Après une fermeture inattendue, les enregistrements automatiques interrompus sont terminés au démarrage suivant.
+- Après une mise en veille, les chaînes sont vérifiées tout de suite. Après une fermeture inattendue, même forcée et qui laissait les enregistreurs en marche, les enregistrements automatiques interrompus sont terminés au démarrage suivant.
 - Une même chaîne écrite de deux façons (paramètres de partage, majuscules, avec ou sans « www ») est une seule chaîne : elle est comptée et enregistrée une fois.
 - « Autoriser cette fois », dans le navigateur, fonctionne pour chaque lien. Après la première vidéo, la suivante échouait sans que le navigateur redemande.
 - Deux liens du même site ne partagent plus un seul fichier de cookies, ce qui pouvait gâcher un téléchargement encore en cours.

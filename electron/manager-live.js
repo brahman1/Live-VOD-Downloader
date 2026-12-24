@@ -7,9 +7,11 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { queuedLiveCheck } = require('./live-check');
 const { ownFilesState } = require('./live-part');
+const { listProcesses, leftBehind, stopLeftBehind } = require('./left-recorders');
 const { networkArguments } = require('./settings');
 
 const LIVE_TIMES = {
@@ -188,10 +190,68 @@ class LiveTasks {
   }
 
   /**
-   * After a restart: the recordings the app was making by itself when it closed are finished
-   * with what they had. If the live is still on, the watch starts a new one.
+   * After a restart. First, what a forced close left running is ended: until then the files
+   * are still written and nothing can be done with them. Then the recordings the app was
+   * making by itself when it closed are finished with what they had. If the live is still on,
+   * the watch starts a new one.
+   * @returns {Promise<void>} settled once every recording cut short has been taken care of
    */
   recoverLives() {
+    this._takeBackStuckLives();
+    const report = (error) => { this.sendLog(null, `Left recorders: ${error.message}`); };
+    this.endingLeftRecorders = this._endLeftRecorders().catch(report).then(() => {
+      this.endingLeftRecorders = null;
+      this._finishCutLives();
+    }).catch(report);
+    return this.endingLeftRecorders;
+  }
+
+  /**
+   * A recording given up as "still being written" by an earlier start (its recorder had
+   * outlived a forced close) is taken back: once nothing writes it, its file is finished.
+   */
+  _takeBackStuckLives() {
+    if (!this.taskStore) return;
+    for (const record of this.taskStore.all()) {
+      if (record.status !== 'error' || record.errorMsg !== 'LIVE_STILL_RECORDING' || this.tasks.has(record.id)) continue;
+      if (!record.options || !record.options.watched || !Array.isArray(record.liveParts) || !record.liveParts.length) continue;
+      this._restoreRecord(this.taskStore.update(record.id, { status: 'paused', interrupted: true, errorMsg: undefined, finishedAt: undefined }));
+    }
+  }
+
+  /**
+   * Ends the yt-dlp and FFmpeg that a forced close left running for the downloads it cut, and
+   * removes the folder of their private options (cookies, proxy), which nothing else removes.
+   */
+  async _endLeftRecorders() {
+    if (!this.taskStore) return;
+    const cut = [...this.tasks].filter(([id, task]) => task.interrupted && this.taskStore.get(id));
+    if (!cut.length) return;
+    const processes = await (this._listProcesses ? this._listProcesses() : listProcesses());
+    const programs = [this.getYtDlpPath(), this.getFfmpegBin()];
+    await Promise.all(cut.map(async ([id, task]) => {
+      const record = this.taskStore.get(id);
+      const files = [...new Set((task.parts || []).map(part => part.replace(/\.part$/i, '')))];
+      const left = leftBehind(processes, { pid: record.recorderPid, programs, files });
+      if (left.pids.length) {
+        this.sendLog(id, this.language === 'fr'
+          ? 'Un enregistreur était resté en marche après une fermeture forcée : arrêt en cours.'
+          : 'A recorder was still running after a forced close: stopping it.');
+        const folder = files.length ? path.dirname(files[0]) : null;
+        const names = files.map(file => path.basename(file));
+        const ended = await stopLeftBehind(left, { activity: () => (folder ? ownFilesState(folder, names) : '') });
+        if (!ended) this.sendLog(id, this.language === 'fr' ? 'L’enregistreur n’a pas pu être arrêté.' : 'The recorder could not be stopped.');
+      }
+      const conf = record.recorderConf;
+      if (typeof conf === 'string' && /^aval-run-[^\\/]+$/.test(path.basename(conf)) && path.resolve(path.dirname(conf)) === path.resolve(os.tmpdir())) {
+        try { fs.rmSync(conf, { recursive: true, force: true }); } catch (_) { /* in use or gone */ }
+      }
+      if (record.recorderPid || conf) this.taskStore.update(id, { recorderPid: undefined, recorderConf: undefined });
+    }));
+  }
+
+  /** The recordings the app was making by itself when it closed: their files are finished. */
+  _finishCutLives() {
     for (const [id, task] of [...this.tasks]) {
       const record = this.taskStore && this.taskStore.get(id);
       if (!record || !task.interrupted || !task.isPaused || !task.options.watched) continue;

@@ -178,6 +178,7 @@ class TwitchTasks {
       };
       const proc = trackRun(spawn(bin, ...ytDlpProcess(bin, args, ownGroup({ windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }))));
       this.processes.set(task.id, proc);
+      this._noteRecorder(task.id, proc);
       proc.stdout.on('data', onOutput);
       proc.stderr.on('data', (data) => { errors = (errors + data).slice(-4000); });
       proc.on('error', (error) => { errors += error.message; done(-1); });

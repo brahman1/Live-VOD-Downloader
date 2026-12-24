@@ -1044,6 +1044,7 @@ class YtDlpManager {
       proc.on('close', hidden.dispose);
       proc.on('error', hidden.dispose);
       this.processes.set(id, proc);
+      this._noteRecorder(id, proc, hidden.args[1]);
       if (options.isLive) this._startLiveMonitor(id, workDir);
       
       proc.on('error', (err) => {
@@ -1432,6 +1433,11 @@ class YtDlpManager {
   resume(id) {
     const task = this.tasks.get(id);
     if (!task || !task.isPaused) return;
+    if (this.endingLeftRecorders) {
+      // Its recorder of before a forced close may still be writing: two must never share a file.
+      this.endingLeftRecorders.then(() => this.resume(id));
+      return;
+    }
 
     this.sendLog(id, 'Reprise du téléchargement...');
     // An explicit resume (user or scheduler) settles who paused it.
@@ -1471,26 +1477,42 @@ class YtDlpManager {
   restore() {
     if (!this.taskStore) return;
     for (const record of this.taskStore.all()) {
-      if (record.status !== 'paused') continue;
-      this.tasks.set(record.id, {
-        id: record.id,
-        state: 'paused',
-        isPaused: true,
-        isCancelled: false,
-        // Cut by the app closing, not paused by the user.
-        interrupted: Boolean(record.interrupted),
-        parts: [],
-        url: record.url,
-        liveId: record.liveId,
-        options: { ...record.options },
-        isTikTokPhoto: false,
-        twitchSource: record.twitchSource,
-        twitchDuration: record.twitchDuration
-      });
-      if (record.destination) this.destinations.set(record.id, record.destination);
-      // Only files of this download's own folder: the record is a plain file on the disk.
-      if (Array.isArray(record.liveParts)) this.tasks.get(record.id).parts = record.liveParts.filter(part => typeof part === 'string' && this._insideOutputFolder(record.id, part));
+      if (record.status === 'paused') this._restoreRecord(record);
     }
+  }
+
+  /** One saved download back in the list, paused. */
+  _restoreRecord(record) {
+    this.tasks.set(record.id, {
+      id: record.id,
+      state: 'paused',
+      isPaused: true,
+      isCancelled: false,
+      // Cut by the app closing, not paused by the user.
+      interrupted: Boolean(record.interrupted),
+      parts: [],
+      url: record.url,
+      liveId: record.liveId,
+      options: { ...record.options },
+      isTikTokPhoto: false,
+      twitchSource: record.twitchSource,
+      twitchDuration: record.twitchDuration
+    });
+    if (record.destination) this.destinations.set(record.id, record.destination);
+    // Only files of this download's own folder: the record is a plain file on the disk.
+    if (Array.isArray(record.liveParts)) this.tasks.get(record.id).parts = record.liveParts.filter(part => typeof part === 'string' && this._insideOutputFolder(record.id, part));
+  }
+
+  /**
+   * The process a download runs in is kept with its record, with the folder of its private
+   * options: after a forced close, the next start finds what is left of them (left-recorders.js).
+   */
+  _noteRecorder(id, proc, privateFile) {
+    if (!this.taskStore || !proc || !proc.pid || !this.taskStore.get(id)) return;
+    this.taskStore.update(id, { recorderPid: proc.pid, recorderConf: privateFile ? path.dirname(privateFile) : undefined });
+    proc.once('close', () => {
+      if (this.taskStore.get(id)?.recorderPid === proc.pid) this.taskStore.update(id, { recorderPid: undefined, recorderConf: undefined });
+    });
   }
 
   getTasks() {

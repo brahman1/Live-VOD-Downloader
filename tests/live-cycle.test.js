@@ -88,6 +88,27 @@ class App {
 
   quit() { clearInterval(this.timer); this.manager.shutdown(); }
 
+  /**
+   * A forced close: nothing is stopped and nothing more is saved. yt-dlp and FFmpeg go on
+   * by themselves, as they do when the app is killed. Returns their process numbers.
+   */
+  crash() {
+    clearInterval(this.timer);
+    this.taskStore.flush();
+    this.taskStore._scheduleSave = () => {};
+    const manager = this.manager;
+    manager.shuttingDown = true;
+    manager.sendToWindow = () => {};
+    for (const task of manager.tasks.values()) { clearInterval(task.liveMonitor); clearTimeout(task.retryTimer); }
+    const left = [...manager.processes.values()];
+    for (const proc of left) {
+      proc.removeAllListeners();
+      for (const stream of [proc.stdout, proc.stderr]) if (stream) { stream.removeAllListeners(); stream.resume(); }
+    }
+    manager.processes.clear();
+    return left.map(proc => proc.pid);
+  }
+
   recording(channel) { return [...this.manager.tasks.values()].find(task => task.url === this.site.url(channel) && task.options.isLive); }
 
   /** Waits until the channel's recording has received data. */
@@ -275,6 +296,64 @@ describe('watching channels and recording their lives', { concurrency: 8, skip, 
       await app.until(() => app.done().length === 2, 'the rest of the live');
       checkFiles(app, 2);
       assert.equal(app.manager.tasks.size, 0);
+    } finally { await app.close(); }
+  });
+
+  it('the app is killed during a live: the recorder left running is ended, its file finished, and the watch goes on', async () => {
+    const app = await App.open('killed', ['a']);
+    const running = (pid) => { try { process.kill(pid, 0); return true; } catch (_) { return false; } };
+    let left = [];
+    try {
+      app.site.start('a', 'one');
+      const task = await app.records('a');
+      await wait(3000);
+      left = app.crash();
+      assert.equal(left.length, 1);
+      assert.equal(app.taskStore.get(task.id).recorderPid, left[0], 'the recorder is known to the saved list');
+      // Still there and still writing once the app is gone.
+      const part = () => fs.readdirSync(app.out).filter(name => /\.part$/.test(name)).map(name => fs.statSync(path.join(app.out, name)).size).join();
+      const before = part();
+      await wait(2500);
+      assert.ok(running(left[0]), 'the recorder outlives the app');
+      assert.notEqual(part(), before, 'and goes on writing');
+
+      app.launch();
+      await app.until(() => app.done().length === 1, 'the file cut by the forced close');
+      assert.ok(!running(left[0]), 'the recorder left behind has ended');
+      assert.equal(app.taskStore.get(task.id).recorderPid, undefined);
+      assert.ok(app.logs.some(line => /still running after a forced close/.test(line)), app.logs.slice(-10).join('\n'));
+      assert.ok(!app.logs.some(line => /continue d'être écrit/.test(line)), 'never given up as still being written');
+      await app.records('a');
+      await wait(2000);
+      app.site.end('a');
+      await app.until(() => app.done().length === 2, 'the rest of the live');
+      checkFiles(app, 2);
+      assert.equal(app.manager.tasks.size, 0);
+    } finally {
+      await app.close();
+      for (const pid of left) if (running(pid)) { try { process.kill(pid, 'SIGKILL'); } catch (_) { /* ended */ } }
+    }
+  });
+
+  it('a recording given up as "still being written" by an earlier start is finished at the next one', async () => {
+    const app = await App.open('stuck', ['a']);
+    try {
+      app.site.start('a', 'one');
+      const task = await app.records('a');
+      await wait(3000);
+      app.quit();
+      await wait(1500);
+      // What the version before left: the row failed, its partial file kept for ever.
+      const stored = JSON.parse(fs.readFileSync(path.join(app.dir, 'tasks.json'), 'utf8'));
+      const list = Array.isArray(stored) ? stored : stored.tasks;
+      const record = list.find(one => one.id === task.id);
+      Object.assign(record, { status: 'error', errorMsg: 'LIVE_STILL_RECORDING', finishedAt: Date.now() });
+      fs.writeFileSync(path.join(app.dir, 'tasks.json'), JSON.stringify(stored));
+      app.site.end('a');
+      app.launch();
+      await app.until(() => app.done().length === 1, 'the file left by the earlier start');
+      checkFiles(app, 1);
+      assert.equal(app.taskStore.get(task.id).errorMsg, undefined);
     } finally { await app.close(); }
   });
 });
