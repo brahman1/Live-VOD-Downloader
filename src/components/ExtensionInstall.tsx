@@ -95,6 +95,7 @@ export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: 
               {t(chosen.store ? (failed ? 'EXT_STORE_FAILED' : 'EXT_STORE_OPENED') : (failed ? 'EXT_OPEN_FAILED' : 'EXT_OPENED')).replace(/\{browser\}/g, chosen.name)}
             </p>
           )}
+          {chosen && !failed && <p className="mt-1 text-xs text-ink3">{t('EXT_PROFILE_HINT')}</p>}
           {chosen?.store ? (
           <ol className="mt-2 space-y-2 list-decimal pl-5">
             {failed && (
