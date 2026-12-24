@@ -1589,7 +1589,11 @@ class YtDlpManager {
     this.sendToWindow('download-destination', { id, dest: destination });
   }
 
-  /** What FFprobe prints for a file, as text; empty when it cannot be asked. `stop` may end it early. */
+  /**
+   * What FFprobe prints for a file, as text; empty when it cannot be asked. `stop` is shown the
+   * new whole lines as they come and may end it early. Never a line still being received: half
+   * a number reads as another number.
+   */
   _probe(args, stop) {
     return new Promise((resolve) => {
       let proc;
@@ -1601,10 +1605,14 @@ class YtDlpManager {
       }
       let output = '';
       let stopped = false;
+      let pending = '';
       proc.stdout.on('data', (data) => {
         if (stopped) return;
         output += data.toString();
-        if (stop && stop(output)) {
+        if (!stop) return;
+        const lines = (pending + data.toString()).split(/\r?\n/);
+        pending = lines.pop();
+        if (lines.length && stop(lines.join('\n'))) {
           stopped = true;
           try { proc.kill(); } catch (_) { /* already ended */ }
         }
@@ -1628,7 +1636,10 @@ class YtDlpManager {
       const [pts, dts] = line.split(',').map(Number);
       return pts - dts > 10;
     });
-    return stray(await this._probe(['-select_streams', 'v:0', '-show_entries', 'packet=pts_time,dts_time', '-of', 'csv=p=0', file], stray));
+    let found = false;
+    await this._probe(['-select_streams', 'v:0', '-show_entries', 'packet=pts_time,dts_time', '-of', 'csv=p=0', file],
+      (lines) => (found = stray(lines)));
+    return found;
   }
 
   /**

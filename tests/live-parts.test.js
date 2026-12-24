@@ -231,3 +231,18 @@ test('a frame with a display time hours away does not make the finished live cla
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a long healthy live is never taken for one with stray frames', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-parts-'));
+  try {
+    // Long enough for FFprobe to answer in several pieces: a line cut in two must not count.
+    const file = path.join(dir, 'long.mp4');
+    const made = spawnSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=30:duration=1500',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-bf', '2', file], { windowsHide: true });
+    assert.equal(made.status, 0, String(made.stderr).slice(-300));
+    const manager = fakeManager(dir);
+    for (let i = 0; i < 6; i++) assert.equal(await manager._liveTimesOff(file), false, `read ${i + 1}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
