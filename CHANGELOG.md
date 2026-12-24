@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.12
+
+### Changed
+- Installing the browser extension is guided from the app. When the app opens and no browser is linked yet, it lists the browsers found on the computer (Chrome, Edge, Brave, Chromium); you choose one, the app starts it with the address of its extensions page already copied, shows the four steps left and tells you when the extension is linked. The same steps are in Settings to add the extension to another browser later.
+
+---
+
+## 1.7.12 (français)
+
+### Modifié
+- L'installation de l'extension du navigateur est guidée depuis l'app. À l'ouverture, tant qu'aucun navigateur n'est relié, l'app liste les navigateurs trouvés sur l'ordinateur (Chrome, Edge, Brave, Chromium) ; vous en choisissez un, l'app le lance avec l'adresse de sa page des extensions déjà copiée, affiche les quatre étapes restantes et vous dit quand l'extension est reliée. Les mêmes étapes sont dans les Réglages pour ajouter l'extension à un autre navigateur plus tard.
+
+---
+
 ## 1.7.11
 
 ### Fixed

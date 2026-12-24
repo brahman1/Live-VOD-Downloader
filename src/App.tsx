@@ -12,6 +12,7 @@ import ReviewCard, { ReviewChoice } from './components/ReviewCard';
 import InterceptModal from './components/InterceptModal';
 import TorrentFilesModal, { TorrentFileChoice } from './components/TorrentFilesModal';
 import LicenseModal from './components/LicenseModal';
+import ExtensionInstall from './components/ExtensionInstall';
 import SocialHub, { ChannelSummary } from './components/SocialHub';
 import Watchlist from './components/Watchlist';
 import { autoRecorded, channelKey } from '../electron/watched-channels.js';
@@ -234,6 +235,22 @@ export default function App() {
     }, 30000);
     return () => clearTimeout(timer);
   }, []);
+  // The extension, proposed when the app opens for as long as no browser is linked: the app
+  // is of little use without it. "Later" closes it until the next start. A moment is left for
+  // an extension already installed to link itself first.
+  const [extensionAsk, setExtensionAsk] = useState(false);
+  const [extensionLinked, setExtensionLinked] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      (window.electronAPI as any)?.extensionInstall?.()
+        .then((info: { success: boolean; linked?: boolean; browsers?: unknown[] }) => {
+          if (info?.success && !info.linked && info.browsers?.length) setExtensionAsk(true);
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, []);
+  const extensionNowLinked = useCallback(() => setExtensionLinked(true), []);
   const answerReview = useCallback((choice: ReviewChoice) => {
     setReviewAsk(false);
     (window.electronAPI as any)?.answerReviewPrompt?.(choice)?.catch?.(() => {});
@@ -693,7 +710,21 @@ export default function App() {
             </div>
           )}
 
-          {reviewAsk && <ReviewCard onAnswer={answerReview} t={t} />}
+          {reviewAsk && !extensionAsk && <ReviewCard onAnswer={answerReview} t={t} />}
+          {extensionAsk && (
+            <Dialog title={t('EXT_ASK_TITLE')} onClose={() => setExtensionAsk(false)} width="max-w-lg">
+              <div className="p-4">
+                <h2 className="text-sm font-semibold text-ink">{t('EXT_ASK_TITLE')}</h2>
+                <p className="mt-1 mb-3 text-xs text-ink2">{t('EXT_ASK_TEXT')}</p>
+                <ExtensionInstall t={t} onLinked={extensionNowLinked} />
+                <div className="mt-4 flex justify-end">
+                  <Button variant={extensionLinked ? 'primary' : 'secondary'} onClick={() => setExtensionAsk(false)}>
+                    {t(extensionLinked ? 'EXT_ASK_DONE' : 'EXT_ASK_LATER')}
+                  </Button>
+                </div>
+              </div>
+            </Dialog>
+          )}
 
           {/* The link bar stays mounted so a link being checked survives a visit to another screen. */}
           <div className={view === 'downloads' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>

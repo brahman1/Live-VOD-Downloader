@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getBridgeStatus: () => ipcRenderer.invoke('bridge-status'),
   createPairingCode: () => ipcRenderer.invoke('bridge-pairing-code'),
   extensionFolder: (action) => ipcRenderer.invoke('extension-folder', action),
+  extensionInstall: (action, id) => ipcRenderer.invoke('extension-install', action, id),
   revokeBridge: () => ipcRenderer.invoke('bridge-revoke'),
   getAccounts: () => ipcRenderer.invoke('get-accounts'),
   signInAccount: (site) => ipcRenderer.invoke('sign-in-account', site),

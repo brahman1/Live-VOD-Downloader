@@ -39,6 +39,7 @@ const { oldestRunStart, runCount } = require('./yt-dlp-runs');
 const { markFromInternet, isRisky } = require('./web-mark');
 const { ApprovedPaths } = require('./approved-paths');
 const { guardIpc, fromMainFrame } = require('./ipc-guard');
+const browserInstall = require('./browser-install');
 
 // The installed app does not start with debugging switches: they would let anyone drive it from
 // outside (the licence included). Development runs keep them.
@@ -393,6 +394,22 @@ ipcMain.handle('extension-folder', (_event, action) => {
   if (action === 'copy') clipboard.writeText(dir);
   if (action === 'copy-address') clipboard.writeText('chrome://extensions');
   return { success: true, path: dir };
+});
+
+// Installing the extension shipped with the app, with the user's hand on the last gestures: the
+// app lists the browsers that can take it, then for the one chosen copies the address of the
+// extensions page and starts the browser (browser-install.js says what it cannot and never does).
+ipcMain.handle('extension-install', (_event, action, id) => {
+  const dir = extensionDir();
+  const ready = fs.existsSync(path.join(dir, 'manifest.json'));
+  const browsers = ready ? browserInstall.findBrowsers() : [];
+  const linked = (nativeBridge ? nativeBridge.connected().length : 0) > 0 || Boolean(bridge && bridge.isPaired());
+  if (action === 'open') {
+    if (!ready || typeof id !== 'string') return { success: false };
+    clipboard.writeText(browserInstall.EXTENSIONS_PAGE);
+    return { success: browserInstall.openBrowser(id, { browsers }), path: dir };
+  }
+  return { success: ready, path: dir, linked, browsers: browsers.map(browser => ({ id: browser.id, name: browser.name })) };
 });
 
 // Browser extension pairing: a short one-time code typed in the extension popup.
