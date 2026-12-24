@@ -183,6 +183,11 @@ class LiveTasks {
       this.destinations.set(id, file);
       this.sendToWindow('download-destination', { id, dest: file });
       if (/\.flv$/i.test(file)) await this._liveToMp4(id, file);
+      // The size shown is the kept file's: the last one read may date from before a forced
+      // close, while the recorder left running went on writing.
+      try {
+        this.sendToWindow('download-progress', { id, percent: 100, speed: '', eta: '', size: this._formatFileSize(fs.statSync(this.destinations.get(id) || file).size) });
+      } catch (_) { /* the size stays as last read */ }
       this._finishTask(id, 'completed');
       return;
     }

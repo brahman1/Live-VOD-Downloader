@@ -329,6 +329,8 @@ describe('watching channels and recording their lives', { concurrency: 8, skip, 
       await app.until(() => app.done().length === 2, 'the rest of the live');
       checkFiles(app, 2);
       assert.equal(app.manager.tasks.size, 0);
+      // The size shown is the finished file's, not the last one read before the forced close.
+      for (const record of app.done()) assert.equal(record.size, app.manager._formatFileSize(fs.statSync(record.destination).size), record.destination);
     } finally {
       await app.close();
       for (const pid of left) if (running(pid)) { try { process.kill(pid, 'SIGKILL'); } catch (_) { /* ended */ } }
