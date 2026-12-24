@@ -364,12 +364,14 @@ ipcMain.handle('get-settings', () => getSettings());
 // on the user's own action, so the app shows where it is and how to load it.
 const bundledExtensionDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '../dist-extension/app'));
 /**
- * macOS: the browser's folder picker cannot open a folder inside Aval.app, so the extension is
- * kept up to date in the app's data folder and loaded from there (same place after updates).
+ * macOS: the browser's folder picker cannot open a folder inside Aval.app. Linux: an AppImage
+ * is mounted at a new place each time it starts, and a browser loads the extension from where
+ * it was picked. So on both the extension is kept up to date in the app's data folder and
+ * loaded from there (same place after updates). Windows installs to a place that stays.
  */
 function extensionDir() {
   const bundled = bundledExtensionDir();
-  if (process.platform !== 'darwin' || !app.isPackaged) return bundled;
+  if (process.platform === 'win32' || !app.isPackaged) return bundled;
   const copy = path.join(appDataPath, 'browser-extension');
   // Refreshed once per app version (the copy then matches the app that answers it).
   const stampFile = path.join(appDataPath, 'browser-extension.version');
@@ -403,6 +405,7 @@ ipcMain.handle('extension-install', (_event, action, id) => {
   const dir = extensionDir();
   const ready = fs.existsSync(path.join(dir, 'manifest.json'));
   const browsers = ready ? browserInstall.findBrowsers() : [];
+  // Linked now, or before: the pairing is kept, so a closed browser does not bring the proposal back.
   const linked = (nativeBridge ? nativeBridge.connected().length : 0) > 0 || Boolean(bridge && bridge.isPaired());
   if (action === 'open') {
     if (!ready || typeof id !== 'string') return { success: false };

@@ -19,7 +19,7 @@ const api = () => (window as unknown as { electronAPI?: InstallApi }).electronAP
  * browser are the user's (electron/browser-install.js says why). It then waits for the
  * extension to link itself, and says so. The same steps serve for a second browser later.
  */
-export default function ExtensionInstall({ t, onLinked }: { t: (key: string) => string; onLinked?: () => void }) {
+export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: (key: string) => string; onLinked?: () => void; onAlreadyLinked?: () => void }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [chosen, setChosen] = useState<Browser | null>(null);
   const [failed, setFailed] = useState(false);
@@ -28,12 +28,17 @@ export default function ExtensionInstall({ t, onLinked }: { t: (key: string) => 
   // How many browsers were linked when this one was chosen: one more means it worked.
   const before = useRef(0);
   const count = useRef(0);
+  const started = useRef(false);
+  // An extension installed before links a few seconds after the app opens: nothing to propose then.
+  const already = useRef(onAlreadyLinked);
+  already.current = onAlreadyLinked;
 
   useEffect(() => {
     api()?.extensionInstall?.().then(setInfo).catch(() => setInfo({ success: false }));
     api()?.nativeStatus?.().then(status => { count.current = status.browsers; }).catch(() => {});
     return api()?.onNativeStatus?.((status) => {
       count.current = status.browsers;
+      if (!started.current) { if (status.browsers > 0) already.current?.(); return; }
       if (status.browsers > before.current) setLinkedNow(true);
     });
   }, []);
@@ -42,6 +47,7 @@ export default function ExtensionInstall({ t, onLinked }: { t: (key: string) => 
   }, [linkedNow, onLinked]);
 
   const start = async (browser: Browser) => {
+    started.current = true;
     before.current = count.current;
     setLinkedNow(false);
     setChosen(browser);

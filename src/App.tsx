@@ -235,8 +235,8 @@ export default function App() {
     }, 30000);
     return () => clearTimeout(timer);
   }, []);
-  // The extension, proposed when the app opens for as long as no browser is linked: the app
-  // is of little use without it. "Later" closes it until the next start. A moment is left for
+  // The extension, proposed when the app opens for as long as no browser has ever linked: the
+  // app is of little use without it. "Later" closes it until the next start. A moment is left for
   // an extension already installed to link itself first.
   const [extensionAsk, setExtensionAsk] = useState(false);
   const [extensionLinked, setExtensionLinked] = useState(false);
@@ -247,7 +247,7 @@ export default function App() {
           if (info?.success && !info.linked && info.browsers?.length) setExtensionAsk(true);
         })
         .catch(() => {});
-    }, 4000);
+    }, 6000);
     return () => clearTimeout(timer);
   }, []);
   const extensionNowLinked = useCallback(() => setExtensionLinked(true), []);
@@ -716,7 +716,7 @@ export default function App() {
               <div className="p-4">
                 <h2 className="text-sm font-semibold text-ink">{t('EXT_ASK_TITLE')}</h2>
                 <p className="mt-1 mb-3 text-xs text-ink2">{t('EXT_ASK_TEXT')}</p>
-                <ExtensionInstall t={t} onLinked={extensionNowLinked} />
+                <ExtensionInstall t={t} onLinked={extensionNowLinked} onAlreadyLinked={() => setExtensionAsk(false)} />
                 <div className="mt-4 flex justify-end">
                   <Button variant={extensionLinked ? 'primary' : 'secondary'} onClick={() => setExtensionAsk(false)}>
                     {t(extensionLinked ? 'EXT_ASK_DONE' : 'EXT_ASK_LATER')}
