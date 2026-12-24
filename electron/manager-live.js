@@ -228,7 +228,7 @@ class LiveTasks {
     const cut = [...this.tasks].filter(([id, task]) => task.interrupted && this.taskStore.get(id));
     if (!cut.length) return;
     const processes = await (this._listProcesses ? this._listProcesses() : listProcesses());
-    const programs = [this.getYtDlpPath(), this.getFfmpegBin()];
+    const programs = this.getOwnToolPaths();
     await Promise.all(cut.map(async ([id, task]) => {
       const record = this.taskStore.get(id);
       const files = [...new Set((task.parts || []).map(part => part.replace(/\.part$/i, '')))];

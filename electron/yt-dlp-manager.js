@@ -113,6 +113,17 @@ class YtDlpManager {
     return binaries.ytDlpPath();
   }
 
+  /**
+   * What tells Aval's own yt-dlp and FFmpeg from anyone else's in the list of processes: the
+   * programs it runs now, and the folders it keeps them in (yt-dlp updates itself: the one a
+   * forced close left running may be another file of these folders).
+   */
+  getOwnToolPaths() {
+    const paths = [this.getYtDlpPath(), this.getFfmpegBin()];
+    try { paths.push(binaries.userBinDir(), binaries.bundledBinDir()); } catch (_) { /* outside the app */ }
+    return paths;
+  }
+
   getFfmpegDir() {
     return binaries.ffmpegDir();
   }

@@ -79,6 +79,13 @@ test('Windows: yt-dlp, what it started, and an FFmpeg whose yt-dlp has already e
   assert.deepEqual(leftBehind(alone, { pid: 500, programs: [yt, ff], files: [part] }, win).pids, [520]);
 });
 
+test('a yt-dlp that updated itself since: any program of Aval\'s own folders is Aval\'s', () => {
+  const folder = '/Users/me/Library/Application Support/LiveAndVODDownloader/bin';
+  const processes = [{ pid: 500, ppid: 1, pgid: 500, command: `${folder}/yt-dlp-2026.12.01/yt-dlp_macos --ignore-config https://twitch.tv/channel` }];
+  assert.deepEqual(leftBehind(processes, { pid: 500, programs: [YT, FF] }, mac).pids, [], 'the program run now is another file');
+  assert.deepEqual(leftBehind(processes, { pid: 500, programs: [YT, FF, folder] }, mac), { pids: [500], group: 500 });
+});
+
 test('Aval itself is never in the list, whatever its number', () => {
   const processes = [{ pid: 900, ppid: 1, pgid: 500, command: `${YT} wrapper` }, { pid: 500, ppid: 1, pgid: 500, command: YT }];
   assert.deepEqual(leftBehind(processes, { pid: 500, programs: [YT] }, mac).pids, [500]);
