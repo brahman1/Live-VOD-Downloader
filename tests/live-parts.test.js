@@ -237,7 +237,7 @@ test('a long healthy live is never taken for one with stray frames', async () =>
   try {
     // Long enough for FFprobe to answer in several pieces: a line cut in two must not count.
     const file = path.join(dir, 'long.mp4');
-    const made = spawnSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=30:duration=1500',
+    const made = spawnSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=32x32:rate=30:duration=1500',
       '-c:v', 'libx264', '-preset', 'ultrafast', '-bf', '2', file], { windowsHide: true });
     assert.equal(made.status, 0, String(made.stderr).slice(-300));
     const manager = fakeManager(dir);

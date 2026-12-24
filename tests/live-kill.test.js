@@ -78,8 +78,12 @@ test('the app is ended by force during a live, then started again', { skip, time
 
   // The live is still on: it is recorded again, once.
   await until(() => tasks().some(task => task.id !== cut.id && task.status === 'downloading' && task.recorderPid), 'the recording of the rest');
+  // On a busy computer the recorder takes a while to start: wait for it, then count.
+  const writing = async () => (await recorders()).filter(one => /ffmpeg/i.test(one.command) && /\.part/.test(one.command)).length;
+  let seen = 0;
+  for (let i = 0; i < 40 && !seen; i++) { await wait(500); seen = await writing(); }
   await wait(2500);
-  assert.equal((await recorders()).filter(one => /ffmpeg/i.test(one.command) && /\.part/.test(one.command)).length, 1, 'one recorder for one live');
+  assert.equal(await writing(), 1, 'one recorder for one live');
   site.end('a');
   await until(() => tasks().length === 2 && tasks().every(task => task.status === 'completed'), 'the rest of the live');
   for (const task of tasks()) assert.ok(seconds(task.destination) > 1, `${task.destination} is a video`);
