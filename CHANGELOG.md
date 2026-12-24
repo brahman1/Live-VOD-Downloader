@@ -3,6 +3,7 @@
 ## 1.7.13
 
 ### Changed
+- While no browser has the extension, a reminder stays at the top of the window, with a button that opens the guided installation. The proposal shown when the app opens now closes only with its "Later" button.
 - In Chrome, Brave and Chromium, the extension installed from the app now follows the app's updates by itself: after an update of Aval it reloads on its own, with nothing to do and no browser to restart. A page open before the update gets the button back once it is reloaded. In Edge, the extension is updated by Edge's add-on store.
 
 Extension 3.5.2. The first time, coming from an older extension, the browser still has to be restarted once.
@@ -12,6 +13,7 @@ Extension 3.5.2. The first time, coming from an older extension, the browser sti
 ## 1.7.13 (français)
 
 ### Modifié
+- Tant qu'aucun navigateur n'a l'extension, un rappel reste en haut de la fenêtre, avec un bouton qui ouvre l'installation guidée. La proposition affichée à l'ouverture de l'app ne se ferme plus qu'avec son bouton « Plus tard ».
 - Dans Chrome, Brave et Chromium, l'extension installée depuis l'app suit maintenant d'elle-même les mises à jour de l'app : après une mise à jour d'Aval elle se recharge seule, sans rien faire ni redémarrer le navigateur. Une page ouverte avant la mise à jour retrouve le bouton une fois rechargée. Dans Edge, l'extension est mise à jour par la boutique de modules d'Edge.
 
 Extension 3.5.2. La première fois, en venant d'une extension plus ancienne, le navigateur doit encore être redémarré une fois.

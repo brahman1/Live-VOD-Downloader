@@ -587,7 +587,8 @@
     "EXT_STORE_STEP_ADDRESS": "In {browser}, open this address (it is copied: Ctrl+V in the address bar, then Enter):",
     "EXT_STORE_STEP_GET": "On that page, click \"Get\".",
     "EXT_STORE_STEP_ADD": "In the box that appears, click \"Add extension\".",
-    "EXT_PROFILE_HINT": "If the browser first asks who is using it, choose your profile, then go on."
+    "EXT_PROFILE_HINT": "If the browser first asks who is using it, choose your profile, then go on.",
+    "EXT_BANNER_TEXT": "The browser extension is not installed yet: without it, no download button on videos and no right-click to Aval."
   },
   "fr": {
     "PAUSE_BTN": "Pause",
@@ -1177,6 +1178,7 @@
     "EXT_STORE_STEP_ADDRESS": "Dans {browser}, ouvrez cette adresse (elle est copiée : Ctrl+V dans la barre d'adresse, puis Entrée) :",
     "EXT_STORE_STEP_GET": "Sur cette page, cliquez sur « Obtenir ».",
     "EXT_STORE_STEP_ADD": "Dans la boîte qui apparaît, cliquez sur « Ajouter une extension ».",
-    "EXT_PROFILE_HINT": "Si le navigateur demande d'abord qui l'utilise, choisissez votre profil, puis continuez."
+    "EXT_PROFILE_HINT": "Si le navigateur demande d'abord qui l'utilise, choisissez votre profil, puis continuez.",
+    "EXT_BANNER_TEXT": "L'extension du navigateur n'est pas encore installée : sans elle, pas de bouton de téléchargement sur les vidéos ni de clic droit vers Aval."
   }
 }
