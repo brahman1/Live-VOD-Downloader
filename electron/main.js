@@ -21,6 +21,7 @@ const { lendSession } = require('./lent-sessions');
 const macUpdate = require('./mac-update');
 const { installNativeHost, isAllowedCaller } = require('./native-setup');
 const { setupDesktopIntegration } = require('./desktop-integration');
+const { ReviewPrompt } = require('./review-prompt');
 const { License } = require('./license');
 const { AppUpdater } = require('./app-updater');
 const { setupDvr } = require('./dvr');
@@ -592,6 +593,8 @@ app.whenReady().then(async () => {
   setInterval(() => siteLogin.vault.sealIdle(), 30_000).unref();
   await license.init();
   license.registerIpc(ipcMain, (url) => shell.openExternal(url));
+  // The request for a review: a week after the first launch, which the trial's clock knows.
+  new ReviewPrompt({ store, firstLaunch: () => license.trial.start(), open: (url) => shell.openExternal(url) }).registerIpc(ipcMain);
 
   // Every download start goes through here: the signed-in account's cookies are added.
   function startDownload(id, url, rawOptions) {

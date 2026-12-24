@@ -8,6 +8,7 @@ import Sidebar, { View } from './components/Sidebar';
 import StatusBar from './components/StatusBar';
 import Settings from './components/Settings';
 import SupportModal from './components/SupportModal';
+import ReviewCard, { ReviewChoice } from './components/ReviewCard';
 import InterceptModal from './components/InterceptModal';
 import TorrentFilesModal, { TorrentFileChoice } from './components/TorrentFilesModal';
 import LicenseModal from './components/LicenseModal';
@@ -190,6 +191,7 @@ export default function App() {
   const [afterDone, setAfterDone] = useState<AfterDoneState & { deadline?: number }>({ pending: false });
   const [afterDoneLeft, setAfterDoneLeft] = useState(0);
   const [clipboardOffer, setClipboardOffer] = useState<{ url: string; kind: string } | null>(null);
+  const [reviewAsk, setReviewAsk] = useState(false);
   // A link handed to the link bar from outside (clipboard); nonce re-triggers the same URL.
   const [incomingUrl, setIncomingUrl] = useState<{ url: string; nonce: number; cookies?: string } | null>(null);
 
@@ -222,6 +224,19 @@ export default function App() {
       else if (command === 'settings' || command === 'tools') setView(command);
       else if (command === 'downloads') setView('downloads');
     });
+  }, []);
+
+  // The request for a review, once the app has been open for a moment: never in the way of
+  // what the user came to do. The main process decides whether it is due (review-prompt.js).
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      (window.electronAPI as any)?.showReviewPrompt?.().then((due: boolean) => { if (due) setReviewAsk(true); }).catch(() => {});
+    }, 30000);
+    return () => clearTimeout(timer);
+  }, []);
+  const answerReview = useCallback((choice: ReviewChoice) => {
+    setReviewAsk(false);
+    (window.electronAPI as any)?.answerReviewPrompt?.(choice)?.catch?.(() => {});
   }, []);
 
   useEffect(() => {
@@ -677,6 +692,8 @@ export default function App() {
               <IconButton label={t('DISMISS')} onClick={() => setClipboardOffer(null)} className="-mt-1 -mr-1"><X /></IconButton>
             </div>
           )}
+
+          {reviewAsk && <ReviewCard onAnswer={answerReview} t={t} />}
 
           {/* The link bar stays mounted so a link being checked survives a visit to another screen. */}
           <div className={view === 'downloads' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>

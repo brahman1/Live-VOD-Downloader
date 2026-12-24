@@ -481,6 +481,14 @@ function AboutSettings({ appUpdate, setAppUpdate, appVersion, onOpenLogs, t }: P
           <Button onClick={onOpenLogs}>{t('LOGS_ROW_OPEN')}</Button>
         </div>
       )}
+      {/* Always there, for whoever wants to give an opinion without waiting to be asked. */}
+      <div className="flex items-center justify-between gap-6 px-3.5 py-2.5">
+        <span>
+          <span className="block font-semibold text-ink">{t('REVIEW_ROW_TITLE')}</span>
+          <span className="block text-xs text-ink2">{t('REVIEW_ROW_DESC')}</span>
+        </span>
+        <Button onClick={() => (window.electronAPI as any)?.answerReviewPrompt?.('write')}>{t('REVIEW_WRITE')}</Button>
+      </div>
     </Section>
   );
 }

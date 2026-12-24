@@ -87,6 +87,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     } catch { return ''; }
   },
   openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
+  showReviewPrompt: () => ipcRenderer.invoke('review-prompt-show'),
+  answerReviewPrompt: (choice) => ipcRenderer.invoke('review-prompt-answer', choice),
   getTasks: () => ipcRenderer.invoke('get-tasks'),
   probeUrl: (url) => ipcRenderer.invoke('probe-url', url),
   getQueueState: () => ipcRenderer.invoke('get-queue-state'),
