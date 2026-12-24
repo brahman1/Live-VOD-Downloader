@@ -4,6 +4,7 @@ import { DownloadOptions, UrlProbe, AccountStatus, OutputProfile } from '../type
 import { Translator, Language } from '../App';
 import { shortcut } from '../platform';
 import { formatBytes, remoteImage } from '../taskDisplay';
+import { COOKIE_FIXABLE, checkLink } from '../linkCheck';
 import { Button, IconButton, Segmented, Switch, Tag, cx } from './ui';
 
 interface AddBarProps {
@@ -41,6 +42,8 @@ interface VideoMetadata {
   /** Site whose account (signed in from the app) was used, if any. */
   account?: AccountStatus['site'] | null;
   stealthCookiePath?: string;
+  /** The browser's session, lent for this link only (see linkCheck.ts). */
+  sessionCookiePath?: string;
   rawUrl?: string;
   cookies?: string;
 }
@@ -64,7 +67,6 @@ const signInSiteFor = (link: string, sites: AccountStatus[]) => {
 };
 
 // Errors a browser session can solve: the error box then offers to retry with cookies.
-const COOKIE_FIXABLE = ['NEEDS_LOGIN', 'SESSION_EXPIRED', 'BOT_CHECK', 'COOKIES_UNREADABLE'];
 
 const LINK = /^(https?:\/\/|magnet:\?)\S+$/i;
 type Resolution = 'max' | '1080' | '720' | '480' | '360';
@@ -165,12 +167,23 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
     window.electronAPI?.saveOutputFolder?.(folder);
   };
 
+  // Only the last check counts: the browser may take two minutes to answer, for a link since replaced.
+  const checkRef = useRef(0);
+  const dropCheck = () => {
+    checkRef.current += 1;
+    setIsChecking(false);
+    setAskingBrowser(false);
+  };
+
   // cookies: retry with a browser (or cookies.txt) chosen from the error box, before state updates land.
   const handleURLComplete = async (targetUrl: string, cookies?: { browser: string; filePath?: string }, session: string = browserCookies) => {
     if (!targetUrl || !window.electronAPI?.getVideoInfo) return;
     const browser = cookies ? cookies.browser : cookieBrowser;
     const filePath = cookies ? (cookies.filePath || '') : cookieFilePath;
     const withCookies = browser !== 'none' && (browser !== 'file' || Boolean(filePath));
+    dropCheck();
+    const run = checkRef.current;
+    const replaced = () => run !== checkRef.current;
     setIsChecking(true);
     setCheckError(null);
     setMetadata(null);
@@ -179,45 +192,22 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
 
     try {
       const probe = await window.electronAPI.probeUrl?.(targetUrl);
+      if (replaced()) return;
       if (probe?.kind === 'file' || probe?.kind === 'torrent') {
         setExpectedChecksum('');
         setFileProbe(probe);
         setIsChecking(false);
         return;
       }
-      let data: VideoMetadata = await window.electronAPI.getVideoInfo(targetUrl, {
-        useCookies: withCookies, cookieBrowser: browser, cookieFilePath: filePath,
-        ...(session ? { customCookies: session } : {}),
-      });
-      // A browser picked for an earlier link stays selected. If its cookies cannot be read,
-      // most links (public videos) work without them: try that before showing an error.
-      if (!data.success && withCookies && data.errorCode === 'COOKIES_UNREADABLE') {
-        const plain: VideoMetadata = await window.electronAPI.getVideoInfo(targetUrl, { useCookies: false, cookieBrowser: 'none', cookieFilePath: '' });
-        if (plain.success) {
-          data = plain;
-          setCookieBrowser('none');
-        }
-      }
-      // A link that needs an account: first the session of a browser where the user is signed in,
-      // through the extension (the user says yes in the browser, once or for good).
-      if (!data.success && COOKIE_FIXABLE.includes(data.errorCode || '') && browser !== 'file' && window.electronAPI.browserSession) {
-        const linked = await window.electronAPI.nativeStatus?.().catch(() => null);
-        // (Safari: a sign-in the user shared from the extension's popup.)
-        if (linked && (linked.browsers > 0 || (linked.shared || 0) > 0)) {
-          setAskingBrowser(true);
-          const session: { file?: string; error?: string } = await window.electronAPI.browserSession(targetUrl).catch(() => ({ error: 'FAILED' }));
-          setAskingBrowser(false);
-          if (session.file) {
-            const withSession: VideoMetadata = await window.electronAPI.getVideoInfo(targetUrl, { useCookies: true, cookieBrowser: 'file', cookieFilePath: session.file });
-            if (withSession.success) {
-              data = withSession;
-              // The download uses the same session.
-              setCookieBrowser('file');
-              setCookieFilePath(session.file);
-            }
-          }
-        }
-      }
+      const api = window.electronAPI;
+      const { data, forgetBrowser } = await checkLink<VideoMetadata>({
+        info: api.getVideoInfo,
+        linked: async () => { const status = await api.nativeStatus?.(); return Boolean(status && (status.browsers > 0 || (status.shared || 0) > 0)); },
+        session: api.browserSession,
+        asking: waiting => { if (!replaced()) setAskingBrowser(waiting); },
+      }, targetUrl, { browser, filePath }, session);
+      if (replaced()) return;
+      if (forgetBrowser) setCookieBrowser('none');
       if (data.success) {
         setMetadata(data);
         const type = data.isLive ? 'live' : 'video';
@@ -233,12 +223,14 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
         setCheckError({ code: data.errorCode || 'UNKNOWN', detail: data.error || '', usedCookies: Boolean(data.usedCookies), account: data.account || null });
       }
     } catch (error) {
+      if (replaced()) return;
       setCheckError({ code: 'UNKNOWN', detail: error instanceof Error ? error.message : '', usedCookies: withCookies, account: null });
     }
     setIsChecking(false);
   };
 
   const reset = () => {
+    dropCheck();
     setUrl('');
     setBrowserCookies('');
     setMetadata(null);
@@ -249,6 +241,7 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
   };
 
   const handleUrlChange = (value: string) => {
+    dropCheck();
     setUrl(value);
     // Another address: the session that came with the previous one does not follow.
     setBrowserCookies('');
@@ -273,13 +266,15 @@ export default function AddBar({ onStartDownload, t, language, outputFolder, set
   const handleDownload = () => {
     if (!url || !metadata) return;
 
+    // Cookies that belong to this link go before those chosen for all.
+    const ownCookies = metadata.sessionCookiePath || (useCookies ? '' : metadata.stealthCookiePath);
     let finalUseCookies = useCookies;
     let finalCookieBrowser = cookieBrowser;
     let finalCookieFilePath = cookieFilePath;
-    if (!useCookies && metadata.stealthCookiePath) {
+    if (ownCookies) {
       finalUseCookies = true;
       finalCookieBrowser = 'file';
-      finalCookieFilePath = metadata.stealthCookiePath;
+      finalCookieFilePath = ownCookies;
     }
 
     onStartDownload(url, {

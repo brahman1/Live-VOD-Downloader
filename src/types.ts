@@ -20,6 +20,25 @@ export interface TwitchReport {
   canReencode: boolean;
 }
 
+/** What a watched channel is doing: "unknown" when the site could not be asked. */
+export interface LiveAnswer {
+  state: 'live' | 'offline' | 'unknown' | 'recording';
+  /** Tells one live of the channel from the next. */
+  liveId?: string;
+  /** The recording under way ("recording"). */
+  id?: string;
+  code?: string;
+}
+
+export interface LiveRequest {
+  url: string;
+  title: string;
+  liveId?: string;
+  options: Partial<DownloadOptions>;
+  /** Asked by the user, not by the watch. */
+  manual?: boolean;
+}
+
 export interface DownloadTask {
   id: string;
   url: string;
@@ -87,6 +106,8 @@ export interface AppSettings {
   /** HH:MM, local time. */
   scheduleStart: string;
   scheduleStop: string;
+  /** Lives of watched channels are recorded at any hour. */
+  liveOutsideSchedule: boolean;
   afterDone: 'none' | 'sleep' | 'shutdown';
   siteRules: SiteRule[];
   outputProfile: OutputProfile;

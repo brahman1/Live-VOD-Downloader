@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('events');
 
-const { createLimiter, queuedLiveCheck, LIVE_CHECK_PARALLEL } = require('../electron/dvr');
+const { createLimiter, queuedLiveCheck, LIVE_CHECK_PARALLEL } = require('../electron/live-check');
 
 test('the limiter never runs more jobs at once than allowed, and runs them all', async () => {
   const limit = createLimiter(3);
@@ -36,7 +36,7 @@ test('a hundred channel checks start yt-dlp a few at a time', async () => {
     proc.stdout = new EventEmitter();
     proc.kill = () => {};
     setTimeout(() => {
-      proc.stdout.emit('data', Buffer.from('False\n'));
+      proc.stdout.emit('data', Buffer.from('False|not_live|x\n'));
       running -= 1;
       proc.emit('close', 0);
     }, 3);
@@ -46,5 +46,5 @@ test('a hundred channel checks start yt-dlp a few at a time', async () => {
   const results = await Promise.all(checks);
   assert.equal(started, 100);
   assert.equal(peak, LIVE_CHECK_PARALLEL);
-  assert.ok(results.every(live => live === false));
+  assert.ok(results.every(({ state }) => state === 'offline'));
 });

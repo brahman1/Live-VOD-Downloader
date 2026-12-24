@@ -1,9 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Plus, Trash2, Radio, FileKey, Loader2, RefreshCw, Search, Video, UserCheck, Square, X } from 'lucide-react';
-import { AccountStatus, DownloadOptions } from '../types';
+import { AccountStatus, LiveRequest } from '../types';
 import { Translator } from '../App';
 import { Button, Dialog, IconButton, Segmented, Tag, cx } from './ui';
 import { remoteImage } from '../taskDisplay';
+import { ChannelWatch } from '../channelWatch';
+import { channelKey } from '../../electron/watched-channels.js';
+import { AutoRecordLimit, autoRecordCount, importedChannels, recordingChannels, recordsItself, turnOn } from '../autoRecord';
 
 /** What the rest of the window needs to know about a watched channel. */
 export interface ChannelSummary {
@@ -11,6 +14,8 @@ export interface ChannelSummary {
   name: string;
   url: string;
   live: boolean;
+  /** Ticked for automatic recording. */
+  ticked?: boolean;
 }
 
 interface WatchedChannel {
@@ -23,16 +28,19 @@ interface WatchedChannel {
   enabled: boolean; // TRUE = Sitter active (auto-record on live), FALSE = Disabled (manual view only)
   lastChecked?: string;
   recordingTaskId?: string;
-  recordingFinished?: boolean;
 }
 
 interface SocialHubProps {
-  onStartDownload: (url: string, options: DownloadOptions) => string;
+  /** Asks for a recording; the answer names it, or says why there is none. */
+  onRecordLive: (request: LiveRequest) => Promise<{ id?: string; refused?: string }>;
   t: Translator;
   /** Called whenever the list or a live status changes. */
   onChannels?: (channels: ChannelSummary[]) => void;
-  /** Channels the plan records automatically; 0 for no limit. */
-  maxAutoRecord?: number;
+  /** Channels the plan records automatically (electron/plan.js). */
+  maxAutoRecord: number;
+  isFree: boolean;
+  /** Addresses of the previous list (Watchlist.tsx): they count in the plan's number too. */
+  previousList?: string[];
   onOpenLicense?: () => void;
 }
 
@@ -71,16 +79,18 @@ function loadChannels(): WatchedChannel[] {
       enabled: channel.enabled === true,
       status: (channel.status === 'live' || channel.status === 'checking') ? 'waiting' : channel.status,
       recordingTaskId: undefined,
-      recordingFinished: false,
     }));
   } catch {
     return [];
   }
 }
 
-export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecord = 0, onOpenLicense }: SocialHubProps) {
-  const maxAutoRecordRef = useRef(maxAutoRecord);
-  maxAutoRecordRef.current = maxAutoRecord;
+export default function SocialHub({ onRecordLive, t, onChannels, maxAutoRecord, isFree, previousList, onOpenLicense }: SocialHubProps) {
+  const limit: AutoRecordLimit = { max: maxAutoRecord, previousList };
+  const planRef = useRef({ ...limit, free: isFree });
+  planRef.current = { ...limit, free: isFree };
+  /** Why a channel was not turned on, shown until the next action on the list. */
+  const [limitNotice, setLimitNotice] = useState('');
   const [channels, setChannels] = useState<WatchedChannel[]>(loadChannels);
   const [inputUrl, setInputUrl] = useState('');
   const [cookiePath, setCookiePath] = useState(() => stored('social_cookie') || '');
@@ -117,17 +127,15 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
   const [importLoading, setImportLoading] = useState(false);
   const [importResult, setImportResult] = useState<{ success: boolean; message: string } | null>(null);
 
-  const onStartDownloadRef = useRef(onStartDownload);
-  useEffect(() => { onStartDownloadRef.current = onStartDownload; }, [onStartDownload]);
+  const onRecordLiveRef = useRef(onRecordLive);
+  useEffect(() => { onRecordLiveRef.current = onRecordLive; }, [onRecordLive]);
 
   const channelsRef = useRef<WatchedChannel[]>(channels);
   useEffect(() => { channelsRef.current = channels; }, [channels]);
   useEffect(() => {
-    onChannels?.(channels.map(channel => ({ id: channel.id, name: channel.label, url: channel.url, live: channel.status === 'live' || Boolean(channel.recordingTaskId) })));
+    onChannels?.(channels.map(channel => ({ id: channel.id, name: channel.label, url: channel.url, live: channel.status === 'live' || Boolean(channel.recordingTaskId), ticked: channel.enabled })));
   }, [channels, onChannels]);
 
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const checkingRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     try { 
@@ -173,18 +181,15 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
       }
 
       // Filter out channels already in the list
-      const existingUrls = new Set(channels.map(c => c.url.toLowerCase()));
-      const newChannels: WatchedChannel[] = result.channels
-        .filter((ch: any) => !existingUrls.has(ch.url.toLowerCase()))
-        .map((ch: any) => ({
-          id: generateId(),
-          url: ch.url,
-          platform: 'twitch' as const,
-          label: ch.displayName || ch.login,
-          avatarUrl: ch.profileImage || undefined,
-          status: 'waiting' as const,
-          enabled: false, // Imported channels start disabled so user can pick which ones to sit!
-        }));
+      // Imported channels start with automatic recording off: the user picks which ones to record.
+      const newChannels: WatchedChannel[] = importedChannels(channels, result.channels.map((ch: any) => ({
+        id: generateId(),
+        url: ch.url,
+        platform: 'twitch' as const,
+        label: ch.displayName || ch.login,
+        avatarUrl: ch.profileImage || undefined,
+        status: 'waiting' as const,
+      })));
 
       // Twitch lets apps read 200 follows at most: say so instead of a silent cut.
       const limited = result.total > result.channels.length
@@ -197,7 +202,7 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
         setImportResult({ success: true, message: t('IMPORT_TWITCH_SUCCESS').replace('{count}', String(newChannels.length)).replace('{total}', String(result.total)) + limited });
         // Check newly added channels to detect who is live without auto-downloading disabled channels
         setTimeout(() => {
-          newChannels.forEach(ch => checkChannel(ch));
+          newChannels.forEach(ch => watch.check(ch.id));
         }, 500);
       }
       setTimeout(() => setImportResult(null), limited ? 12000 : 6000);
@@ -209,120 +214,60 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
     }
   };
 
+  const setChannel = (id: string, patch: Partial<WatchedChannel>) => setChannels(prev => prev.map(c => c.id === id ? { ...c, ...patch } : c));
+
+  const recordLive = useCallback((ch: WatchedChannel, liveId?: string, manual = false) => onRecordLiveRef.current({
+    url: ch.url,
+    // Shown in the list and in the notification instead of the bare link.
+    title: ch.label,
+    liveId,
+    manual,
+    options: {
+      format: 'optimized',
+      resolution: '1080',
+      useCookies: !!cookiePath,
+      cookieBrowser: cookiePath ? 'file' : 'none',
+      cookieFilePath: cookiePath,
+      ghostMode: false,
+      autoCut: false,
+    },
+  }), [cookiePath]);
+
+  // One watch for the life of the screen; it reads the current list and settings through these refs.
+  const recordLiveRef = useRef(recordLive);
+  recordLiveRef.current = recordLive;
+  const [watch] = useState(() => new ChannelWatch<WatchedChannel>({
+    channels: () => channelsRef.current,
+    update: setChannel,
+    check: async url => (await window.electronAPI?.checkLive(url)) || { state: 'unknown' },
+    record: async (channel, liveId) => (await recordLiveRef.current(channel, liveId)).id,
+    records: channel => recordsItself(channelsRef.current, channel.id, planRef.current),
+  }));
+
+  // The main process records the previous list and applies the plan to both: it needs to know this one.
+  const tickedList = JSON.stringify(channels.filter(c => c.enabled).map(c => c.url));
+  useEffect(() => { window.electronAPI?.setTickedChannels?.(JSON.parse(tickedList)); }, [tickedList]);
+
   useEffect(() => {
-    if (!window.electronAPI) return;
+    watch.start(pollingInterval * 1000);
+    return () => watch.stop();
+  }, [watch, pollingInterval]);
 
-    const offComplete = window.electronAPI.onDownloadComplete(({ id }: { id: string }) => {
-      setChannels(prev => {
-        // Release the channel's check lock before clearing its recordingTaskId,
-        // otherwise the lookup below can no longer find the channel.
-        const ch = prev.find(c => c.recordingTaskId === id);
-        if (ch) checkingRef.current.delete(ch.id);
-        return prev.map(c => c.recordingTaskId === id ? {
-          ...c,
-          status: c.status === 'live' ? 'live' : 'waiting',
-          recordingTaskId: undefined,
-          recordingFinished: true,
-          lastChecked: new Date().toLocaleTimeString()
-        } : c);
-      });
-    });
-
-    const offError = window.electronAPI.onDownloadError(({ id }: { id: string }) => {
-      setChannels(prev => {
-        const ch = prev.find(c => c.recordingTaskId === id);
-        if (ch) checkingRef.current.delete(ch.id);
-        return prev.map(c => c.recordingTaskId === id ? { 
-          ...c, 
-          status: c.status === 'live' ? 'live' : 'waiting', 
-          recordingTaskId: undefined, 
-          lastChecked: new Date().toLocaleTimeString()
-        } : c);
-      });
-    });
-
+  // Checked at once when the screen is created, when the network comes back and when the computer wakes up.
+  useEffect(() => {
+    const checkAll = () => watch.checkAll();
+    checkAll();
+    window.addEventListener('online', checkAll);
+    const unsubscribers = [
+      window.electronAPI?.onWatchNow?.(checkAll),
+      window.electronAPI?.onDownloadComplete?.(({ id }: { id: string }) => watch.ended(id, true)),
+      window.electronAPI?.onDownloadError?.(({ id }: { id: string }) => watch.ended(id, false)),
+    ];
     return () => {
-      offComplete?.();
-      offError?.();
+      window.removeEventListener('online', checkAll);
+      for (const off of unsubscribers) off?.();
     };
-  }, []);
-
-  const checkChannel = useCallback(async (ch: WatchedChannel) => {
-    if (checkingRef.current.has(ch.id) || (ch.status === 'live' && ch.recordingTaskId)) return;
-
-    // Get current fresh channel state from channelsRef
-    const freshCh = channelsRef.current.find(c => c.id === ch.id) || ch;
-    const isSitterEnabled = freshCh.enabled === true;
-
-    checkingRef.current.add(ch.id);
-    setChannels(prev => prev.map(c => c.id === ch.id ? { ...c, status: 'checking', recordingFinished: false } : c));
-
-    try {
-      const isLive = (window as any).electronAPI?.checkLive ? await (window as any).electronAPI.checkLive(ch.url) : false;
-      const now = new Date().toLocaleTimeString();
-
-      if (isLive) {
-        let taskId: string | undefined = freshCh.recordingTaskId;
-
-        // ONLY auto-start recording if channel Sitter ON is strictly enabled by user!
-        // The free plan records its first enabled channel only.
-        const limit = maxAutoRecordRef.current;
-        const allowed = !limit || channelsRef.current.filter(c => c.enabled).slice(0, limit).some(c => c.id === ch.id);
-        if (isSitterEnabled && allowed && !taskId) {
-          taskId = onStartDownloadRef.current(ch.url, {
-            format: 'optimized',
-            resolution: '1080',
-            useCookies: !!cookiePath,
-            cookieBrowser: cookiePath ? 'file' : 'none',
-            cookieFilePath: cookiePath,
-            ghostMode: false,
-            relentlessMode: false, 
-            autoCut: false,
-            outputFolder: '',
-            isLive: true,
-            // Shown in the list and in the notification instead of the bare link.
-            title: ch.label,
-          });
-        }
-
-        setChannels(prev => prev.map(c => c.id === ch.id ? { ...c, status: 'live', lastChecked: now, recordingTaskId: taskId } : c));
-      } else {
-        setChannels(prev => prev.map(c => c.id === ch.id ? { ...c, status: 'waiting', lastChecked: now, recordingTaskId: undefined } : c));
-        checkingRef.current.delete(ch.id);
-      }
-    } catch {
-      const now = new Date().toLocaleTimeString();
-      setChannels(prev => prev.map(c => c.id === ch.id ? { ...c, status: 'error', lastChecked: now } : c));
-      checkingRef.current.delete(ch.id);
-    }
-  }, [cookiePath]);
-
-  // Passive Polling
-  useEffect(() => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    if (channels.length === 0) return;
-
-    timerRef.current = setInterval(() => {
-      channelsRef.current.forEach(ch => {
-        if ((ch.status === 'waiting' || ch.status === 'error') && !checkingRef.current.has(ch.id)) {
-          checkChannel(ch);
-        }
-      });
-    }, pollingInterval * 1000);
-
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [channels.length, pollingInterval, checkChannel]);
-
-  // Initial check when component mounts
-  useEffect(() => {
-     channelsRef.current.forEach(ch => {
-        if (ch.status === 'waiting' && !checkingRef.current.has(ch.id)) {
-           checkChannel(ch);
-        }
-     });
-  }, [checkChannel]);
+  }, [watch]);
 
   const addChannel = () => {
     let url = inputUrl.trim();
@@ -343,69 +288,44 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
       platform: detectPlatform(url),
       label: labelFromUrl(url),
       status: 'waiting',
-      // On the free plan a new channel records automatically only while none does yet.
-      enabled: !maxAutoRecord || channels.filter(c => c.enabled).length < maxAutoRecord,
+      enabled: false,
     };
+    // Always added; recorded automatically only while the plan has room.
+    newCh.enabled = turnOn([...channels, newCh], [newCh.id], limit).turnedOn.length > 0;
     setChannels(prev => [...prev, newCh]);
+    setLimitNotice(newCh.enabled ? '' : t(isFree ? 'CH_ADDED_OFF_FREE' : 'CH_ADDED_OFF').replace('{name}', newCh.label).replace('{max}', String(maxAutoRecord)));
     setInputUrl('');
-    setTimeout(() => checkChannel(newCh), 300);
+    setTimeout(() => watch.check(newCh.id), 300);
   };
 
   const removeChannel = (id: string) => {
-    checkingRef.current.delete(id);
+    setLimitNotice('');
     setChannels(prev => prev.filter(c => c.id !== id));
   };
 
   const toggleChannelEnabled = (id: string) => {
     const target = channels.find(c => c.id === id);
-    if (maxAutoRecord && target && !target.enabled && channels.filter(c => c.enabled).length >= maxAutoRecord) {
-      onOpenLicense?.();
+    if (target && !target.enabled && turnOn(channels, [id], limit).refused.length > 0) {
+      if (isFree) onOpenLicense?.();
+      else setLimitNotice(t('CH_LIMIT_REACHED').replace('{max}', String(maxAutoRecord)));
       return;
     }
-    setChannels(prev => prev.map(c => {
-      if (c.id !== id) return c;
-      const nextEnabled = !c.enabled;
-      if (nextEnabled && c.status === 'live' && !c.recordingTaskId) {
-        setTimeout(() => checkChannel({ ...c, enabled: true }), 100);
-      }
-      return { ...c, enabled: nextEnabled };
-    }));
+    setLimitNotice('');
+    setChannels(prev => prev.map(c => c.id === id ? { ...c, enabled: !c.enabled } : c));
+    // Turned on while the channel is live: recorded now, even if this live was stopped before.
+    if (target && !target.enabled && target.status === 'live' && !target.recordingTaskId) startRecording(target);
   };
 
-  const startManualRecording = (ch: WatchedChannel) => {
-    if (ch.recordingTaskId) return;
-    const taskId = onStartDownloadRef.current(ch.url, {
-      format: 'optimized',
-      resolution: '1080',
-      useCookies: !!cookiePath,
-      cookieBrowser: cookiePath ? 'file' : 'none',
-      cookieFilePath: cookiePath,
-      ghostMode: false,
-      relentlessMode: false, 
-      autoCut: false,
-      outputFolder: '',
-      isLive: true,
-      title: ch.label,
-    });
-    setChannels(prev => prev.map(c => c.id === ch.id ? { ...c, status: 'live', recordingTaskId: taskId } : c));
+  const startRecording = async (ch: WatchedChannel) => {
+    const { id, refused } = await recordLive(ch, undefined, true);
+    if (id) setChannel(ch.id, { status: 'live', recordingTaskId: id });
+    else if (refused === 'PLAN_LIVE_LIMIT') onOpenLicense?.();
   };
 
-  const manualStopRecording = (ch: WatchedChannel) => {
-    if (ch.recordingTaskId && window.electronAPI?.stopLive) {
-      window.electronAPI.stopLive(ch.recordingTaskId);
-    }
-    checkingRef.current.delete(ch.id);
-    setChannels(prev => prev.map(c => c.id === ch.id ? { 
-      ...c, 
-      status: c.status === 'live' ? 'live' : 'waiting', 
-      recordingTaskId: undefined 
-    } : c));
+  /** The channel shows its recording until the file is finished: the end of the download says so. */
+  const stopRecording = (ch: WatchedChannel) => {
+    if (ch.recordingTaskId) window.electronAPI?.stopLive(ch.recordingTaskId);
   };
-
-  const manualCheck = useCallback((ch: WatchedChannel) => {
-    checkingRef.current.delete(ch.id);
-    checkChannel({ ...ch, status: 'waiting' });
-  }, [checkChannel]);
 
   function isChannelFiltered(c: WatchedChannel): boolean {
     if (activeTab !== 'all' && c.platform !== activeTab) return false;
@@ -420,27 +340,30 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
 
   // Bulk Actions
   const enableAllFiltered = () => {
-    if (maxAutoRecord) {
+    // In the order of the screen: the first ones shown are the ones turned on.
+    const ids = sortedFilteredChannels.map(c => c.id);
+    const { turnedOn, refused } = turnOn(channels, ids, limit);
+    // The free version has one place: rather than choosing the channel itself, the app says so.
+    if (isFree && refused.length > 0) {
       onOpenLicense?.();
       return;
     }
-    setChannels(prev => prev.map(c => isChannelFiltered(c) ? { ...c, enabled: true } : c));
+    setChannels(prev => turnOn(prev, ids, limit).channels);
+    setLimitNotice(refused.length === 0 ? '' : t('CH_LIMIT_PARTIAL').replace('{on}', String(turnedOn.length)).replace('{off}', String(refused.length)).replace('{max}', String(maxAutoRecord)));
   };
 
   const disableAllFiltered = () => {
+    setLimitNotice('');
     setChannels(prev => prev.map(c => isChannelFiltered(c) ? { ...c, enabled: false } : c));
   };
 
   const checkAllFiltered = () => {
-    channels.filter(isChannelFiltered).forEach(ch => {
-      checkingRef.current.delete(ch.id);
-      checkChannel({ ...ch, status: 'waiting' });
-    });
+    channels.filter(isChannelFiltered).forEach(ch => { watch.check(ch.id); });
   };
 
   const clearAllChannels = () => {
     if (window.confirm(t('CONFIRM_CLEAR_CHANNELS'))) {
-      checkingRef.current.clear();
+      setLimitNotice('');
       setChannels([]);
     }
   };
@@ -462,6 +385,15 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
   const totalCount = channels.length;
   const activeSitterCount = channels.filter(c => c.enabled).length;
   const liveNowCount = channels.filter(c => c.status === 'live').length;
+  const usedCount = autoRecordCount(channels, limit);
+  // The free version: the one channel recorded among those of both lists.
+  const [onlyKey] = isFree ? recordingChannels(channels, { ...limit, free: true }) : [];
+  const onAnywhere = new Set([...channels.filter(c => c.enabled).map(c => c.url), ...(previousList || [])].map(channelKey)).size;
+  const onlyUrl = onAnywhere > maxAutoRecord ? [...channels.map(c => c.url), ...(previousList || [])].find(url => channelKey(url) === onlyKey) : undefined;
+  const onlyRecorded = onlyUrl && (channels.find(c => c.url === onlyUrl)?.label || labelFromUrl(onlyUrl));
+  const limitLine = onlyRecorded
+    ? t('CH_LIMIT_FREE_OVER').replace('{name}', onlyRecorded)
+    : !isFree && usedCount > maxAutoRecord ? t('CH_LIMIT_OVER') : '';
 
   const PLATFORM_NAMES: Record<WatchedChannel['platform'], string> = { twitch: 'Twitch', youtube: 'YouTube', kick: 'Kick', other: t('CH_OTHER_SITE') };
 
@@ -532,6 +464,11 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
             <IconButton label={t('CH_CLEAR_ALL')} onClick={clearAllChannels}><Trash2 /></IconButton>
           </div>
 
+          <div className="px-3 py-2 border-b border-line text-xs text-ink2">
+            <p>{t('CH_LIMIT_COUNT').replace('{count}', String(usedCount)).replace('{max}', String(maxAutoRecord))}{usedCount > activeSitterCount && ` · ${t('CH_LIMIT_PREVIOUS').replace('{count}', String(usedCount - activeSitterCount))}`}{limitLine && ` · ${limitLine}`}</p>
+            <p role="status" className={cx('font-semibold text-ink', limitNotice && 'mt-1')}>{limitNotice}</p>
+          </div>
+
           {sortedFilteredChannels.length === 0 ? (
             <p className="px-4 py-8 text-center text-ink2">{t('NO_CHANNEL_MATCH')}</p>
           ) : (
@@ -561,13 +498,13 @@ export default function SocialHub({ onStartDownload, t, onChannels, maxAutoRecor
                     </span>
 
                     {recording
-                      ? <Button size="sm" onClick={() => manualStopRecording(channel)}><Square className="w-3.5 h-3.5" />{t('CH_STOP')}</Button>
-                      : live && <Button size="sm" onClick={() => startManualRecording(channel)}><Video className="w-3.5 h-3.5" />{t('CH_RECORD')}</Button>}
+                      ? <Button size="sm" onClick={() => stopRecording(channel)}><Square className="w-3.5 h-3.5" />{t('CH_STOP')}</Button>
+                      : live && <Button size="sm" onClick={() => startRecording(channel)}><Video className="w-3.5 h-3.5" />{t('CH_RECORD')}</Button>}
                     <label className="flex items-center gap-2 text-xs text-ink2 cursor-pointer" title={t('CH_AUTO_HINT')}>
                       {t('CH_AUTO')}
                       <input type="checkbox" role="switch" checked={channel.enabled} onChange={() => toggleChannelEnabled(channel.id)} className="w-4 h-4 accent-accent cursor-pointer" />
                     </label>
-                    <IconButton label={t('CH_CHECK_NOW')} onClick={() => manualCheck(channel)}><RefreshCw /></IconButton>
+                    <IconButton label={t('CH_CHECK_NOW')} onClick={() => { watch.check(channel.id); }}><RefreshCw /></IconButton>
                     <IconButton label={t('DVR_REMOVE')} onClick={() => removeChannel(channel.id)}><Trash2 /></IconButton>
                   </li>
                 );

@@ -12,7 +12,7 @@ const MAX_SPEED_LIMIT_KBPS = 1_000_000;
 const OUTPUT_PROFILES = ['best', 'twitch'];
 const THEMES = ['system', 'light', 'dark'];
 const AFTER_DONE_ACTIONS = ['none', 'sleep', 'shutdown'];
-const BOOLEAN_KEYS = ['organizeByCategory', 'clipboardMonitor', 'notifications', 'scheduleEnabled', 'closeToTray', 'launchAtStartup'];
+const BOOLEAN_KEYS = ['organizeByCategory', 'clipboardMonitor', 'notifications', 'scheduleEnabled', 'liveOutsideSchedule', 'closeToTray', 'launchAtStartup'];
 
 const DEFAULT_SETTINGS = Object.freeze({
   maxConcurrent: 3,
@@ -36,6 +36,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   scheduleEnabled: false,
   scheduleStart: '02:00',
   scheduleStop: '08:00',
+  /** Watched channels are recorded at any hour. Off: as before this setting existed. */
+  liveOutsideSchedule: false,
   /** What to do once every download has finished. */
   afterDone: 'none',
   /** Per-site rules: { domain, folder, connections, cookieBrowser }. */

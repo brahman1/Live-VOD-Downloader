@@ -184,6 +184,9 @@ function AutomationSettings({ settings, onUpdateSettings, t, isFree }: Part) {
           </label>
         </div>
       )}
+      {settings.scheduleEnabled && !isFree && (
+        <Toggle label={t('SCHEDULE_LIVES')} hint={t('SCHEDULE_LIVES_HINT')} checked={settings.liveOutsideSchedule} onChange={value => onUpdateSettings({ liveOutsideSchedule: value })} />
+      )}
       <Row label={t('AFTER_DONE')} hint={t('AFTER_DONE_HINT')}>
         <select value={settings.afterDone} onChange={event => onUpdateSettings({ afterDone: event.target.value as 'none' | 'sleep' | 'shutdown' })} className={FIELD}>
           <option value="none">{t('AFTER_DONE_NONE')}</option>
@@ -385,7 +388,7 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
         <span role="status" className="flex flex-wrap gap-2">
           <Tag tone={status?.port ? 'ok' : 'err'}>{status?.port ? t('BRIDGE_LISTENING').replace('{port}', String(status.port)) : t('BRIDGE_OFF')}</Tag>
           {linkedBrowsers > 0
-            ? <Tag tone="accent">{t('BRIDGE_LINKED').replace('{n}', String(linkedBrowsers))}</Tag>
+            ? <Tag tone="accent">{t(linkedBrowsers > 1 ? 'BRIDGE_LINKED_MANY' : 'BRIDGE_LINKED').replace('{n}', String(linkedBrowsers))}</Tag>
             : <Tag tone={status?.paired ? 'accent' : 'muted'}>{status?.paired ? t('BRIDGE_PAIRED') : t('BRIDGE_NOT_PAIRED')}</Tag>}
         </span>
         <span className="flex-1" />
@@ -478,6 +481,14 @@ function AboutSettings({ appUpdate, setAppUpdate, appVersion, onOpenLogs, t }: P
           <Button onClick={onOpenLogs}>{t('LOGS_ROW_OPEN')}</Button>
         </div>
       )}
+      {/* Always there, for whoever wants to give an opinion without waiting to be asked. */}
+      <div className="flex items-center justify-between gap-6 px-3.5 py-2.5">
+        <span>
+          <span className="block font-semibold text-ink">{t('REVIEW_ROW_TITLE')}</span>
+          <span className="block text-xs text-ink2">{t('REVIEW_ROW_DESC')}</span>
+        </span>
+        <Button onClick={() => (window.electronAPI as any)?.answerReviewPrompt?.('write')}>{t('REVIEW_WRITE')}</Button>
+      </div>
     </Section>
   );
 }

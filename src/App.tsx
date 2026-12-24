@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ClipboardPaste, X, Power, ArrowUpCircle, Loader2 } from 'lucide-react';
 import AddBar from './components/AddBar';
 import BatchAdd from './components/BatchAdd';
@@ -8,18 +8,20 @@ import Sidebar, { View } from './components/Sidebar';
 import StatusBar from './components/StatusBar';
 import Settings from './components/Settings';
 import SupportModal from './components/SupportModal';
+import ReviewCard, { ReviewChoice } from './components/ReviewCard';
 import InterceptModal from './components/InterceptModal';
 import TorrentFilesModal, { TorrentFileChoice } from './components/TorrentFilesModal';
 import LicenseModal from './components/LicenseModal';
 import SocialHub, { ChannelSummary } from './components/SocialHub';
 import Watchlist from './components/Watchlist';
+import { autoRecorded, channelKey } from '../electron/watched-channels.js';
 import LinksModal from './components/LinksModal';
 import Tools from './components/Tools';
 import { CategoryChoice } from './categories';
 import { Button, Dialog, IconButton } from './components/ui';
 import { parseRate } from './taskDisplay';
 import { queueLinks } from './queueLinks';
-import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult, AccountStatus, SignInResult, TwitchReport } from './types';
+import { DownloadTask, DownloadOptions, AppSettings, StoredTask, UrlProbe, DownloadCategory, BrowserLinks, BridgeStatus, WatchItem, ChecksumResult, AccountStatus, SignInResult, TwitchReport, LiveAnswer, LiveRequest } from './types';
 import locales from './locales.json';
 import { IS_MAC, TEXT_SUFFIX } from './platform';
 
@@ -88,7 +90,10 @@ declare global {
       stopLive: (id: string) => void;
       pauseDownload: (id: string) => void;
       resumeDownload: (id: string) => void;
-      checkLive: (url: string) => Promise<boolean>;
+      checkLive: (url: string) => Promise<LiveAnswer>;
+      recordLive: (request: LiveRequest) => Promise<{ id?: string; refused?: string }>;
+      onWatchNow: (callback: () => void) => Unsubscribe;
+      setTickedChannels?: (urls: string[]) => void;
       getVideoInfo: (url: string, options?: any) => Promise<{success: boolean, title?: string, thumbnail?: string, isLive?: boolean, filesize?: number, duration?: string, extractor?: string, error?: string}>;
       selectFolder: () => Promise<string | null>;
       getDownloadsPath: () => Promise<string>;
@@ -130,6 +135,7 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showBatch, setShowBatch] = useState(false);
   const [watchlist, setWatchlist] = useState<WatchItem[]>([]);
+  const previousList = useMemo(() => watchlist.map(item => item.url), [watchlist]);
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
   const [freeSpace, setFreeSpace] = useState<number | null>(null);
   // Recent speeds of each running download, for the curve of the detail panel.
@@ -141,6 +147,8 @@ export default function App() {
   const [showSupportWindow, setShowSupportWindow] = useState(false);
   const [showLicenseModal, setShowLicenseModal] = useState(false);
   const [licenseStatus, setLicenseStatus] = useState<string>('FREE');
+  // Channels the plan records automatically; the figure comes from electron/plan.js with the status.
+  const [maxChannels, setMaxChannels] = useState(1);
   // Days of Pro trial left while no key is active (0 once it is over).
   const [trialDaysLeft, setTrialDaysLeft] = useState(0);
   
@@ -183,6 +191,7 @@ export default function App() {
   const [afterDone, setAfterDone] = useState<AfterDoneState & { deadline?: number }>({ pending: false });
   const [afterDoneLeft, setAfterDoneLeft] = useState(0);
   const [clipboardOffer, setClipboardOffer] = useState<{ url: string; kind: string } | null>(null);
+  const [reviewAsk, setReviewAsk] = useState(false);
   // A link handed to the link bar from outside (clipboard); nonce re-triggers the same URL.
   const [incomingUrl, setIncomingUrl] = useState<{ url: string; nonce: number; cookies?: string } | null>(null);
 
@@ -215,6 +224,19 @@ export default function App() {
       else if (command === 'settings' || command === 'tools') setView(command);
       else if (command === 'downloads') setView('downloads');
     });
+  }, []);
+
+  // The request for a review, once the app has been open for a moment: never in the way of
+  // what the user came to do. The main process decides whether it is due (review-prompt.js).
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      (window.electronAPI as any)?.showReviewPrompt?.().then((due: boolean) => { if (due) setReviewAsk(true); }).catch(() => {});
+    }, 30000);
+    return () => clearTimeout(timer);
+  }, []);
+  const answerReview = useCallback((choice: ReviewChoice) => {
+    setReviewAsk(false);
+    (window.electronAPI as any)?.answerReviewPrompt?.(choice)?.catch?.(() => {});
   }, []);
 
   useEffect(() => {
@@ -255,6 +277,7 @@ export default function App() {
     api?.getLicenseStatus?.().then((res: any) => {
       if (!res?.status) return;
       setLicenseStatus(res.status);
+      if (res.limits) setMaxChannels(res.limits.maxChannels);
       setTrialDaysLeft(res.trialDaysLeft || 0);
       // The end of the trial is announced once, not at every launch.
       if (res.status === 'FREE' && !localStorage.getItem('trialEndSeen')) {
@@ -278,6 +301,7 @@ export default function App() {
 
       unsubscribers.push(window.electronAPI.onDownloadError(({id, error}) => {
          if (id) {
+           speedHistory.current.delete(id);
            setFileChoices(prev => prev.filter(item => item.id !== id));
            setTasks(prev => prev.map(task => task.id === id ? { ...task, status: 'error', errorMsg: error } : task));
            // A limit of the free plan: the offer explains what Pro adds.
@@ -338,6 +362,7 @@ export default function App() {
       unsubscribers.push(apiAny.onLicenseUpdated?.((res: any) => {
          if (!res?.status) return;
          setLicenseStatus(res.status);
+         if (res.limits) setMaxChannels(res.limits.maxChannels);
          setTrialDaysLeft(res.trialDaysLeft || 0);
       }));
 
@@ -445,6 +470,15 @@ export default function App() {
 
     window.electronAPI?.download(id, url, { ...options, outputFolder: finalFolder, language });
     return id;
+  }, [language, outputFolder, defaultFolder]);
+
+  /** Records a watched channel's live; the main process adds it to the list, unless it is already recorded. */
+  const handleRecordLive = useCallback(async (request: LiveRequest) => {
+    const result = await window.electronAPI?.recordLive?.({
+      ...request,
+      options: { ...request.options, outputFolder: outputFolder || defaultFolder, language } as DownloadOptions,
+    });
+    return result || {};
   }, [language, outputFolder, defaultFolder]);
 
   const handleCancelDownload = (id: string) => {
@@ -555,12 +589,13 @@ export default function App() {
   }, [targetFolder]);
 
   // Both watch lists, for the sidebar: the main one, then the older one kept by the main process.
-  const recordingUrls = tasks.filter(task => task.status === 'downloading' && task.options.isLive).map(task => task.url.toLowerCase());
+  const recordingUrls = tasks.filter(task => task.status === 'downloading' && task.options.isLive).map(task => channelKey(task.url));
+  const recordedChannels = autoRecorded({ main: channels.filter(channel => channel.ticked).map(channel => channel.url), previous: previousList, max: maxChannels, free: licenseStatus === 'FREE' });
   const watchedChannels: ChannelSummary[] = [
     ...channels,
     ...watchlist
-      .filter(item => !channels.some(channel => channel.url.toLowerCase() === item.url.toLowerCase()))
-      .map(item => ({ id: item.id || item.url, name: item.name || item.url, url: item.url, live: recordingUrls.includes(item.url.toLowerCase()) })),
+      .filter(item => !channels.some(channel => channelKey(channel.url) === channelKey(item.url)))
+      .map(item => ({ id: item.id || item.url, name: item.name || item.url, url: item.url, live: recordingUrls.includes(channelKey(item.url)) })),
   ];
 
   const selectedTask = tasks.find(task => task.id === selectedId) || null;
@@ -658,6 +693,8 @@ export default function App() {
             </div>
           )}
 
+          {reviewAsk && <ReviewCard onAnswer={answerReview} t={t} />}
+
           {/* The link bar stays mounted so a link being checked survives a visit to another screen. */}
           <div className={view === 'downloads' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
             <AddBar
@@ -724,8 +761,8 @@ export default function App() {
           {/* The watchlist stays mounted too: it keeps checking the channels. */}
           <div className={view === 'channels' ? 'flex-1 min-h-0 overflow-auto p-5' : 'hidden'}>
             <div className="max-w-4xl space-y-6">
-              <SocialHub onStartDownload={handleStartDownload} t={t} onChannels={setChannels} maxAutoRecord={licenseStatus === 'FREE' ? 1 : 0} onOpenLicense={() => setShowLicenseModal(true)} />
-              <Watchlist items={watchlist} onChange={setWatchlist} t={t} />
+              <SocialHub onRecordLive={handleRecordLive} t={t} onChannels={setChannels} maxAutoRecord={maxChannels} isFree={licenseStatus === 'FREE'} previousList={previousList} onOpenLicense={() => setShowLicenseModal(true)} />
+              <Watchlist items={watchlist} isRecorded={url => recordedChannels.has(channelKey(url))} onChange={setWatchlist} t={t} />
             </div>
           </div>
           {view === 'tools' && (

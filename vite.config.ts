@@ -21,9 +21,15 @@ const contentSecurityPolicy = (): Plugin => ({
   transformIndexHtml: html => html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
 });
 
+// Rules shared with the main process, which loads its files with require().
+const sharedRules = (): Plugin => ({
+  name: 'shared-rules',
+  transform: (code, id) => (/\/electron\/watched-channels\.js(\?|$)/.test(id) ? { code: code.replace(/module\.exports = (\{[^}]*\});/, 'export $1;'), map: null } : undefined),
+});
+
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), contentSecurityPolicy()],
+  plugins: [react(), tailwindcss(), contentSecurityPolicy(), sharedRules()],
   base: './', // important for electron to use relative paths
   server: {
     port: 5173,

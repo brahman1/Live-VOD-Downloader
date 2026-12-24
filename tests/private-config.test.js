@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { privateArgs, configText, splitSecrets, hideSecrets } = require('../electron/private-config');
 const { EventEmitter } = require('events');
-const { isLiveNow } = require('../electron/dvr');
+const { checkLive } = require('../electron/live-check');
 
 test('cookies go in a private file, never on the command line', () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'aval-test-'));
@@ -64,10 +64,10 @@ test('a proxy and its password leave the command line, whatever starts yt-dlp', 
     const proc = new EventEmitter();
     proc.stdout = new EventEmitter();
     proc.kill = () => {};
-    setImmediate(() => { proc.stdout.emit('data', Buffer.from('True\n')); proc.emit('close', 0); });
+    setImmediate(() => { proc.stdout.emit('data', Buffer.from('True|is_live|42\n')); proc.emit('close', 0); });
     return proc;
   };
-  assert.equal(await isLiveNow('yt-dlp', 'https://www.twitch.tv/someone', ['--proxy', proxy], spawnFn), true);
+  assert.deepEqual(await checkLive('yt-dlp', 'https://www.twitch.tv/someone', ['--proxy', proxy], spawnFn), { state: 'live', liveId: '42' });
   assert.ok(!started.join(' ').includes('S3cret') && !started.includes('--proxy'), 'not an argument');
   assert.ok(fileWhileRunning.includes(proxy), 'yt-dlp still gets it');
   assert.equal(fs.existsSync(started[started.indexOf('--config-locations') + 1]), false, 'and the file is gone after the check');

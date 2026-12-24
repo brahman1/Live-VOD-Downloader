@@ -178,6 +178,7 @@ class TwitchTasks {
       };
       const proc = trackRun(spawn(bin, ...ytDlpProcess(bin, args, ownGroup({ windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }))));
       this.processes.set(task.id, proc);
+      this._noteRecorder(task.id, proc);
       proc.stdout.on('data', onOutput);
       proc.stderr.on('data', (data) => { errors = (errors + data).slice(-4000); });
       proc.on('error', (error) => { errors += error.message; done(-1); });
@@ -209,7 +210,10 @@ class TwitchTasks {
     return code === 0 ? scan.result() : null;
   }
 
-  /** Sends the file through MP4 -> MPEG-TS -> FLV like a broadcast would, without writing anything. */
+  /**
+   * Sends the file through MP4 -> MPEG-TS -> FLV like a broadcast would, without writing anything.
+   * Answers once both programs have ended, whichever stops first and for whatever reason.
+   */
   _testChain(task, file, onBytes) {
     return new Promise((resolve) => {
       const bin = this.getFfmpegBin();
@@ -219,32 +223,47 @@ class TwitchTasks {
       const toFlv = spawn(bin, [...base, '-f', 'mpegts', '-i', 'pipe:0', '-c', 'copy', '-flvflags', 'no_duration_filesize', '-f', 'flv', 'pipe:1'],
         { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
       this.processes.set(task.id, toFlv);
-      const codes = [];
+      const ended = new Set();
+      let failed = false;
+      let sentAll = false;
       let problem = '';
       let tail = '';
       const watch = (data) => {
         tail = (tail + data).slice(-2000);
         if (!problem) problem = tail.split(/\r?\n/).find(line => CHAIN_ERRORS.test(line)) || '';
       };
-      const closed = (proc, other) => (code) => {
-        codes.push(code);
-        if (code !== 0) { try { other.kill(); } catch (_) { /* already gone */ } }
-        if (codes.length < 2) return;
+      const end = (proc, code) => {
+        // A program that could not start says "error", then "close": it ends once.
+        if (ended.has(proc)) return;
+        ended.add(proc);
+        if (code !== 0) failed = true;
+        if (proc === toFlv) {
+          // Stopped before the end of the file, even without an error: the rest was never tested.
+          if (!sentAll) failed = true;
+          // Nobody reads the first program any more. What it already wrote must still be taken,
+          // or its pipe stays open and its end is never announced.
+          toTs.stdout.unpipe(toFlv.stdin);
+          toTs.stdout.resume();
+        }
+        // Neither writes a file: nothing is lost by ending the other at once.
+        if (failed) for (const other of [toTs, toFlv]) if (!ended.has(other) && other.pid) other.kill('SIGKILL');
+        if (ended.size < 2) return;
         if (this.processes.get(task.id) === toFlv) this.processes.delete(task.id);
-        const ok = codes.every(c => c === 0) && !problem;
+        const ok = !failed && !problem;
         const message = problem || tail.trim().split(/\r?\n/).pop() || '';
         resolve({ ok, error: ok ? '' : message.replace(/^\[[^\]]*\]\s*/, '').slice(0, 200) });
       };
-      toTs.on('error', closed(toTs, toFlv));
-      toFlv.on('error', closed(toFlv, toTs));
-      toTs.on('close', closed(toTs, toFlv));
-      toFlv.on('close', closed(toFlv, toTs));
-      toTs.stderr.on('data', watch);
-      toFlv.stderr.on('data', watch);
+      for (const proc of [toTs, toFlv]) {
+        // Without a process number it never ran; otherwise (a signal refused) "close" still comes.
+        proc.on('error', () => { if (!proc.pid) end(proc, -1); });
+        proc.on('close', (code) => end(proc, code));
+        proc.stderr.on('data', watch);
+      }
       // When the second process stops first, the pipe breaks: its exit code tells why.
       toFlv.stdin.on('error', () => {});
       let bytes = 0;
       toTs.stdout.on('data', (data) => { bytes += data.length; onBytes(bytes); });
+      toTs.stdout.on('end', () => { sentAll = true; });
       toTs.stdout.pipe(toFlv.stdin);
     });
   }

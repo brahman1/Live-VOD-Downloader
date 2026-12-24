@@ -25,6 +25,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pauseDownload: (id) => ipcRenderer.send('pause-download', id),
   resumeDownload: (id) => ipcRenderer.send('resume-download', id),
   checkLive: (url) => ipcRenderer.invoke('check-live', url),
+  recordLive: (request) => ipcRenderer.invoke('record-live', request),
+  setTickedChannels: (urls) => ipcRenderer.send('ticked-channels', urls),
+  onWatchNow: (callback) => subscribe('watch-now', callback),
   getVideoInfo: (url, options) => ipcRenderer.invoke('get-video-info', url, options),
   selectFolder: () => ipcRenderer.invoke('select-folder'),
   getDownloadsPath: () => ipcRenderer.invoke('get-downloads-path'),
@@ -84,6 +87,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     } catch { return ''; }
   },
   openExternalUrl: (url) => ipcRenderer.invoke('open-external-url', url),
+  showReviewPrompt: () => ipcRenderer.invoke('review-prompt-show'),
+  answerReviewPrompt: (choice) => ipcRenderer.invoke('review-prompt-answer', choice),
   getTasks: () => ipcRenderer.invoke('get-tasks'),
   probeUrl: (url) => ipcRenderer.invoke('probe-url', url),
   getQueueState: () => ipcRenderer.invoke('get-queue-state'),

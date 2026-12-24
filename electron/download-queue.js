@@ -21,16 +21,20 @@ class DownloadQueue {
     this.active = new Set();
   }
 
-  enqueue(id) {
+  /** Adds an id at the end, or before the first waiting one that `before` accepts. */
+  enqueue(id, before = null) {
     if (this.active.has(id) || this.waiting.includes(id)) return false;
-    this.waiting.push(id);
+    const index = before ? this.waiting.findIndex(before) : -1;
+    this.waiting.splice(index === -1 ? this.waiting.length : index, 0, id);
     return true;
   }
 
-  /** Takes the next waiting id and gives it a slot, or returns null. */
-  startNext() {
-    if (this.active.size >= this.maxConcurrent || this.waiting.length === 0) return null;
-    const id = this.waiting.shift();
+  /** Takes the next waiting id (the next one `accepts` agrees to) and gives it a slot, or returns null. */
+  startNext(accepts = () => true) {
+    if (this.active.size >= this.maxConcurrent) return null;
+    const index = this.waiting.findIndex(accepts);
+    if (index === -1) return null;
+    const [id] = this.waiting.splice(index, 1);
     this.active.add(id);
     return id;
   }
