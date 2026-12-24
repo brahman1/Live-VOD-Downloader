@@ -162,3 +162,53 @@ test('a stopped live keeps its picture, and only its sound when "audio only" was
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** A part where two frames keep a display time hours away, as Twitch leaves them where its advert ends. */
+function strayPart(file, seconds) {
+  const clean = `${file}.clean.ts`;
+  tsPart(clean, seconds, 440);
+  const result = spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', clean, '-c', 'copy',
+    '-bsf:v', 'setts=pts=if(between(N\\,30\\,31)\\,PTS+8865/TB\\,PTS)', '-f', 'mpegts', file], { windowsHide: true });
+  assert.equal(result.status, 0, String(result.stderr));
+  fs.unlinkSync(clean);
+  // The fault is really in the file: copied as it is, it claims hours.
+  const plain = `${file}.plain.mp4`;
+  spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', file, '-c', 'copy', plain], { windowsHide: true });
+  assert.ok(duration(plain) > 3600, `the test file has no stray frame (${duration(plain)} s)`);
+  fs.unlinkSync(plain);
+}
+
+test('a frame with a display time hours away does not make the finished live claim that length', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-parts-'));
+  try {
+    // Stopped or recovered: one part, copied into its final file.
+    const part = path.join(dir, 'twitch.mp4.part');
+    strayPart(part, 4);
+    const finishes = [];
+    const manager = {
+      ...fakeManager(dir),
+      destinations: new Map(),
+      sendToWindow: () => {},
+      _finishTask: (id, status, code) => finishes.push([status, code]),
+      _waitForStableFile: async () => true,
+      _formatFileSize: proto._formatFileSize,
+    };
+    await proto._finalizeLivePart.call(manager, 'one', { livePartPath: part, options: { format: 'optimized' } }, dir);
+    for (let i = 0; i < 300 && !finishes.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(finishes, [['completed', undefined]], manager.logs.join('\n'));
+    const one = manager.destinations.get('one');
+    assert.ok(Math.abs(duration(one) - 4) < 0.6, `duration of the finished file: ${duration(one)}`);
+    assert.equal(streams(one), 'aac,audio h264,video');
+
+    // Cut by a drop: each part is copied, then they are joined.
+    const first = path.join(dir, 'drop-100.mp4.part');
+    const second = path.join(dir, 'drop-200.mp4.part');
+    strayPart(first, 3);
+    tsPart(second, 4, 880);
+    const joined = path.join(dir, 'drop_full.mp4');
+    assert.equal(await fakeManager(dir)._joinLiveParts('two', [first, second], joined), true);
+    assert.ok(Math.abs(duration(joined) - 7) < 0.6, `duration of the joined file: ${duration(joined)}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -47,6 +47,14 @@ const { NAMES_VERSION, outputTemplate, hiddenNameGuard } = require('./output-nam
 /** The extension a finished live gets: FLV, which few players open, becomes MP4. */
 const playableExt = (ext) => (!ext || /^\.flv$/i.test(ext) ? '.mp4' : ext);
 
+/**
+ * Copying a recorded live into its final file, without re-encoding. Where a stream changes
+ * source (Twitch, at the end of the opening advert), a frame or two keep the display time of
+ * the new source, hours away from their place: copied as they are, they make the file claim
+ * that length. A frame shown more than ten seconds after its turn is put back at its turn.
+ */
+const LIVE_COPY = ['-c', 'copy', '-bsf:v', 'setts=pts=if(gt(PTS-DTS\\,10/TB)\\,DTS\\,PTS)'];
+
 // A task id names temporary files and folders: letters, digits, - and _ only.
 const TASK_ID = /^[\w-]{1,64}$/;
 // The browsers yt-dlp can read cookies from ('file': a cookies.txt, 'none': no cookies).
@@ -374,7 +382,7 @@ class YtDlpManager {
       // A live .part is often MPEG-TS data despite its extension. FFmpeg detects
       // the container from content and writes a separate MP4; the source is kept
       // until validation succeeds.
-      proc = spawn(ffmpegBin, ['-y', '-i', source, '-c', 'copy', destination]);
+      proc = spawn(ffmpegBin, ['-y', '-i', source, ...LIVE_COPY, destination]);
       this.processes.set(id, proc);
     } catch (error) {
       this.sendLog(id, `Finalisation FFmpeg impossible : ${error.message}`);
@@ -1571,7 +1579,7 @@ class YtDlpManager {
     const parsed = path.parse(source);
     const destination = path.join(parsed.dir, `${parsed.name}.mp4`);
     if (fs.existsSync(destination)) return;
-    if (!await this._runFfmpeg(id, ['-y', '-i', source, '-c', 'copy', destination]) || !await this._validateMediaFile(destination)) {
+    if (!await this._runFfmpeg(id, ['-y', '-i', source, ...LIVE_COPY, destination]) || !await this._validateMediaFile(destination)) {
       try { fs.unlinkSync(destination); } catch (_) { /* never written */ }
       return;
     }
@@ -1640,7 +1648,7 @@ class YtDlpManager {
     for (const [index, source] of sources.entries()) {
       const segment = `${source.replace(/\.part$/i, '')}.join${index}.mp4`;
       segments.push(segment);
-      if (!await this._runFfmpeg(id, ['-y', '-i', source, '-c', 'copy', segment])) {
+      if (!await this._runFfmpeg(id, ['-y', '-i', source, ...LIVE_COPY, segment])) {
         this.sendLog(id, `Morceau ${index + 1} illisible ; les fichiers d'origine sont conservés.`);
         cleanup();
         return false;
