@@ -18,6 +18,7 @@ A stability release: watched channels, limits, and downloads that need a sign-in
 - The same channel written in two ways (with sharing parameters, in capitals, with or without "www") is one channel: it is counted and recorded once.
 - "Allow this time" in the browser works for every link. After the first video, the next one failed without the browser asking again.
 - Two links of the same site no longer share one cookies file, which could spoil a download still running.
+- Settings > Browser extension: the texts say what happens. The extension links to the app by itself; the pairing code is only a fallback. They still told you to generate a code.
 - A magnet link without any tracker now downloads. It stayed at 0 % for ever, because nothing told Aval where to find the first peers. Such a link is now announced to a few public trackers; a magnet link that names its own trackers is not changed.
 - "Ready for Twitch": the final check of the file always ends. It could wait for ever, and hold a place in the queue, when FFmpeg stopped early.
 - Updates: clicking "Restart & install" twice no longer starts two installations. On macOS, that could close Aval without updating it.
@@ -43,6 +44,7 @@ Une version de stabilité : chaînes surveillées, limites, et téléchargements
 - Une même chaîne écrite de deux façons (paramètres de partage, majuscules, avec ou sans « www ») est une seule chaîne : elle est comptée et enregistrée une fois.
 - « Autoriser cette fois », dans le navigateur, fonctionne pour chaque lien. Après la première vidéo, la suivante échouait sans que le navigateur redemande.
 - Deux liens du même site ne partagent plus un seul fichier de cookies, ce qui pouvait gâcher un téléchargement encore en cours.
+- Paramètres > Extension navigateur : les textes disent ce qui se passe. L'extension se relie seule à l'application ; le code d'association n'est qu'un secours. Ils demandaient encore de générer un code.
 - Un lien magnet sans aucun tracker se télécharge maintenant. Il restait à 0 % sans fin, parce que rien n'indiquait à Aval où trouver les premières sources. Un tel lien est désormais annoncé à quelques trackers publics ; un lien magnet qui nomme ses propres trackers n'est pas modifié.
 - « Prêt pour Twitch » : le contrôle final du fichier se termine toujours. Il pouvait attendre sans fin, et garder une place dans la file, quand FFmpeg s'arrêtait trop tôt.
 - Mises à jour : cliquer deux fois sur « Redémarrer et installer » ne lance plus deux installations. Sur macOS, cela pouvait fermer Aval sans le mettre à jour.
