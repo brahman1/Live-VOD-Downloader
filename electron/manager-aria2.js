@@ -8,6 +8,7 @@ const { globalOptionsFromSettings } = require('./aria2-engine');
 const { CONNECTIONS_PER_DOWNLOAD } = require('./aria2-engine');
 const { sanitizeFileName } = require('./url-router');
 const { torrentInfo } = require('./url-router');
+const { withDefaultTrackers } = require('./magnet-trackers');
 const { aria2Checksum } = require('./checksum');
 const { USER_AGENTS } = require('./user-agents');
 const { cookieSafeTarget } = require('./cookie-redirects');
@@ -116,7 +117,8 @@ class Aria2Tasks {
       const gid = options.torrentFile
         ? await this.aria2.addTorrent(options.torrentFile, { dir, pause: addedPaused })
         : isTorrent
-          ? await this.aria2.add(task.url, { dir })
+          // A magnet without any tracker gets public ones, or it would find no peer (see magnet-trackers.js).
+          ? await this.aria2.add(withDefaultTrackers(task.url), { dir })
           : await this.aria2.add(target, { dir, out, headers, connections, checksum, plainFile: true, fresh: !known });
       task.gid = gid;
       task.plainFile = !isTorrent && !options.torrentFile;
