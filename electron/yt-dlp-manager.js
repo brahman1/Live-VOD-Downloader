@@ -47,6 +47,14 @@ const { NAMES_VERSION, outputTemplate, hiddenNameGuard } = require('./output-nam
 /** The extension a finished live gets: FLV, which few players open, becomes MP4. */
 const playableExt = (ext) => (!ext || /^\.flv$/i.test(ext) ? '.mp4' : ext);
 
+/**
+ * Copying a recorded live into its final file, without re-encoding. Where a stream changes
+ * source (Twitch, at the end of the opening advert), a frame or two keep the display time of
+ * the new source, hours away from their place: copied as they are, they make the file claim
+ * that length. A frame shown more than ten seconds after its turn is put back at its turn.
+ */
+const LIVE_COPY = ['-c', 'copy', '-bsf:v', 'setts=pts=if(gt(PTS-DTS\\,10/TB)\\,DTS\\,PTS)'];
+
 // A task id names temporary files and folders: letters, digits, - and _ only.
 const TASK_ID = /^[\w-]{1,64}$/;
 // The browsers yt-dlp can read cookies from ('file': a cookies.txt, 'none': no cookies).
@@ -331,6 +339,7 @@ class YtDlpManager {
       // its final name (Windows ends them at once and leaves a .part to remux, below).
       const written = await this._finishedLiveFile(task, id);
       if (written) {
+        await this._settleLiveFrames(id, written);
         await this._stoppedLiveDone(id, task, written, 'Live finalisé');
         return;
       }
@@ -374,7 +383,7 @@ class YtDlpManager {
       // A live .part is often MPEG-TS data despite its extension. FFmpeg detects
       // the container from content and writes a separate MP4; the source is kept
       // until validation succeeds.
-      proc = spawn(ffmpegBin, ['-y', '-i', source, '-c', 'copy', destination]);
+      proc = spawn(ffmpegBin, ['-y', '-i', source, ...LIVE_COPY, destination]);
       this.processes.set(id, proc);
     } catch (error) {
       this.sendLog(id, `Finalisation FFmpeg impossible : ${error.message}`);
@@ -1571,13 +1580,84 @@ class YtDlpManager {
     const parsed = path.parse(source);
     const destination = path.join(parsed.dir, `${parsed.name}.mp4`);
     if (fs.existsSync(destination)) return;
-    if (!await this._runFfmpeg(id, ['-y', '-i', source, '-c', 'copy', destination]) || !await this._validateMediaFile(destination)) {
+    if (!await this._runFfmpeg(id, ['-y', '-i', source, ...LIVE_COPY, destination]) || !await this._validateMediaFile(destination)) {
       try { fs.unlinkSync(destination); } catch (_) { /* never written */ }
       return;
     }
     try { fs.unlinkSync(source); } catch (_) { /* still in use: both files stay */ }
     this.destinations.set(id, destination);
     this.sendToWindow('download-destination', { id, dest: destination });
+  }
+
+  /**
+   * What FFprobe prints for a file, as text; empty when it cannot be asked. `stop` is shown the
+   * new whole lines as they come and may end it early. Never a line still being received: half
+   * a number reads as another number.
+   */
+  _probe(args, stop) {
+    return new Promise((resolve) => {
+      let proc;
+      try {
+        proc = spawn(this.getFfprobeBin(), ['-v', 'error', ...args], { windowsHide: true });
+      } catch (_) {
+        resolve('');
+        return;
+      }
+      let output = '';
+      let stopped = false;
+      let pending = '';
+      proc.stdout.on('data', (data) => {
+        if (stopped) return;
+        output += data.toString();
+        if (!stop) return;
+        const lines = (pending + data.toString()).split(/\r?\n/);
+        pending = lines.pop();
+        if (lines.length && stop(lines.join('\n'))) {
+          stopped = true;
+          try { proc.kill(); } catch (_) { /* already ended */ }
+        }
+      });
+      proc.on('error', () => resolve(''));
+      proc.on('close', () => resolve(output));
+    });
+  }
+
+  /**
+   * Whether a recorded live claims more than it holds: its header announces over ten seconds
+   * more than its longest track (what a stray frame leaves in an MP4 closed by yt-dlp), or a
+   * frame is shown more than ten seconds after its turn.
+   */
+  async _liveTimesOff(file) {
+    const numbers = (await this._probe(['-show_entries', 'format=duration:stream=duration', '-of', 'default=nw=1', file]))
+      .split(/\r?\n/).map(line => line.match(/^duration=([\d.]+)$/)).filter(Boolean).map(match => Number(match[1]));
+    // FFprobe prints the tracks first, the whole file last.
+    if (numbers.length > 1 && numbers[numbers.length - 1] - Math.max(...numbers.slice(0, -1)) > 10) return true;
+    const stray = (text) => text.split(/\r?\n/).some((line) => {
+      const [pts, dts] = line.split(',').map(Number);
+      return pts - dts > 10;
+    });
+    let found = false;
+    await this._probe(['-select_streams', 'v:0', '-show_entries', 'packet=pts_time,dts_time', '-of', 'csv=p=0', file],
+      (lines) => (found = stray(lines)));
+    return found;
+  }
+
+  /**
+   * A live file that yt-dlp closed by itself (stopped on macOS or Linux, or ended on its own)
+   * was not copied by Aval: what a stray frame left is still in it. It is then copied once, and
+   * replaced only when the copy is a valid video that claims its real length.
+   */
+  async _settleLiveFrames(id, file) {
+    if (!/\.mp4$/i.test(file) || !await this._liveTimesOff(file)) return;
+    const parsed = path.parse(file);
+    const settled = path.join(parsed.dir, `${parsed.name}.settled.mp4`);
+    if (await this._runFfmpeg(id, ['-y', '-i', file, ...LIVE_COPY, settled]) && await this._validateMediaFile(settled) && !await this._liveTimesOff(settled)) {
+      try {
+        fs.renameSync(settled, file);
+        return;
+      } catch (_) { /* the original is in use: it stays as it is */ }
+    }
+    try { fs.unlinkSync(settled); } catch (_) { /* never written */ }
   }
 
   _rememberLivePart(task) {
@@ -1640,7 +1720,7 @@ class YtDlpManager {
     for (const [index, source] of sources.entries()) {
       const segment = `${source.replace(/\.part$/i, '')}.join${index}.mp4`;
       segments.push(segment);
-      if (!await this._runFfmpeg(id, ['-y', '-i', source, '-c', 'copy', segment])) {
+      if (!await this._runFfmpeg(id, ['-y', '-i', source, ...LIVE_COPY, segment])) {
         this.sendLog(id, `Morceau ${index + 1} illisible ; les fichiers d'origine sont conservés.`);
         cleanup();
         return false;

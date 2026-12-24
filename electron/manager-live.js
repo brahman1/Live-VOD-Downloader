@@ -183,6 +183,7 @@ class LiveTasks {
       this.destinations.set(id, file);
       this.sendToWindow('download-destination', { id, dest: file });
       if (/\.flv$/i.test(file)) await this._liveToMp4(id, file);
+      await this._settleLiveFrames(id, this.destinations.get(id) || file);
       // The size shown is the kept file's: the last one read may date from before a forced
       // close, while the recorder left running went on writing.
       try {

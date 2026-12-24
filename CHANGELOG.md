@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.11
+
+### Fixed
+- A recorded Twitch live no longer claims a length of several hours for a few minutes of video. Where the stream changes source, typically at the end of the opening advert, a frame or two kept a display time hours away, and the finished file took it as its length. The content was complete; only the length shown and the seek bar were wrong.
+
+---
+
+## 1.7.11 (français)
+
+### Corrigé
+- Un live Twitch enregistré n'annonce plus plusieurs heures pour quelques minutes de vidéo. Là où le flux change de source, en général à la fin de la publicité d'ouverture, une ou deux images gardaient une heure d'affichage décalée de plusieurs heures, et le fichier final la prenait pour sa durée. Le contenu était complet ; seules la durée affichée et la barre de lecture étaient fausses.
+
+---
+
 ## 1.7.10
 
 A stability release: watched channels, limits, and downloads that need a sign-in.

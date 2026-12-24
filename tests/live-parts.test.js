@@ -28,6 +28,9 @@ function fakeManager(dir) {
     _rememberLivePart: proto._rememberLivePart,
     _stoppedLiveDone: proto._stoppedLiveDone,
     _liveToAudio: proto._liveToAudio,
+    _probe: proto._probe,
+    _liveTimesOff: proto._liveTimesOff,
+    _settleLiveFrames: proto._settleLiveFrames,
   };
 }
 
@@ -158,6 +161,87 @@ test('a stopped live keeps its picture, and only its sound when "audio only" was
     assert.equal(audio.shown, proto._formatFileSize(fs.statSync(audio.file).size));
     assert.equal(video.shown, proto._formatFileSize(fs.statSync(video.file).size));
     assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith('audio')), [path.basename(audio.file)], 'no video left beside it');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** A part where two frames keep a display time hours away, as Twitch leaves them where its advert ends. */
+function strayPart(file, seconds) {
+  const clean = `${file}.clean.ts`;
+  tsPart(clean, seconds, 440);
+  const result = spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', clean, '-c', 'copy',
+    '-bsf:v', 'setts=pts=if(between(N\\,30\\,31)\\,PTS+8865/TB\\,PTS)', '-f', 'mpegts', file], { windowsHide: true });
+  assert.equal(result.status, 0, String(result.stderr));
+  fs.unlinkSync(clean);
+  // The fault is really in the file. (Copied as it is, FFmpeg 6 makes it claim hours; FFmpeg 8 no longer does.)
+  const times = spawnSync(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time,dts_time', '-of', 'csv=p=0', file], { encoding: 'utf8' }).stdout;
+  const stray = times.split(/\r?\n/).filter(line => { const [pts, dts] = line.split(',').map(Number); return pts - dts > 10; });
+  assert.equal(stray.length, 2, 'the test file has no stray frame');
+}
+
+test('a frame with a display time hours away does not make the finished live claim that length', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-parts-'));
+  try {
+    // Stopped or recovered: one part, copied into its final file.
+    const part = path.join(dir, 'twitch.mp4.part');
+    strayPart(part, 4);
+    const finishes = [];
+    const manager = {
+      ...fakeManager(dir),
+      destinations: new Map(),
+      sendToWindow: () => {},
+      _finishTask: (id, status, code) => finishes.push([status, code]),
+      _waitForStableFile: async () => true,
+      _formatFileSize: proto._formatFileSize,
+    };
+    await proto._finalizeLivePart.call(manager, 'one', { livePartPath: part, options: { format: 'optimized' } }, dir);
+    for (let i = 0; i < 300 && !finishes.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(finishes, [['completed', undefined]], manager.logs.join('\n'));
+    const one = manager.destinations.get('one');
+    assert.ok(Math.abs(duration(one) - 4) < 0.6, `duration of the finished file: ${duration(one)}`);
+    assert.equal(streams(one), 'aac,audio h264,video');
+
+    // Stopped on macOS or Linux: yt-dlp closed the MP4 itself, with the stray frames in it.
+    const own = path.join(dir, 'own.mp4');
+    strayPart(`${own}.ts`, 4);
+    assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', `${own}.ts`, '-c', 'copy', own], { windowsHide: true }).status, 0);
+    fs.unlinkSync(`${own}.ts`);
+    assert.equal(await proto._liveTimesOff.call(manager, own), true, 'the plain copy keeps the stray frames');
+    finishes.length = 0;
+    manager._finishedLiveFile = proto._finishedLiveFile;
+    await proto._finalizeLivePart.call(manager, 'own', { livePartPath: `${own}.part`, options: { format: 'optimized' } }, dir);
+    for (let i = 0; i < 300 && !finishes.length; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(finishes, [['completed', undefined]], manager.logs.join('\n'));
+    assert.equal(manager.destinations.get('own'), own, 'the file keeps its name');
+    assert.equal(await proto._liveTimesOff.call(manager, own), false, 'the frames are back at their turn');
+    assert.ok(Math.abs(duration(own) - 4) < 0.6, `duration of the file yt-dlp closed: ${duration(own)}`);
+    assert.equal(streams(own), 'aac,audio h264,video');
+    assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith('own')), ['own.mp4'], 'no copy left beside it');
+
+    // Cut by a drop: each part is copied, then they are joined.
+    const first = path.join(dir, 'drop-100.mp4.part');
+    const second = path.join(dir, 'drop-200.mp4.part');
+    strayPart(first, 3);
+    tsPart(second, 4, 880);
+    const joined = path.join(dir, 'drop_full.mp4');
+    assert.equal(await fakeManager(dir)._joinLiveParts('two', [first, second], joined), true);
+    assert.ok(Math.abs(duration(joined) - 7) < 0.6, `duration of the joined file: ${duration(joined)}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a long healthy live is never taken for one with stray frames', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-parts-'));
+  try {
+    // Long enough for FFprobe to answer in several pieces: a line cut in two must not count.
+    const file = path.join(dir, 'long.mp4');
+    const made = spawnSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=32x32:rate=30:duration=1500',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-bf', '2', file], { windowsHide: true });
+    assert.equal(made.status, 0, String(made.stderr).slice(-300));
+    const manager = fakeManager(dir);
+    for (let i = 0; i < 6; i++) assert.equal(await manager._liveTimesOff(file), false, `read ${i + 1}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
