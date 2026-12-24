@@ -171,11 +171,10 @@ function strayPart(file, seconds) {
     '-bsf:v', 'setts=pts=if(between(N\\,30\\,31)\\,PTS+8865/TB\\,PTS)', '-f', 'mpegts', file], { windowsHide: true });
   assert.equal(result.status, 0, String(result.stderr));
   fs.unlinkSync(clean);
-  // The fault is really in the file: copied as it is, it claims hours.
-  const plain = `${file}.plain.mp4`;
-  spawnSync(ffmpeg, ['-v', 'error', '-y', '-i', file, '-c', 'copy', plain], { windowsHide: true });
-  assert.ok(duration(plain) > 3600, `the test file has no stray frame (${duration(plain)} s)`);
-  fs.unlinkSync(plain);
+  // The fault is really in the file. (Copied as it is, FFmpeg 6 makes it claim hours; FFmpeg 8 no longer does.)
+  const times = spawnSync(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time,dts_time', '-of', 'csv=p=0', file], { encoding: 'utf8' }).stdout;
+  const stray = times.split(/\r?\n/).filter(line => { const [pts, dts] = line.split(',').map(Number); return pts - dts > 10; });
+  assert.equal(stray.length, 2, 'the test file has no stray frame');
 }
 
 test('a frame with a display time hours away does not make the finished live claim that length', async () => {
