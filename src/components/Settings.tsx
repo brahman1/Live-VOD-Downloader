@@ -388,7 +388,7 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
         <span role="status" className="flex flex-wrap gap-2">
           <Tag tone={status?.port ? 'ok' : 'err'}>{status?.port ? t('BRIDGE_LISTENING').replace('{port}', String(status.port)) : t('BRIDGE_OFF')}</Tag>
           {linkedBrowsers > 0
-            ? <Tag tone="accent">{t('BRIDGE_LINKED').replace('{n}', String(linkedBrowsers))}</Tag>
+            ? <Tag tone="accent">{t(linkedBrowsers > 1 ? 'BRIDGE_LINKED_MANY' : 'BRIDGE_LINKED').replace('{n}', String(linkedBrowsers))}</Tag>
             : <Tag tone={status?.paired ? 'accent' : 'muted'}>{status?.paired ? t('BRIDGE_PAIRED') : t('BRIDGE_NOT_PAIRED')}</Tag>}
         </span>
         <span className="flex-1" />
