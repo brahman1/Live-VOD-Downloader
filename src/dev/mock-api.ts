@@ -58,7 +58,7 @@ const fixed: Record<string, unknown> = {
   getDownloadsPath: async () => DIR,
   getFileChoices: async () => [],
   getAccounts: async () => [],
-  getBridgeStatus: async () => ({ port: 5123, paired: false }),
+  getBridgeStatus: async () => ({ port: 5123, paired: false, known: false }),
   probeUrl: async () => ({ kind: 'media' }),
   // One sample channel is live, to show the state in the list of channels.
   checkLive: async (url: string) => (/novaplays/.test(url) ? (recordingNova ? { state: 'recording', id: liveId } : { state: 'live', liveId: 'n1' }) : { state: 'offline' }),

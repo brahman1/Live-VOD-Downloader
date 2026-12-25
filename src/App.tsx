@@ -73,7 +73,7 @@ declare global {
       revokeBridge: () => Promise<BridgeStatus>;
       getAccounts: () => Promise<AccountStatus[]>;
       nativeStatus?: () => Promise<{ browsers: number; shared?: number }>;
-      onNativeStatus?: (callback: (status: { browsers: number }) => void) => () => void;
+      onNativeStatus?: (callback: (status: { browsers: number; seen?: boolean }) => void) => () => void;
       browserSession?: (url: string) => Promise<{ file?: string; error?: string }>;
       cookieSources?: () => Promise<{ firefox: boolean }>;
       signInAccount: (site: AccountStatus['site']) => Promise<SignInResult>;
@@ -254,8 +254,8 @@ export default function App() {
   }, []);
   const extensionNowLinked = useCallback(() => { setExtensionLinked(true); setExtensionMissing(false); }, []);
   // A browser that links while the proposal is closed: the reminder has nothing left to say.
-  useEffect(() => (window.electronAPI as any)?.onNativeStatus?.((status: { browsers: number }) => {
-    if (status?.browsers > 0) setExtensionMissing(false);
+  useEffect(() => (window.electronAPI as any)?.onNativeStatus?.((status: { browsers: number; seen?: boolean }) => {
+    if (status?.browsers > 0 || status?.seen) setExtensionMissing(false);
   }), []);
   const answerReview = useCallback((choice: ReviewChoice) => {
     setReviewAsk(false);

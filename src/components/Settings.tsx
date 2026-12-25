@@ -342,12 +342,12 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
       setNow(Date.now());
       window.electronAPI?.getBridgeStatus?.().then((next) => {
         setStatus(next);
-        if (next.paired && !status?.paired) setPairing(null);
+        if (next.known && !status?.known) setPairing(null);
       }).catch(() => {});
       if (Date.now() > pairing.expiresAt) setPairing(null);
     }, 1000);
     return () => clearInterval(timer);
-  }, [pairing, status?.paired]);
+  }, [pairing, status?.known]);
 
   const generate = async () => {
     const code = await window.electronAPI?.createPairingCode?.();
@@ -372,7 +372,7 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
   const [linkedBrowsers, setLinkedBrowsers] = useState(0);
   useEffect(() => {
     window.electronAPI?.nativeStatus?.().then(result => setLinkedBrowsers(result.browsers)).catch(() => {});
-    return window.electronAPI?.onNativeStatus?.(result => setLinkedBrowsers(result.browsers));
+    return window.electronAPI?.onNativeStatus?.((result) => { setLinkedBrowsers(result.browsers); refresh(); });
   }, []);
 
   return (
@@ -382,19 +382,19 @@ function BrowserExtensionSettings({ t }: Pick<SettingsProps, 't'>) {
           <Tag tone={status?.port ? 'ok' : 'err'}>{status?.port ? t('BRIDGE_LISTENING').replace('{port}', String(status.port)) : t('BRIDGE_OFF')}</Tag>
           {linkedBrowsers > 0
             ? <Tag tone="accent">{t(linkedBrowsers > 1 ? 'BRIDGE_LINKED_MANY' : 'BRIDGE_LINKED').replace('{n}', String(linkedBrowsers))}</Tag>
-            : <Tag tone={status?.paired ? 'accent' : 'muted'}>{status?.paired ? t('BRIDGE_PAIRED') : t('BRIDGE_NOT_PAIRED')}</Tag>}
+            : <Tag tone={status?.known ? 'accent' : 'muted'}>{status?.known ? t('BRIDGE_PAIRED') : t('BRIDGE_NOT_PAIRED')}</Tag>}
         </span>
         <span className="flex-1" />
-        {!pairing && status?.paired && linkedBrowsers === 0 && <Button onClick={revoke}>{t('BRIDGE_REVOKE')}</Button>}
-        {!pairing && linkedBrowsers === 0 && <Button onClick={generate} disabled={!status?.port}>{status?.paired ? t('BRIDGE_PAIR_ANOTHER') : t('BRIDGE_GENERATE')}</Button>}
+        {!pairing && status?.known && linkedBrowsers === 0 && <Button onClick={revoke}>{t('BRIDGE_REVOKE')}</Button>}
+        {!pairing && linkedBrowsers === 0 && <Button onClick={generate} disabled={!status?.port}>{status?.known ? t('BRIDGE_PAIR_ANOTHER') : t('BRIDGE_GENERATE')}</Button>}
       </div>
       {linkedBrowsers > 0 && <p className="px-3.5 pb-2.5 text-xs text-ink2">{t('BRIDGE_LINKED_DESC')}</p>}
       {folder && (
         <div className="px-3.5 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="flex-1 min-w-48 text-xs text-ink2">{t(linkedBrowsers > 0 || status?.paired ? 'EXT_INSTALL_MORE_DESC' : 'EXT_INSTALL_DESC')}</p>
-            <Button variant={linkedBrowsers > 0 || status?.paired ? 'secondary' : 'primary'} onClick={() => setShowInstall(value => !value)} aria-expanded={showInstall}>
-              {t(linkedBrowsers > 0 || status?.paired ? 'EXT_INSTALL_MORE' : 'EXT_INSTALL')}
+            <p className="flex-1 min-w-48 text-xs text-ink2">{t(linkedBrowsers > 0 || status?.known ? 'EXT_INSTALL_MORE_DESC' : 'EXT_INSTALL_DESC')}</p>
+            <Button variant={linkedBrowsers > 0 || status?.known ? 'secondary' : 'primary'} onClick={() => setShowInstall(value => !value)} aria-expanded={showInstall}>
+              {t(linkedBrowsers > 0 || status?.known ? 'EXT_INSTALL_MORE' : 'EXT_INSTALL')}
             </Button>
           </div>
           {showInstall && <div className="mt-3"><ExtensionInstall t={t} /></div>}

@@ -174,7 +174,10 @@ export interface BrowserLinks {
 
 export interface BridgeStatus {
   port: number | null;
+  /** A token exists. On a Mac one is made for Safari before any extension is there. */
   paired: boolean;
+  /** A browser has shown it has the extension: what the screens go by. */
+  known: boolean;
 }
 
 /** An account signed in from the app (electron/site-login.js). */

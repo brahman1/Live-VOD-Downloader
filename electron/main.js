@@ -405,12 +405,7 @@ ipcMain.handle('extension-install', (_event, action, id) => {
   const dir = extensionDir();
   const ready = fs.existsSync(path.join(dir, 'manifest.json'));
   const browsers = ready ? browserInstall.findBrowsers() : [];
-  // Linked now, or before: it is remembered, so a closed browser does not bring the proposal back.
-  const linked = browserInstall.extensionKnown({
-    connected: nativeBridge ? nativeBridge.connected().length : 0,
-    seen: store.get('extension_seen', false) === true,
-    paired: Boolean(bridge && bridge.isPaired()),
-  });
+  const linked = extensionIsKnown();
   if (action === 'open') {
     if (!ready || typeof id !== 'string') return { success: false };
     // A browser whose store lists the extension is opened on that page; the others get the
@@ -422,17 +417,34 @@ ipcMain.handle('extension-install', (_event, action, id) => {
   return { success: ready, path: dir, linked, browsers: browsers.map(browser => ({ id: browser.id, name: browser.name, store: browser.store, direct: browser.direct })) };
 });
 
+/**
+ * Linked now, or before: it is remembered, so a closed browser does not bring the proposal back.
+ * The settings show the same answer: on a Mac a token exists before any extension (Safari's).
+ */
+function extensionIsKnown() {
+  return browserInstall.extensionKnown({
+    connected: nativeBridge ? nativeBridge.connected().length : 0,
+    seen: store.get('extension_seen', false) === true,
+    paired: Boolean(bridge && bridge.isPaired()),
+  });
+}
+
 // Browser extension pairing: a short one-time code typed in the extension popup.
 ipcMain.handle('bridge-status', () => ({
   port: bridge ? bridge.port : null,
   paired: bridge ? bridge.isPaired() : false,
+  known: extensionIsKnown(),
 }));
 ipcMain.handle('bridge-pairing-code', () => (bridge ? bridge.createPairingCode() : null));
 /** A browser has shown it has the extension: kept, so the app stops proposing it. */
 function extensionSeen() {
-  if (store.get('extension_seen', false) !== true) store.set('extension_seen', true);
+  if (store.get('extension_seen', false) === true) return;
+  store.set('extension_seen', true);
+  // An extension that came by the bridge alone (Safari, a pairing code) opens no native
+  // channel: the window is told here, so the reminder leaves without waiting for a restart.
+  sendToRenderer('native-status', nativeStatus());
 }
-const nativeStatus = () => ({ browsers: nativeBridge ? nativeBridge.connected().length : 0, shared: sharedSessions.size });
+const nativeStatus = () => ({ browsers: nativeBridge ? nativeBridge.connected().length : 0, shared: sharedSessions.size, seen: store.get('extension_seen', false) === true });
 ipcMain.handle('native-status', () => nativeStatus());
 
 // When a link needs an account: the session of a browser where the user is signed in,
@@ -453,10 +465,12 @@ ipcMain.handle('browser-session', async (_event, url) => {
 
 ipcMain.handle('bridge-revoke', () => {
   if (bridge) bridge.revoke();
+  // No browser is linked any more: the app proposes the extension again.
+  store.set('extension_seen', false);
   // Extensions on the native channel are Aval's own: they get the new token at once.
   if (nativeBridge) nativeBridge.refresh();
   if (safariPairing) safariPairing.refresh();
-  return { port: bridge ? bridge.port : null, paired: false };
+  return { port: bridge ? bridge.port : null, paired: false, known: false };
 });
 
 ipcMain.handle('set-settings', (_event, patch) => {

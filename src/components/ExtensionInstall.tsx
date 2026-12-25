@@ -8,8 +8,8 @@ type Info = { success: boolean; path?: string; linked?: boolean; browsers?: Brow
 type InstallApi = {
   extensionInstall?: (action?: 'open', id?: string) => Promise<Info>;
   extensionFolder?: (action?: 'open' | 'copy' | 'copy-address') => Promise<{ success: boolean; path?: string }>;
-  nativeStatus?: () => Promise<{ browsers: number }>;
-  onNativeStatus?: (callback: (status: { browsers: number }) => void) => () => void;
+  nativeStatus?: () => Promise<{ browsers: number; seen?: boolean }>;
+  onNativeStatus?: (callback: (status: { browsers: number; seen?: boolean }) => void) => () => void;
 };
 const api = () => (window as unknown as { electronAPI?: InstallApi }).electronAPI;
 
@@ -31,17 +31,21 @@ export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: 
   const before = useRef(0);
   const count = useRef(0);
   const started = useRef(false);
+  // The same for an extension that shows itself by the bridge alone (Safari, a pairing code).
+  const seen = useRef(false);
+  const seenBefore = useRef(false);
   // An extension installed before links a few seconds after the app opens: nothing to propose then.
   const already = useRef(onAlreadyLinked);
   already.current = onAlreadyLinked;
 
   useEffect(() => {
     api()?.extensionInstall?.().then(setInfo).catch(() => setInfo({ success: false }));
-    api()?.nativeStatus?.().then(status => { count.current = status.browsers; }).catch(() => {});
+    api()?.nativeStatus?.().then(status => { count.current = status.browsers; seen.current = status.seen === true; }).catch(() => {});
     return api()?.onNativeStatus?.((status) => {
       count.current = status.browsers;
-      if (!started.current) { if (status.browsers > 0) already.current?.(); return; }
-      if (status.browsers > before.current) setLinkedNow(true);
+      seen.current = status.seen === true;
+      if (!started.current) { if (status.browsers > 0 || seen.current) already.current?.(); return; }
+      if (status.browsers > before.current || (seen.current && !seenBefore.current)) setLinkedNow(true);
     });
   }, []);
   useEffect(() => {
@@ -51,6 +55,7 @@ export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: 
   const start = async (browser: Browser) => {
     started.current = true;
     before.current = count.current;
+    seenBefore.current = seen.current;
     setLinkedNow(false);
     setChosen(browser);
     const result = await api()?.extensionInstall?.('open', browser.id).catch(() => null);
