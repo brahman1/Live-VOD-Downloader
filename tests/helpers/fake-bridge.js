@@ -10,10 +10,12 @@ const { bridgeProof } = require('../../electron/bridge-server');
  * @returns {{fetch: Function, posts: Array}} `fetch` for the script's context; `posts` lists
  * what the app received: { route, authorized, body, bearer }.
  */
-function fakeApp({ token, port = 9090, up = () => true, old = false, answer = () => ({ success: true }), version = '1.7.7', language = 'en' }) {
+function fakeApp({ token: given, port = 9090, up = () => true, old = false, answer = () => ({ success: true }), version = '1.7.7', language = 'en' }) {
   const posts = [];
   const challenges = new Set();
   const fetch = async (url, options = {}) => {
+    // A function gives the token of the moment: the app may change it ("Unpair all browsers").
+    const token = typeof given === 'function' ? given() : given;
     const parsed = new URL(url);
     if (!up() || Number(parsed.port) !== port) throw new Error('refused');
     const header = (options.headers || {}).Authorization || '';

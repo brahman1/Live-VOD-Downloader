@@ -141,7 +141,9 @@ function safeEqual(a, b) {
  * - Requests never start a download by themselves: the app asks the user.
  */
 class BridgeServer {
-  constructor({ getToken, setToken, version = '', getLanguage = () => '', onIntercept, onLinks, onSession = () => {}, log = () => {}, decisionWaitMs = DECISION_WAIT_MS }) {
+  constructor({ getToken, setToken, version = '', getLanguage = () => '', onIntercept, onLinks, onSession = () => {}, onExtension = () => {}, log = () => {}, decisionWaitMs = DECISION_WAIT_MS }) {
+    // Told each time an extension shows it holds the pairing: a browser really has it.
+    this.onExtension = onExtension;
     this.decisionWaitMs = decisionWaitMs;
     this.getToken = getToken;
     this.getLanguage = getLanguage;
@@ -270,6 +272,7 @@ class BridgeServer {
       token = crypto.randomBytes(32).toString('hex');
       this.setToken(token);
     }
+    this.onExtension();
     return { status: 200, body: { success: true, token } };
   }
 
@@ -292,15 +295,19 @@ class BridgeServer {
     if ((req.method === 'GET' || req.method === 'POST') && path === '/ping') {
       // The language lets the extension speak like the app; it says nothing about the user.
       const proof = this._proofForExtension(new URLSearchParams(query).get('n'));
+      const paired = this._authorized(req);
+      if (paired) this.onExtension();
       return send(200, {
-        app: APP_ID, version: this.version, language: this.getLanguage(), paired: this._authorized(req),
+        app: APP_ID, version: this.version, language: this.getLanguage(), paired,
         // For extensions 3.5 and later (see _proofForExtension): they send the token nowhere.
         ...(proof ? { proof, challenge: this._newChallenge() } : {}),
       });
     }
-    if (req.method !== 'POST' || !['/pair', '/intercept', '/links', '/session', '/decision'].includes(path)) return send(404, { success: false });
+    if (req.method !== 'POST' || !['/pair', '/hello', '/intercept', '/links', '/session', '/decision'].includes(path)) return send(404, { success: false });
     const signed = path !== '/pair' && this._signed(req);
     if (path !== '/pair' && !signed && !this._authorized(req)) return send(401, { success: false, error: 'NOT_PAIRED' });
+    // The token itself was shown. A signed request has proved nothing yet: see below.
+    if (path !== '/pair' && !signed) this.onExtension();
 
     const limit = path === '/links' ? MAX_LINKS_BODY : path === '/session' ? MAX_SESSION_BODY : MAX_SMALL_BODY;
     if (Number.parseInt(req.headers['content-length'] || '0', 10) > limit) return send(413, { success: false });
@@ -319,6 +326,7 @@ class BridgeServer {
       if (res.writableEnded) return;
       const body = Buffer.concat(chunks);
       if (signed && !this._signedBy(signed, path, body)) return send(401, { success: false, error: 'NOT_PAIRED' });
+      if (signed) this.onExtension();
       let data;
       try {
         data = JSON.parse(body.toString('utf8'));
@@ -331,6 +339,8 @@ class BridgeServer {
           const result = this._pair(data.code);
           return send(result.status, result.body);
         }
+        // An extension saying it is there and paired: nothing else is asked.
+        if (path === '/hello') return send(200, { success: true });
         if (path === '/intercept') {
           this.onIntercept(sanitizeIntercept(data));
         } else if (path === '/session') {

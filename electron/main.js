@@ -19,7 +19,7 @@ const { NativeBridge, toNetscape, cleanCookies } = require('./native-bridge');
 const { SafariPairing, SharedSessions } = require('./safari-link');
 const { lendSession } = require('./lent-sessions');
 const macUpdate = require('./mac-update');
-const { installNativeHost, isAllowedCaller } = require('./native-setup');
+const { installNativeHost, isAllowedCaller, shippedExtension } = require('./native-setup');
 const { setupDesktopIntegration } = require('./desktop-integration');
 const { ReviewPrompt } = require('./review-prompt');
 const { License } = require('./license');
@@ -39,6 +39,7 @@ const { oldestRunStart, runCount } = require('./yt-dlp-runs');
 const { markFromInternet, isRisky } = require('./web-mark');
 const { ApprovedPaths } = require('./approved-paths');
 const { guardIpc, fromMainFrame } = require('./ipc-guard');
+const browserInstall = require('./browser-install');
 
 // The installed app does not start with debugging switches: they would let anyone drive it from
 // outside (the licence included). Development runs keep them.
@@ -363,12 +364,14 @@ ipcMain.handle('get-settings', () => getSettings());
 // on the user's own action, so the app shows where it is and how to load it.
 const bundledExtensionDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '../dist-extension/app'));
 /**
- * macOS: the browser's folder picker cannot open a folder inside Aval.app, so the extension is
- * kept up to date in the app's data folder and loaded from there (same place after updates).
+ * macOS: the browser's folder picker cannot open a folder inside Aval.app. Linux: an AppImage
+ * is mounted at a new place each time it starts, and a browser loads the extension from where
+ * it was picked. So on both the extension is kept up to date in the app's data folder and
+ * loaded from there (same place after updates). Windows installs to a place that stays.
  */
 function extensionDir() {
   const bundled = bundledExtensionDir();
-  if (process.platform !== 'darwin' || !app.isPackaged) return bundled;
+  if (process.platform === 'win32' || !app.isPackaged) return bundled;
   const copy = path.join(appDataPath, 'browser-extension');
   // Refreshed once per app version (the copy then matches the app that answers it).
   const stampFile = path.join(appDataPath, 'browser-extension.version');
@@ -395,13 +398,53 @@ ipcMain.handle('extension-folder', (_event, action) => {
   return { success: true, path: dir };
 });
 
+// Installing the extension shipped with the app, with the user's hand on the last gestures: the
+// app lists the browsers that can take it, then for the one chosen copies the address of the
+// extensions page and starts the browser (browser-install.js says what it cannot and never does).
+ipcMain.handle('extension-install', (_event, action, id) => {
+  const dir = extensionDir();
+  const ready = fs.existsSync(path.join(dir, 'manifest.json'));
+  const browsers = ready ? browserInstall.findBrowsers() : [];
+  const linked = extensionIsKnown();
+  if (action === 'open') {
+    if (!ready || typeof id !== 'string') return { success: false };
+    // A browser whose store lists the extension is opened on that page; the others get the
+    // address of their extensions page to paste.
+    const store = (browsers.find(browser => browser.id === id) || {}).store;
+    clipboard.writeText(store || browserInstall.EXTENSIONS_PAGE);
+    return { success: browserInstall.openBrowser(id, { browsers }), path: dir };
+  }
+  return { success: ready, path: dir, linked, browsers: browsers.map(browser => ({ id: browser.id, name: browser.name, store: browser.store, direct: browser.direct })) };
+});
+
+/**
+ * Linked now, or before: it is remembered, so a closed browser does not bring the proposal back.
+ * The settings show the same answer: on a Mac a token exists before any extension (Safari's).
+ */
+function extensionIsKnown() {
+  return browserInstall.extensionKnown({
+    connected: nativeBridge ? nativeBridge.connected().length : 0,
+    seen: store.get('extension_seen', false) === true,
+    paired: Boolean(bridge && bridge.isPaired()),
+  });
+}
+
 // Browser extension pairing: a short one-time code typed in the extension popup.
 ipcMain.handle('bridge-status', () => ({
   port: bridge ? bridge.port : null,
   paired: bridge ? bridge.isPaired() : false,
+  known: extensionIsKnown(),
 }));
 ipcMain.handle('bridge-pairing-code', () => (bridge ? bridge.createPairingCode() : null));
-const nativeStatus = () => ({ browsers: nativeBridge ? nativeBridge.connected().length : 0, shared: sharedSessions.size });
+/** A browser has shown it has the extension: kept, so the app stops proposing it. */
+function extensionSeen() {
+  if (store.get('extension_seen', false) === true) return;
+  store.set('extension_seen', true);
+  // An extension that came by the bridge alone (Safari, a pairing code) opens no native
+  // channel: the window is told here, so the reminder leaves without waiting for a restart.
+  sendToRenderer('native-status', nativeStatus());
+}
+const nativeStatus = () => ({ browsers: nativeBridge ? nativeBridge.connected().length : 0, shared: sharedSessions.size, seen: store.get('extension_seen', false) === true });
 ipcMain.handle('native-status', () => nativeStatus());
 
 // When a link needs an account: the session of a browser where the user is signed in,
@@ -422,10 +465,13 @@ ipcMain.handle('browser-session', async (_event, url) => {
 
 ipcMain.handle('bridge-revoke', () => {
   if (bridge) bridge.revoke();
+  // No browser is linked any more: the app proposes the extension again.
+  store.set('extension_seen', false);
   // Extensions on the native channel are Aval's own: they get the new token at once.
   if (nativeBridge) nativeBridge.refresh();
   if (safariPairing) safariPairing.refresh();
-  return { port: bridge ? bridge.port : null, paired: false };
+  // A browser on the native channel is still there, and has the new token already.
+  return { port: bridge ? bridge.port : null, paired: bridge ? bridge.isPaired() : false, known: extensionIsKnown() };
 });
 
 ipcMain.handle('set-settings', (_event, patch) => {
@@ -812,6 +858,7 @@ app.whenReady().then(async () => {
     version: app.getVersion(),
     getLanguage: () => getSettings().language,
     log: (message) => console.log(`[Bridge] ${message}`),
+    onExtension: extensionSeen,
     onIntercept: (data) => {
       console.log(`[Bridge] ${data.mode} stream request from the extension.`);
       sendToRenderer('extension-intercept', data);
@@ -846,9 +893,12 @@ app.whenReady().then(async () => {
       nativeBridge = new NativeBridge({
         dir,
         isAllowedCaller,
-        getPairing: () => ({ token: bridge.tokenForExtension(), port: bridge.port, version: app.getVersion(), language: getSettings().language }),
+        getPairing: (caller) => ({ token: bridge.tokenForExtension(), port: bridge.port, version: app.getVersion(), language: getSettings().language, ...shippedExtension(caller, extensionDir()) }),
         log: (message) => console.log(`[Native] ${message}`),
-        onChange: () => sendToRenderer('native-status', nativeStatus()),
+        onChange: () => {
+          if (nativeBridge && nativeBridge.connected().length) extensionSeen();
+          sendToRenderer('native-status', nativeStatus());
+        },
       });
       // macOS: the extension in Safari pairs through the App Group (see safari-link.js).
       safariPairing = new SafariPairing({

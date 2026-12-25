@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { ClipboardPaste, X, Power, ArrowUpCircle, Loader2 } from 'lucide-react';
+import { ClipboardPaste, X, Power, ArrowUpCircle, Loader2, Puzzle } from 'lucide-react';
 import AddBar from './components/AddBar';
 import BatchAdd from './components/BatchAdd';
 import DownloadList, { StatusFilter } from './components/DownloadList';
@@ -12,6 +12,7 @@ import ReviewCard, { ReviewChoice } from './components/ReviewCard';
 import InterceptModal from './components/InterceptModal';
 import TorrentFilesModal, { TorrentFileChoice } from './components/TorrentFilesModal';
 import LicenseModal from './components/LicenseModal';
+import ExtensionInstall from './components/ExtensionInstall';
 import SocialHub, { ChannelSummary } from './components/SocialHub';
 import Watchlist from './components/Watchlist';
 import { autoRecorded, channelKey } from '../electron/watched-channels.js';
@@ -72,7 +73,7 @@ declare global {
       revokeBridge: () => Promise<BridgeStatus>;
       getAccounts: () => Promise<AccountStatus[]>;
       nativeStatus?: () => Promise<{ browsers: number; shared?: number }>;
-      onNativeStatus?: (callback: (status: { browsers: number }) => void) => () => void;
+      onNativeStatus?: (callback: (status: { browsers: number; seen?: boolean }) => void) => () => void;
       browserSession?: (url: string) => Promise<{ file?: string; error?: string }>;
       cookieSources?: () => Promise<{ firefox: boolean }>;
       signInAccount: (site: AccountStatus['site']) => Promise<SignInResult>;
@@ -234,6 +235,28 @@ export default function App() {
     }, 30000);
     return () => clearTimeout(timer);
   }, []);
+  // The extension, proposed when the app opens for as long as no browser has ever linked: the
+  // app is of little use without it. Only its "Later" button closes it, until the next start,
+  // and a reminder then stays above the list until a browser links. A moment is left for an
+  // extension already installed to link itself first.
+  const [extensionAsk, setExtensionAsk] = useState(false);
+  const [extensionLinked, setExtensionLinked] = useState(false);
+  const [extensionMissing, setExtensionMissing] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      (window.electronAPI as any)?.extensionInstall?.()
+        .then((info: { success: boolean; linked?: boolean; browsers?: unknown[] }) => {
+          if (info?.success && !info.linked && info.browsers?.length) { setExtensionMissing(true); setExtensionAsk(true); }
+        })
+        .catch(() => {});
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, []);
+  const extensionNowLinked = useCallback(() => { setExtensionLinked(true); setExtensionMissing(false); }, []);
+  // A browser that links while the proposal is closed: the reminder has nothing left to say.
+  useEffect(() => (window.electronAPI as any)?.onNativeStatus?.((status: { browsers: number; seen?: boolean }) => {
+    if (status?.browsers > 0 || status?.seen) setExtensionMissing(false);
+  }), []);
   const answerReview = useCallback((choice: ReviewChoice) => {
     setReviewAsk(false);
     (window.electronAPI as any)?.answerReviewPrompt?.(choice)?.catch?.(() => {});
@@ -693,7 +716,29 @@ export default function App() {
             </div>
           )}
 
-          {reviewAsk && <ReviewCard onAnswer={answerReview} t={t} />}
+          {reviewAsk && !extensionAsk && <ReviewCard onAnswer={answerReview} t={t} />}
+          {extensionAsk && (
+            <Dialog title={t('EXT_ASK_TITLE')} onClose={() => { /* only its own button closes it */ }} width="max-w-lg">
+              <div className="p-4">
+                <h2 className="text-sm font-semibold text-ink">{t('EXT_ASK_TITLE')}</h2>
+                <p className="mt-1 mb-3 text-xs text-ink2">{t('EXT_ASK_TEXT')}</p>
+                <ExtensionInstall t={t} onLinked={extensionNowLinked} onAlreadyLinked={() => { setExtensionAsk(false); setExtensionMissing(false); }} />
+                <div className="mt-4 flex justify-end">
+                  <Button variant={extensionLinked ? 'primary' : 'secondary'} onClick={() => setExtensionAsk(false)}>
+                    {t(extensionLinked ? 'EXT_ASK_DONE' : 'EXT_ASK_LATER')}
+                  </Button>
+                </div>
+              </div>
+            </Dialog>
+          )}
+
+          {extensionMissing && !extensionAsk && (
+            <div role="status" className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 border-b border-line bg-accent-soft">
+              <Puzzle className="w-4 h-4 text-accent shrink-0" />
+              <p className="flex-1 min-w-[14rem] text-[13px] text-ink">{t('EXT_BANNER_TEXT')}</p>
+              <Button size="sm" variant="primary" onClick={() => { setExtensionLinked(false); setExtensionAsk(true); }}>{t('EXT_INSTALL')}</Button>
+            </div>
+          )}
 
           {/* The link bar stays mounted so a link being checked survives a visit to another screen. */}
           <div className={view === 'downloads' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>

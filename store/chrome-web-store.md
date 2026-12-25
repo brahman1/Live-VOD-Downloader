@@ -103,6 +103,20 @@ Same package as Chrome (`store/aval-extension-<version>.zip`), same texts and ju
 Console: https://partner.microsoft.com/dashboard/microsoftedge (free developer account).
 Category: Productivity.
 
+### Update 3.5.1 (after 3.4.0)
+
+Package: `store/aval-extension-3.5.1.zip`. Same permissions, same texts, same screenshots; only the code changes.
+
+Notes for certification (typed in the console):
+
+> Update from 3.4.0 to 3.5.1. No new permission and no change to the listing.
+> - Security (fixes from an audit): the extension and the local app now prove the pairing token to each other instead of sending it; a site's cookies, shared only with the user's consent, go only to that site's own addresses; nothing is read from a private window; page scripts can no longer read the extension's storage or click its button.
+> - A download started in the browser is handed to the app before the browser's "Save as" box appears; if the user refuses in the app, the browser keeps the download.
+> - On TikTok's lists of lives, the button sends the live, not the list.
+> - A cookie valid for one host only stays so when it is shared with the app (always after the user's consent).
+> To test: install the Aval desktop app from https://avaldownloader.com/ and open it once; the extension then links to it by itself. Without the app the extension only shows that the app is not running.
+
+
 ## Firefox Add-ons (AMO)
 
 Package: `store/aval-extension-firefox-<version>.zip`. Add-on id: `aval@avaldownloader.com`

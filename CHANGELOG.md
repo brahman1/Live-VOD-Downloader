@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.7.13
+
+### Changed
+- While no browser has the extension, a reminder stays at the top of the window, with a button that opens the guided installation. The proposal shown when the app opens now closes only with its "Later" button.
+- In Chrome, Brave and Chromium, the extension installed from the app now follows the app's updates by itself: after an update of Aval it reloads on its own, with nothing to do and no browser to restart. A page open before the update gets the button back once it is reloaded. In Edge, the extension is updated by Edge's add-on store.
+
+Extension 3.5.2. The first time, coming from an older extension, the browser still has to be restarted once.
+
+---
+
+## 1.7.13 (français)
+
+### Modifié
+- Tant qu'aucun navigateur n'a l'extension, un rappel reste en haut de la fenêtre, avec un bouton qui ouvre l'installation guidée. La proposition affichée à l'ouverture de l'app ne se ferme plus qu'avec son bouton « Plus tard ».
+- Dans Chrome, Brave et Chromium, l'extension installée depuis l'app suit maintenant d'elle-même les mises à jour de l'app : après une mise à jour d'Aval elle se recharge seule, sans rien faire ni redémarrer le navigateur. Une page ouverte avant la mise à jour retrouve le bouton une fois rechargée. Dans Edge, l'extension est mise à jour par la boutique de modules d'Edge.
+
+Extension 3.5.2. La première fois, en venant d'une extension plus ancienne, le navigateur doit encore être redémarré une fois.
+
+---
+
+## 1.7.12
+
+### Changed
+- Installing the browser extension is guided from the app. When the app opens and no browser is linked yet, it lists the browsers found on the computer (Chrome, Edge, Brave, Chromium); you choose one and the app tells you when the extension is linked. In Edge, the app opens the extension's page in Edge's add-on store: one click there. In Chrome, Brave and Chromium, the app starts the browser with the address of its extensions page already copied and shows the four steps left. The same steps are in Settings to add the extension to another browser later.
+
+---
+
+## 1.7.12 (français)
+
+### Modifié
+- L'installation de l'extension du navigateur est guidée depuis l'app. À l'ouverture, tant qu'aucun navigateur n'est relié, l'app liste les navigateurs trouvés sur l'ordinateur (Chrome, Edge, Brave, Chromium) ; vous en choisissez un et l'app vous dit quand l'extension est reliée. Dans Edge, l'app ouvre la page de l'extension dans la boutique de modules d'Edge : un clic suffit. Dans Chrome, Brave et Chromium, l'app lance le navigateur avec l'adresse de sa page des extensions déjà copiée et affiche les quatre étapes restantes. Les mêmes étapes sont dans les Réglages pour ajouter l'extension à un autre navigateur plus tard.
+
+---
+
 ## 1.7.11
 
 ### Fixed
