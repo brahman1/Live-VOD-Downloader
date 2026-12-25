@@ -540,6 +540,19 @@ function connectNative() {
 }
 
 /** Safari: the native handler inside Aval.app answers with the pairing Aval left for it. */
+/**
+ * Tells the app, once per start, that a paired extension is here: a signed request that asks
+ * for nothing. Without it the app would learn it only at the first download sent, and would
+ * keep proposing to install an extension that is already there. An older app has no such
+ * address and answers no: nothing is lost.
+ */
+let announced = false;
+function announce() {
+  if (announced) return;
+  announced = true;
+  appPost('/hello', {}).catch(() => { announced = false; });
+}
+
 async function helloSafari() {
   try {
     const api = globalThis.browser?.runtime?.sendNativeMessage ? globalThis.browser : chrome;
@@ -561,6 +574,7 @@ async function onNativeMessage(message) {
     if (message.language === 'fr' || message.language === 'en') update.appLanguage = message.language;
     await chrome.storage.local.set(update);
     clearError();
+    announce();
   }
   if (message.type === 'paired') await reloadIfOutdated(message.extension);
   if (message.type === 'app') nativeApp = message.running === true;
@@ -713,6 +727,8 @@ async function answerCookieRequest(id, url) {
 }
 
 connectNative();
+// Paired with the code, no native channel: the app is told too, a moment after the start.
+setTimeout(announce, 3000);
 
 // ---------------------------------------------------------------------------
 // Messages from the in-page panel and the popup

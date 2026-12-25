@@ -303,10 +303,11 @@ class BridgeServer {
         ...(proof ? { proof, challenge: this._newChallenge() } : {}),
       });
     }
-    if (req.method !== 'POST' || !['/pair', '/intercept', '/links', '/session', '/decision'].includes(path)) return send(404, { success: false });
+    if (req.method !== 'POST' || !['/pair', '/hello', '/intercept', '/links', '/session', '/decision'].includes(path)) return send(404, { success: false });
     const signed = path !== '/pair' && this._signed(req);
     if (path !== '/pair' && !signed && !this._authorized(req)) return send(401, { success: false, error: 'NOT_PAIRED' });
-    if (path !== '/pair') this.onExtension();
+    // The token itself was shown. A signed request has proved nothing yet: see below.
+    if (path !== '/pair' && !signed) this.onExtension();
 
     const limit = path === '/links' ? MAX_LINKS_BODY : path === '/session' ? MAX_SESSION_BODY : MAX_SMALL_BODY;
     if (Number.parseInt(req.headers['content-length'] || '0', 10) > limit) return send(413, { success: false });
@@ -325,6 +326,7 @@ class BridgeServer {
       if (res.writableEnded) return;
       const body = Buffer.concat(chunks);
       if (signed && !this._signedBy(signed, path, body)) return send(401, { success: false, error: 'NOT_PAIRED' });
+      if (signed) this.onExtension();
       let data;
       try {
         data = JSON.parse(body.toString('utf8'));
@@ -337,6 +339,8 @@ class BridgeServer {
           const result = this._pair(data.code);
           return send(result.status, result.body);
         }
+        // An extension saying it is there and paired: nothing else is asked.
+        if (path === '/hello') return send(200, { success: true });
         if (path === '/intercept') {
           this.onIntercept(sanitizeIntercept(data));
         } else if (path === '/session') {

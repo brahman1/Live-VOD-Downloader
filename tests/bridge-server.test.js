@@ -164,12 +164,12 @@ test('a shared sign-in never covers a whole top-level domain', () => {
 const crypto = require('crypto');
 const { bridgeProof } = require('../electron/bridge-server');
 
-async function provingBridge({ onLinks, decisionWaitMs } = {}) {
+async function provingBridge({ onLinks, decisionWaitMs, onExtension } = {}) {
   const token = 'd'.repeat(64);
   const links = [];
   const bridge = new BridgeServer({
     getToken: () => token, setToken: () => {}, version: '9.9.9', getLanguage: () => 'en',
-    onIntercept: () => {}, onLinks: onLinks || ((data) => { links.push(data); }), decisionWaitMs,
+    onIntercept: () => {}, onLinks: onLinks || ((data) => { links.push(data); }), decisionWaitMs, onExtension,
   });
   const port = await bridge.listen([0]);
   const raw = (path, { authorization, text } = {}) => fetch(`http://127.0.0.1:${port}${path}`, {
@@ -272,6 +272,25 @@ test('a token that exists is not an extension: only a caller that holds it is on
     assert.equal(seen, 0);
     assert.equal((await (await ping(made)).json()).paired, true);
     assert.equal(seen, 1);
+  } finally {
+    bridge.close();
+  }
+});
+
+test('a signed request counts as an extension only once its proof is checked; a hello asks for nothing', async () => {
+  let seen = 0;
+  const { bridge, raw, ping, signed, links } = await provingBridge({ onExtension: () => { seen++; } });
+  try {
+    // Anyone gets a number from a ping: a made-up proof on it is refused, and counts for nothing.
+    const { answer } = await ping();
+    const forged = { authorization: `Aval ${answer.challenge}:${'0'.repeat(64)}`, text: '{}' };
+    assert.equal((await raw('/hello', forged)).status, 401);
+    assert.equal((await raw('/links', await signed('/links', LINK, { token: 'e'.repeat(64) }))).status, 401);
+    assert.equal((await raw('/hello', { text: '{}' })).status, 401);
+    assert.equal(seen, 0);
+    assert.equal((await raw('/hello', await signed('/hello', {}))).status, 200);
+    assert.equal(seen, 1);
+    assert.equal(links.length, 0, 'a hello starts nothing');
   } finally {
     bridge.close();
   }
