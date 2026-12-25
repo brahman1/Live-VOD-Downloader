@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { findBrowsers, openCommand, openBrowser, extensionKnown, STORE_PAGES } = require('../electron/browser-install');
+const { findBrowsers, openCommand, openBrowser, extensionKnown, STORE_PAGES, EXTENSIONS_PAGE } = require('../electron/browser-install');
 
 const WIN_ENV = { ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' };
 
@@ -27,8 +27,11 @@ test('a browser installed in two places is listed once', () => {
 test('macOS and Linux: applications and commands on the path', () => {
   const mac = findBrowsers({ platform: 'darwin', home: '/Users/me', exists: file => file === '/Users/me/Applications/Brave Browser.app' || file === '/Applications/Google Chrome.app' });
   assert.deepEqual(mac.map(browser => [browser.id, browser.program]), [['chrome', '/Applications/Google Chrome.app'], ['brave', '/Users/me/Applications/Brave Browser.app']]);
+  // macOS: the app opens these on their extensions page itself; nowhere else.
+  assert.deepEqual(mac.map(browser => browser.direct), [true, true]);
   const linux = findBrowsers({ platform: 'linux', env: { PATH: '/usr/local/bin:/usr/bin' }, exists: file => file === '/usr/bin/chromium-browser' || file === '/usr/bin/google-chrome' });
   assert.deepEqual(linux.map(browser => [browser.id, browser.program]), [['chrome', '/usr/bin/google-chrome'], ['chromium', '/usr/bin/chromium-browser']]);
+  assert.deepEqual(linux.map(browser => browser.direct), [undefined, undefined]);
 });
 
 test('the only thing started is the chosen browser, with no address and no option', () => {
@@ -46,9 +49,16 @@ test('the only thing started is the chosen browser, with no address and no optio
   assert.equal(openBrowser('brave', { browsers, platform: 'win32', run: () => { throw new Error('ENOENT'); } }), false);
 });
 
-test('macOS opens the application itself', () => {
+test('macOS opens the application itself, on its extensions page', () => {
   assert.deepEqual(openCommand({ id: 'chrome', program: '/Applications/Google Chrome.app' }, 'darwin'),
-    ['/usr/bin/open', ['-a', '/Applications/Google Chrome.app']]);
+    ['/usr/bin/open', ['-a', '/Applications/Google Chrome.app', EXTENSIONS_PAGE]]);
+  assert.deepEqual(openCommand({ id: 'brave', program: '/Applications/Brave Browser.app' }, 'darwin'),
+    ['/usr/bin/open', ['-a', '/Applications/Brave Browser.app', 'chrome://extensions']]);
+  // Windows and Linux: the browser ignores that address from outside, it is not passed.
+  assert.deepEqual(openCommand({ id: 'chrome', program: '/usr/bin/google-chrome' }, 'linux'), ['/usr/bin/google-chrome', []]);
+  // An address slipped into an entry is not followed on macOS either.
+  assert.deepEqual(openCommand({ id: 'chromium', program: '/Applications/Chromium.app', store: 'https://example.invalid/', direct: false }, 'darwin'),
+    ['/usr/bin/open', ['-a', '/Applications/Chromium.app', EXTENSIONS_PAGE]]);
 });
 
 test('Edge is opened on its own store page for the extension, the others on nothing', () => {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Puzzle } from 'lucide-react';
 import { Button } from './ui';
 
-type Browser = { id: string; name: string; store?: string };
+type Browser = { id: string; name: string; store?: string; direct?: boolean };
 type Info = { success: boolean; path?: string; linked?: boolean; browsers?: Browser[] };
 
 type InstallApi = {
@@ -17,7 +17,8 @@ const api = () => (window as unknown as { electronAPI?: InstallApi }).electronAP
  * Installing the extension in the browser the user picks. Where the browser's store lists it
  * (Edge), the app opens that page and the user adds it there. Elsewhere the app starts the
  * browser with the address of its extensions page already copied, and the user loads the
- * extension shipped with the app (electron/browser-install.js says why). It then waits for the
+ * extension shipped with the app (electron/browser-install.js says why); on macOS the browser
+ * opens on that page by itself, and the address is only asked for when that failed. It then waits for the
  * extension to link itself, and says so. The same steps serve for a second browser later.
  */
 export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: (key: string) => string; onLinked?: () => void; onAlreadyLinked?: () => void }) {
@@ -92,7 +93,7 @@ export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: 
         <div className="mt-3" aria-live="polite">
           {chosen && (
             <p className="text-xs text-ink2">
-              {t(chosen.store ? (failed ? 'EXT_STORE_FAILED' : 'EXT_STORE_OPENED') : (failed ? 'EXT_OPEN_FAILED' : 'EXT_OPENED')).replace(/\{browser\}/g, chosen.name)}
+              {t(chosen.store ? (failed ? 'EXT_STORE_FAILED' : 'EXT_STORE_OPENED') : (failed ? 'EXT_OPEN_FAILED' : (chosen.direct ? 'EXT_OPENED_DIRECT' : 'EXT_OPENED'))).replace(/\{browser\}/g, chosen.name)}
             </p>
           )}
           {chosen && !failed && <p className="mt-1 text-xs text-ink3">{t('EXT_PROFILE_HINT')}</p>}
@@ -111,6 +112,7 @@ export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: 
           </ol>
           ) : (
           <ol className="mt-2 space-y-2 list-decimal pl-5">
+            {!(chosen?.direct && !failed) && (
             <li>
               {t('EXT_STEP_ADDRESS')}
               <span className="mt-1 flex flex-wrap items-center gap-2">
@@ -118,6 +120,7 @@ export default function ExtensionInstall({ t, onLinked, onAlreadyLinked }: { t: 
                 <Button size="sm" onClick={() => copy('copy-address')}>{copied === 'copy-address' ? t('EXT_COPIED') : t('EXT_COPY_ADDRESS')}</Button>
               </span>
             </li>
+            )}
             <li>{t('EXT_STEP_2')}</li>
             <li>
               {t('EXT_STEP_PATH')}

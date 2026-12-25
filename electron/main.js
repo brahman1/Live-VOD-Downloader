@@ -419,7 +419,7 @@ ipcMain.handle('extension-install', (_event, action, id) => {
     clipboard.writeText(store || browserInstall.EXTENSIONS_PAGE);
     return { success: browserInstall.openBrowser(id, { browsers }), path: dir };
   }
-  return { success: ready, path: dir, linked, browsers: browsers.map(browser => ({ id: browser.id, name: browser.name, store: browser.store })) };
+  return { success: ready, path: dir, linked, browsers: browsers.map(browser => ({ id: browser.id, name: browser.name, store: browser.store, direct: browser.direct })) };
 });
 
 // Browser extension pairing: a short one-time code typed in the extension popup.

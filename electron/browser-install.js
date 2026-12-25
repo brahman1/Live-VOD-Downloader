@@ -4,8 +4,10 @@
  * The browsers on this computer that can take the extension shipped with the app, and the
  * one thing the app may do with them: start them.
  *
- * It cannot take them to their extensions page: a browser of the Chrome family ignores that
- * address when it comes from outside (it opens a new tab instead), so the user pastes it.
+ * On Windows and Linux it cannot take them to their extensions page: a browser of the Chrome
+ * family ignores that address when it comes from outside (it opens a new tab instead), so the
+ * user pastes it. On macOS the browser does open it when the system hands it over (`open -a`):
+ * there the app opens the page itself, and the user has one step less.
  *
  * A browser only adds an extension from outside its store when the user does it there, with
  * three gestures (developer mode, "Load unpacked", the folder). The app prepares everything
@@ -54,6 +56,9 @@ const LINUX = [
   { id: 'chromium', name: 'Chromium', commands: ['chromium', 'chromium-browser'] },
 ];
 
+/** Whether the app can open the browser on its extensions page itself (macOS only). */
+const opensExtensionsPage = (browser, platform) => platform === 'darwin' && !STORE_PAGES[browser.id];
+
 const isFile = (file) => {
   try { return fs.statSync(file).isFile(); } catch (_) { return false; }
 };
@@ -64,14 +69,15 @@ const isDir = (file) => {
 /**
  * The browsers found, each as { id, name, program, store? }: `program` is what is started to
  * open the browser (its executable; on macOS its application), `store` the page of its store
- * that lists the extension, when there is one. One entry per browser.
+ * that lists the extension, when there is one; `direct` says the app opens the browser on its
+ * extensions page itself. One entry per browser.
  */
 function findBrowsers({ platform = process.platform, env = process.env, home = os.homedir(), exists } = {}) {
   const there = exists || (platform === 'darwin' ? isDir : isFile);
   const found = [];
   const add = (browser, candidates) => {
     const program = candidates.find(candidate => candidate && there(candidate));
-    if (program) found.push({ id: browser.id, name: browser.name, program, ...(STORE_PAGES[browser.id] ? { store: STORE_PAGES[browser.id] } : {}) });
+    if (program) found.push({ id: browser.id, name: browser.name, program, ...(STORE_PAGES[browser.id] ? { store: STORE_PAGES[browser.id] } : {}), ...(opensExtensionsPage(browser, platform) ? { direct: true } : {}) });
   };
   if (platform === 'win32') {
     const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean);
@@ -87,10 +93,11 @@ function findBrowsers({ platform = process.platform, env = process.env, home = o
 
 /**
  * What is run to bring a browser up: [program, arguments]. Never an option, and no address
- * but the browser's own store page for the extension (taken from this file, not from the entry).
+ * but the browser's own store page for the extension or, on macOS, its extensions page (both
+ * taken from this file, not from the entry).
  */
 function openCommand(browser, platform = process.platform) {
-  const page = STORE_PAGES[browser.id] ? [STORE_PAGES[browser.id]] : [];
+  const page = STORE_PAGES[browser.id] ? [STORE_PAGES[browser.id]] : opensExtensionsPage(browser, platform) ? [EXTENSIONS_PAGE] : [];
   if (platform === 'darwin') return ['/usr/bin/open', ['-a', browser.program, ...page]];
   return [browser.program, page];
 }
