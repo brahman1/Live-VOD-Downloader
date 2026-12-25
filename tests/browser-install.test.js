@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { findBrowsers, openCommand, openBrowser, STORE_PAGES } = require('../electron/browser-install');
+const { findBrowsers, openCommand, openBrowser, extensionKnown, STORE_PAGES } = require('../electron/browser-install');
 
 const WIN_ENV = { ProgramFiles: 'C:\\Program Files', 'ProgramFiles(x86)': 'C:\\Program Files (x86)', LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' };
 
@@ -59,4 +59,16 @@ test('Edge is opened on its own store page for the extension, the others on noth
   assert.deepEqual(openCommand({ id: 'chrome', program: 'C:\\chrome.exe' }, 'win32'), ['C:\\chrome.exe', []]);
   // An address slipped into an entry is not followed: the page comes from the module alone.
   assert.deepEqual(openCommand({ id: 'brave', program: 'C:\\brave.exe', store: 'https://example.invalid/' }, 'win32'), ['C:\\brave.exe', []]);
+});
+
+test('a browser has the extension when one is connected or was seen, not because a token exists on macOS', () => {
+  assert.equal(extensionKnown({ platform: 'win32' }), false);
+  assert.equal(extensionKnown({ connected: 1, platform: 'darwin' }), true);
+  assert.equal(extensionKnown({ seen: true, platform: 'darwin' }), true);
+  // macOS makes the token at start for the Safari extension: it proves nothing there.
+  assert.equal(extensionKnown({ paired: true, platform: 'darwin' }), false);
+  // Elsewhere the token is made when an extension links: those linked before are not asked again.
+  assert.equal(extensionKnown({ paired: true, platform: 'win32' }), true);
+  assert.equal(extensionKnown({ paired: true, platform: 'linux' }), true);
+  assert.equal(extensionKnown({ seen: 'yes', paired: 'yes', platform: 'win32' }), false);
 });

@@ -115,4 +115,14 @@ function openBrowser(id, { browsers = findBrowsers(), platform = process.platfor
   }
 }
 
-module.exports = { findBrowsers, openCommand, openBrowser, EXTENSIONS_PAGE, STORE_PAGES };
+/**
+ * Whether a browser has the extension, now or before: one is connected, or one has shown
+ * itself since the app remembers it. The pairing token alone says so only off macOS: there the
+ * app creates it when it starts, for the Safari extension, whether a browser uses it or not.
+ * (Off macOS it is made when an extension links: it covers those linked before this was kept.)
+ */
+function extensionKnown({ connected = 0, seen = false, paired = false, platform = process.platform } = {}) {
+  return connected > 0 || seen === true || (platform !== 'darwin' && paired === true);
+}
+
+module.exports = { findBrowsers, openCommand, openBrowser, extensionKnown, EXTENSIONS_PAGE, STORE_PAGES };

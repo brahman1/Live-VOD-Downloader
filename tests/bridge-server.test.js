@@ -250,3 +250,29 @@ test('a download handed over waits for the user\'s answer in the app', async () 
     bridge.close();
   }
 });
+
+test('a token that exists is not an extension: only a caller that holds it is one', async () => {
+  let token = '';
+  let seen = 0;
+  const bridge = new BridgeServer({
+    getToken: () => token, setToken: (value) => { token = value; },
+    onIntercept() {}, onLinks() {}, onExtension: () => { seen++; },
+  });
+  const port = await bridge.listen([0]);
+  const ping = (auth) => fetch(`http://127.0.0.1:${port}/ping`, {
+    method: 'POST', headers: { Origin: ORIGIN, ...(auth ? { Authorization: `Bearer ${auth}` } : {}) },
+  });
+  try {
+    // What macOS does when the app starts, for the Safari extension: no browser is involved.
+    const made = bridge.tokenForExtension();
+    assert.equal(bridge.isPaired(), true);
+    assert.equal(seen, 0);
+    await ping();
+    await ping('f'.repeat(64));
+    assert.equal(seen, 0);
+    assert.equal((await (await ping(made)).json()).paired, true);
+    assert.equal(seen, 1);
+  } finally {
+    bridge.close();
+  }
+});

@@ -141,7 +141,9 @@ function safeEqual(a, b) {
  * - Requests never start a download by themselves: the app asks the user.
  */
 class BridgeServer {
-  constructor({ getToken, setToken, version = '', getLanguage = () => '', onIntercept, onLinks, onSession = () => {}, log = () => {}, decisionWaitMs = DECISION_WAIT_MS }) {
+  constructor({ getToken, setToken, version = '', getLanguage = () => '', onIntercept, onLinks, onSession = () => {}, onExtension = () => {}, log = () => {}, decisionWaitMs = DECISION_WAIT_MS }) {
+    // Told each time an extension shows it holds the pairing: a browser really has it.
+    this.onExtension = onExtension;
     this.decisionWaitMs = decisionWaitMs;
     this.getToken = getToken;
     this.getLanguage = getLanguage;
@@ -270,6 +272,7 @@ class BridgeServer {
       token = crypto.randomBytes(32).toString('hex');
       this.setToken(token);
     }
+    this.onExtension();
     return { status: 200, body: { success: true, token } };
   }
 
@@ -292,8 +295,10 @@ class BridgeServer {
     if ((req.method === 'GET' || req.method === 'POST') && path === '/ping') {
       // The language lets the extension speak like the app; it says nothing about the user.
       const proof = this._proofForExtension(new URLSearchParams(query).get('n'));
+      const paired = this._authorized(req);
+      if (paired) this.onExtension();
       return send(200, {
-        app: APP_ID, version: this.version, language: this.getLanguage(), paired: this._authorized(req),
+        app: APP_ID, version: this.version, language: this.getLanguage(), paired,
         // For extensions 3.5 and later (see _proofForExtension): they send the token nowhere.
         ...(proof ? { proof, challenge: this._newChallenge() } : {}),
       });
@@ -301,6 +306,7 @@ class BridgeServer {
     if (req.method !== 'POST' || !['/pair', '/intercept', '/links', '/session', '/decision'].includes(path)) return send(404, { success: false });
     const signed = path !== '/pair' && this._signed(req);
     if (path !== '/pair' && !signed && !this._authorized(req)) return send(401, { success: false, error: 'NOT_PAIRED' });
+    if (path !== '/pair') this.onExtension();
 
     const limit = path === '/links' ? MAX_LINKS_BODY : path === '/session' ? MAX_SESSION_BODY : MAX_SMALL_BODY;
     if (Number.parseInt(req.headers['content-length'] || '0', 10) > limit) return send(413, { success: false });

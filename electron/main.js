@@ -405,8 +405,12 @@ ipcMain.handle('extension-install', (_event, action, id) => {
   const dir = extensionDir();
   const ready = fs.existsSync(path.join(dir, 'manifest.json'));
   const browsers = ready ? browserInstall.findBrowsers() : [];
-  // Linked now, or before: the pairing is kept, so a closed browser does not bring the proposal back.
-  const linked = (nativeBridge ? nativeBridge.connected().length : 0) > 0 || Boolean(bridge && bridge.isPaired());
+  // Linked now, or before: it is remembered, so a closed browser does not bring the proposal back.
+  const linked = browserInstall.extensionKnown({
+    connected: nativeBridge ? nativeBridge.connected().length : 0,
+    seen: store.get('extension_seen', false) === true,
+    paired: Boolean(bridge && bridge.isPaired()),
+  });
   if (action === 'open') {
     if (!ready || typeof id !== 'string') return { success: false };
     // A browser whose store lists the extension is opened on that page; the others get the
@@ -424,6 +428,10 @@ ipcMain.handle('bridge-status', () => ({
   paired: bridge ? bridge.isPaired() : false,
 }));
 ipcMain.handle('bridge-pairing-code', () => (bridge ? bridge.createPairingCode() : null));
+/** A browser has shown it has the extension: kept, so the app stops proposing it. */
+function extensionSeen() {
+  if (store.get('extension_seen', false) !== true) store.set('extension_seen', true);
+}
 const nativeStatus = () => ({ browsers: nativeBridge ? nativeBridge.connected().length : 0, shared: sharedSessions.size });
 ipcMain.handle('native-status', () => nativeStatus());
 
@@ -835,6 +843,7 @@ app.whenReady().then(async () => {
     version: app.getVersion(),
     getLanguage: () => getSettings().language,
     log: (message) => console.log(`[Bridge] ${message}`),
+    onExtension: extensionSeen,
     onIntercept: (data) => {
       console.log(`[Bridge] ${data.mode} stream request from the extension.`);
       sendToRenderer('extension-intercept', data);
@@ -871,7 +880,10 @@ app.whenReady().then(async () => {
         isAllowedCaller,
         getPairing: (caller) => ({ token: bridge.tokenForExtension(), port: bridge.port, version: app.getVersion(), language: getSettings().language, ...shippedExtension(caller, extensionDir()) }),
         log: (message) => console.log(`[Native] ${message}`),
-        onChange: () => sendToRenderer('native-status', nativeStatus()),
+        onChange: () => {
+          if (nativeBridge && nativeBridge.connected().length) extensionSeen();
+          sendToRenderer('native-status', nativeStatus());
+        },
       });
       // macOS: the extension in Safari pairs through the App Group (see safari-link.js).
       safariPairing = new SafariPairing({
