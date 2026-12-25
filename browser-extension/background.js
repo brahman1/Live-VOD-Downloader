@@ -541,16 +541,18 @@ function connectNative() {
 
 /** Safari: the native handler inside Aval.app answers with the pairing Aval left for it. */
 /**
- * Tells the app, once per start, that a paired extension is here: a signed request that asks
+ * Tells the app, once per pairing, that a paired extension is here: a signed request that asks
  * for nothing. Without it the app would learn it only at the first download sent, and would
  * keep proposing to install an extension that is already there. An older app has no such
- * address and answers no: nothing is lost.
+ * address and answers no: nothing is lost. A new token means the app has forgotten its
+ * browsers ("Unpair all browsers"): it is told again.
  */
-let announced = false;
-function announce() {
-  if (announced) return;
-  announced = true;
-  appPost('/hello', {}).catch(() => { announced = false; });
+let announcedFor = null;
+async function announce() {
+  const { token } = await chrome.storage.local.get('token');
+  if (!token || announcedFor === token) return;
+  announcedFor = token;
+  appPost('/hello', {}).catch(() => { if (announcedFor === token) announcedFor = null; });
 }
 
 async function helloSafari() {

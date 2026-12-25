@@ -24,6 +24,21 @@ test('once paired, the extension says hello to the app: signed, without the toke
   assert.equal(hellos(browser).length, 1);
 });
 
+test('a new token (the app unpaired its browsers) is a new hello', async () => {
+  let current = TOKEN;
+  const other = 'b'.repeat(64);
+  const browser = background({ stored: {}, app: { token: () => current } });
+  await browser.context.onNativeMessage({ type: 'paired', token: TOKEN, port: 9090 });
+  await settle();
+  current = other;
+  await browser.context.onNativeMessage({ type: 'paired', token: other, port: 9090 });
+  await settle();
+  assert.equal(hellos(browser).length, 2);
+  await browser.context.onNativeMessage({ type: 'paired', token: other, port: 9090 });
+  await settle();
+  assert.equal(hellos(browser).length, 2);
+});
+
 test('no pairing, no hello', async () => {
   const browser = background({ stored: {} });
   await browser.context.onNativeMessage({ type: 'paired', token: 'not-a-token', port: 9090 });

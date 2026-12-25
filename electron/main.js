@@ -470,7 +470,8 @@ ipcMain.handle('bridge-revoke', () => {
   // Extensions on the native channel are Aval's own: they get the new token at once.
   if (nativeBridge) nativeBridge.refresh();
   if (safariPairing) safariPairing.refresh();
-  return { port: bridge ? bridge.port : null, paired: false, known: false };
+  // A browser on the native channel is still there, and has the new token already.
+  return { port: bridge ? bridge.port : null, paired: bridge ? bridge.isPaired() : false, known: extensionIsKnown() };
 });
 
 ipcMain.handle('set-settings', (_event, patch) => {
